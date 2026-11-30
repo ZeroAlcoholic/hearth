@@ -189,12 +189,12 @@ function bakeCharcoalBrickMaterial(gl) {
       const r = rM + (rB - rM) * brickMask;
       const g = gM + (gB - gM) * brickMask;
       const b = bM + (bB - bM) * brickMask;
-      const rough = 0.92 - brickMask * (0.20 + 0.08 * macro) + pits * 0.08;
+      const rough = 0.96 - brickMask * (0.09 + 0.05 * macro) + pits * 0.05;
 
       const idx = y * N + x;
-      const tilt = (bSeed - 0.5) * 0.14;
-      hgt[idx] = brickMask * (0.62 + tilt + micro * 0.18 - pits * 0.22) + (1 - brickMask) * (0.12 + micro * 0.08);
-      ao[idx]  = 0.42 + 0.58 * smoothstep(0.0, 0.65, brickMask) * (1.0 - 0.22 * pits);
+      const tilt = (bSeed - 0.5) * 0.10;
+      hgt[idx] = brickMask * (0.58 + tilt + micro * 0.16 - pits * 0.20) + (1 - brickMask) * (0.16 + micro * 0.08);
+      ao[idx]  = 0.44 + 0.56 * smoothstep(0.0, 0.65, brickMask) * (1.0 - 0.22 * pits);
 
       const o = idx * 4;
       alb[o]     = Math.round(clamp01(r) * 255);
@@ -206,7 +206,7 @@ function bakeCharcoalBrickMaterial(gl) {
 
   return {
     albedoRough: uploadMipmappedRGBA(gl, N, alb),
-    normalAO: uploadMipmappedRGBA(gl, N, buildNormalAOFromHeight(hgt, ao, N, 2.4))
+    normalAO: uploadMipmappedRGBA(gl, N, buildNormalAOFromHeight(hgt, ao, N, 1.48))
   };
 }
 
@@ -243,23 +243,22 @@ function bakeMarbleMaterial(gl) {
       const cloud = tileableFbm(u + wx * 0.5, v + wy * 0.5, 6, 4, 1511);
       const fine = tileableFbm(u, v, 32, 2, 1607);
 
-      // Deep inky Nero Marquina / Pietra Grey obsidian base
-      let r = 0.022 + 0.028 * cloud + 0.006 * fine;
-      let g = 0.023 + 0.028 * cloud + 0.006 * fine;
-      let b = 0.026 + 0.030 * cloud + 0.007 * fine;
+      // Deep honed Pietra Grey / Alpine soapstone base
+      let r = 0.024 + 0.022 * cloud + 0.006 * fine;
+      let g = 0.025 + 0.022 * cloud + 0.006 * fine;
+      let b = 0.028 + 0.024 * cloud + 0.007 * fine;
 
-      // Refined natural pale-ivory calcite veins (never glowing brighter than the fire!)
-      r += mainVein * 0.16 + subVein * 0.08;
-      g += mainVein * 0.155 + subVein * 0.076;
-      b += mainVein * 0.15 + subVein * 0.072;
+      // Subtle understated mineral veins (never crosses HDR bloom into glowing lightning!)
+      r += mainVein * 0.036 + subVein * 0.018;
+      g += mainVein * 0.035 + subVein * 0.017;
+      b += mainVein * 0.034 + subVein * 0.017;
 
-      // Honed satin-polished marble catches soft organic firelight sheen
+      // Satin-honed dark stone catches soft velvety firelight sheen
       const veinTotal = clamp01(mainVein + subVein);
-      const rough = clamp01(0.34 + 0.16 * (1 - cloud) + veinTotal * 0.16);
+      const rough = clamp01(0.54 + 0.16 * (1 - cloud) + veinTotal * 0.10);
 
       const idx = y * N + x;
-      // Very subtle recessed micro-groove along mineral veins + smooth honed surface
-      hgt[idx] = 0.65 + 0.08 * cloud - veinTotal * 0.14 + 0.03 * fine;
+      hgt[idx] = 0.62 + 0.08 * cloud - veinTotal * 0.05 + 0.03 * fine;
       ao[idx]  = 0.88 + 0.12 * cloud;
 
       const o = idx * 4;
@@ -272,7 +271,7 @@ function bakeMarbleMaterial(gl) {
 
   return {
     albedoRough: uploadMipmappedRGBA(gl, N, alb),
-    normalAO: uploadMipmappedRGBA(gl, N, buildNormalAOFromHeight(hgt, ao, N, 1.35))
+    normalAO: uploadMipmappedRGBA(gl, N, buildNormalAOFromHeight(hgt, ao, N, 0.85))
   };
 }
 

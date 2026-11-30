@@ -69,9 +69,21 @@ function enableTouchMode() {
   }
 }
 
+let wakeLockSentinel = null;
+function requestWakeLock() {
+  if (!navigator.wakeLock || wakeLockSentinel || document.hidden) return;
+  navigator.wakeLock.request('screen').then((sentinel) => {
+    wakeLockSentinel = sentinel;
+    sentinel.addEventListener('release', () => {
+      wakeLockSentinel = null;
+    });
+  }).catch(() => {});
+}
+
 function markActive(pointerType) {
   if (pointerType === 'touch') enableTouchMode();
   lastActivityTime = performance.now();
+  requestWakeLock();
 }
 
 function isDockVisible() {
@@ -209,7 +221,7 @@ function syncRoastRing() {
   const isPerfect = summary.stage === 'perfect' && !state.roast.onFire;
   roastRingEl.classList.toggle('perfect', isPerfect);
   btnRoastBlow.classList.toggle('visible', Boolean(state.roast.onFire));
-  btnRoastDone.classList.toggle('ready-eat', summary.avg >= 0.20 && !isPerfect);
+  btnRoastDone.classList.toggle('ready-eat', summary.avg >= 0.14 && !isPerfect);
   btnRoastDone.classList.toggle('perfect-eat', isPerfect);
 }
 
@@ -324,13 +336,14 @@ function buildFuelGroup() {
 }
 
 function syncThemeUI() {
-  const isAurora = state.targetTheme === 1;
+  const t = state.targetTheme;
   const btnTheme = document.getElementById('btn-theme');
-  btnTheme.dataset.tip = isAurora ? '切換壁爐' : '切換極光';
-  document.getElementById('icon-theme-fire').style.display = isAurora ? 'none' : 'block';
-  document.getElementById('icon-theme-aurora').style.display = isAurora ? 'block' : 'none';
+  btnTheme.dataset.tip = t === 0 ? '切換極光營火' : (t === 1 ? '切換星夜海岸' : '切換阿爾卑斯壁爐');
+  document.getElementById('icon-theme-fire').style.display = t === 0 ? 'block' : 'none';
+  document.getElementById('icon-theme-aurora').style.display = t === 1 ? 'block' : 'none';
+  document.getElementById('icon-theme-beach').style.display = t === 2 ? 'block' : 'none';
   fuelGroupEl.querySelectorAll('[data-aurora-only="true"]').forEach((el) => {
-    el.style.display = isAurora ? 'inline-flex' : 'none';
+    el.style.display = t === 1 ? 'inline-flex' : 'none';
   });
 }
 
@@ -339,7 +352,7 @@ document.getElementById('btn-theme').addEventListener('click', (e) => {
   e.currentTarget.blur();
   audio.ensureInit();
   markActive();
-  state.targetTheme = state.targetTheme === 0 ? 1 : 0;
+  state.setTargetTheme((state.targetTheme + 1) % 3);
   syncThemeUI();
 });
 
@@ -410,7 +423,19 @@ btnRoastDone.addEventListener('pointerdown', (e) => {
   e.currentTarget.blur();
 });
 
-// Pointer-captured Bellows button (stays active smoothly on touchscreen even if finger drifts!)
+// Tapping the glowing 4-side doneness ring when warmed/cooked also triggers eat effortlessly!
+roastRingEl.addEventListener('pointerdown', (e) => {
+  e.preventDefault();
+  e.stopPropagation();
+  markActive(e.pointerType);
+  if (state.getRoastSummary().avg >= 0.14) {
+    interactions.finishRoast();
+  } else {
+    interactions.flipRoast();
+  }
+});
+
+// Pointer-captured Bellows button: tap for crisp 0.55s oxygen puff OR hold for sustained bellows jet!
 const btnBellows = document.getElementById('btn-bellows');
 let bellowsPointerId = null;
 btnBellows.addEventListener('pointerdown', (e) => {
@@ -421,6 +446,8 @@ btnBellows.addEventListener('pointerdown', (e) => {
   bellowsPointerId = e.pointerId;
   try { btnBellows.setPointerCapture(e.pointerId); } catch (_) {}
   state.bellowsActive = true;
+  state.triggerBellowsPulse(0.78);
+  btnBellows.classList.add('active');
   audio.playBellowsBurst();
 });
 const releaseBellows = (e) => {
@@ -428,6 +455,7 @@ const releaseBellows = (e) => {
     try { btnBellows.releasePointerCapture(bellowsPointerId); } catch (_) {}
     bellowsPointerId = null;
     state.bellowsActive = false;
+    audio.playBellowsRelease();
   }
 };
 window.addEventListener('pointerup', releaseBellows);
@@ -448,20 +476,26 @@ const iconFsEnter = document.getElementById('icon-fs-enter');
 const iconFsExit = document.getElementById('icon-fs-exit');
 const btnFs = document.getElementById('btn-fs');
 function syncFullscreenIcon() {
-  const inFs = Boolean(document.fullscreenElement);
+  const inFs = Boolean(document.fullscreenElement || document.webkitFullscreenElement);
   iconFsEnter.style.display = inFs ? 'none' : 'block';
   iconFsExit.style.display = inFs ? 'block' : 'none';
   btnFs.dataset.tip = inFs ? '離開全螢幕' : '全螢幕';
 }
 document.addEventListener('fullscreenchange', syncFullscreenIcon);
+document.addEventListener('webkitfullscreenchange', syncFullscreenIcon);
 
 btnFs.addEventListener('click', (e) => {
   e.currentTarget.blur();
   audio.ensureInit();
-  if (!document.fullscreenElement) {
-    document.documentElement.requestFullscreen?.().catch(() => {});
+  markActive();
+  const root = document.documentElement;
+  const inFs = Boolean(document.fullscreenElement || document.webkitFullscreenElement);
+  if (!inFs) {
+    const req = root.requestFullscreen || root.webkitRequestFullscreen;
+    if (req) Promise.resolve(req.call(root)).catch(() => {});
   } else {
-    document.exitFullscreen?.().catch(() => {});
+    const exit = document.exitFullscreen || document.webkitExitFullscreen;
+    if (exit) Promise.resolve(exit.call(document)).catch(() => {});
   }
 });
 
@@ -499,7 +533,9 @@ function computeTargetFps(now) {
     state.roast.tool !== 'none' ||
     interactions.dragPreview.active ||
     state.bellowsActive ||
-    Math.abs(state.targetTheme - state.themeMix) > 0.005;
+    state.bellowsPressure > 0.05 ||
+    state.paperFlash > 0.05 ||
+    state.isTransitioningTheme();
   return activeInteraction ? 60 : 30;
 }
 
@@ -509,12 +545,13 @@ function handleItemLand(itemId, x, y) {
   if (itemId === 'oak') {
     particles.spawnSparkBurst(x, y, 30, 1.28, 0, state.chemMix);
   } else if (itemId === 'pinecone') {
-    particles.spawnSparkBurst(x, y, 52, 1.55, 0, state.chemMix);
+    particles.spawnSparkBurst(x, y, 56, 1.62, 0, state.chemMix);
   } else if (itemId === 'paper') {
-    particles.spawnAshBurst(x, y, 18);
-    particles.spawnSparkBurst(x, y, 12, 0.9, 0, state.chemMix);
+    // Immediate bright flash sparks + initial soaring ash flakes (continuous ash sheds during 1.45s burn!)
+    particles.spawnAshBurst(x, y - 0.01, 10, 1.20);
+    particles.spawnSparkBurst(x, y - 0.01, 20, 1.08, 0, state.chemMix);
   } else if (itemId === 'salt') {
-    particles.spawnSparkBurst(x, y, 36, 1.35, 0, 1.0);
+    particles.spawnSparkBurst(x, y, 44, 1.48, 0, 1.0);
   } else if (itemId === 'snowball') {
     particles.spawnSteamBurst(x, y, 24, 0);
   }
@@ -561,7 +598,12 @@ function frameLoop(now) {
     flare: state.flare,
     emberBoost: state.emberBoost,
     windGust: state.windGust,
+    fromTheme: state.fromTheme,
+    toTheme: state.toTheme,
     themeMix: state.themeMix,
+    outdoorMix: state.getOutdoorWeight(),
+    auroraWeight: state.getThemeWeight(1),
+    ocean: state.ocean,
     parallaxX: state.parallaxX,
     parallaxY: state.parallaxY,
     flameTint: state.flameTint,
@@ -605,6 +647,7 @@ function frameLoop(now) {
   if (now - lastUiMeterUpdate > 140) {
     lastUiMeterUpdate = now;
     fireBarFill.style.width = `${Math.round(state.fire * 100)}%`;
+    btnBellows.classList.toggle('active', state.bellowsPressure > 0.12);
     if (state.roast.tool !== 'none') syncRoastRing();
   }
 }
@@ -620,6 +663,7 @@ document.addEventListener('visibilitychange', () => {
     lastFrameTime = 0;
     simAccumulator = 0;
     audio.resume();
+    requestWakeLock();
     if (rafId === null) rafId = requestAnimationFrame(frameLoop);
   }
 });
@@ -638,8 +682,7 @@ window.__LIVE_BACKDROP__ = {
   getQualityTier: () => qualityTier,
   isLowQuality: () => qualityTier > 0,
   setThemeImmediate: (idx) => {
-    state.targetTheme = idx;
-    state.themeMix = idx;
+    state.setThemeImmediate(idx);
     syncThemeUI();
   }
 };

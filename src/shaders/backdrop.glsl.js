@@ -25,7 +25,7 @@ uniform sampler2D uStoneNor;
 uniform sampler2D uWoodAlb;
 uniform sampler2D uWoodNor;
 uniform vec2 uRes;
-uniform int uTheme; // 0 = Alpine Fireplace, 1 = Lofoten Aurora Fjord
+uniform int uTheme; // 0 = Alpine Fireplace, 1 = Lofoten Aurora Fjord, 2 = Starry Night Beach
 
 ${COMMON_GLSL}
 
@@ -76,15 +76,16 @@ float blendWoodpile(
 void bakeAlpineFireplace(vec2 uv, float aspect) {
   vec2 hp = vec2((uv.x - 0.50) * aspect, uv.y - 0.20);
 
-  // 1. Weathered Century-Old Alpine Brick Wall (512x512 mipmapped PBR Albedo + Sobel Normal + AO)
+  // 1. Weathered Century-Old Alpine Brick Wall (matte soot-patinated masonry, zero plastic shine!)
   vec2 brickUv = vec2(uv.x * aspect * 1.55, uv.y * 1.65);
   vec4 bAlbR = texture(uBrickAlb, brickUv);
   vec4 bNorA = texture(uBrickNor, brickUv);
-  vec3 albedo = bAlbR.rgb * (0.55 + 0.45 * bNorA.a);
-  vec2 normalXY = (bNorA.rg * 2.0 - 1.0) * 0.85;
-  float rough = bAlbR.a;
-  float gloss = clamp(1.0 - rough, 0.04, 0.35);
-  float exposure = 0.66;
+  float upperPatina = 1.0 - 0.34 * smoothstep(0.58, 1.0, uv.y) - 0.24 * smoothstep(0.42, 0.78, abs(hp.x));
+  vec3 albedo = bAlbR.rgb * (0.50 + 0.50 * bNorA.a) * upperPatina;
+  vec2 normalXY = (bNorA.rg * 2.0 - 1.0) * 0.62;
+  float rough = clamp(bAlbR.a, 0.82, 0.98);
+  float gloss = clamp((1.0 - rough) * 0.65, 0.02, 0.11);
+  float exposure = 0.62;
 
   // Far left & right hand-hewn dark walnut Alpine timber framing columns
   float beamEdge = smoothstep(0.74, 0.77, abs(hp.x));
@@ -132,15 +133,15 @@ void bakeAlpineFireplace(vec2 uv, float aspect) {
     float brassTrim = invSmooth(halfW, halfW + 0.0045, abs(hp.x)) * invSmooth(archTop, archTop + 0.0045, hp.y);
     mbCol = mix(mbCol, vec3(0.11, 0.082, 0.042), brassTrim * 0.55);
 
-    vec2 rimN = vec2(-sign(hp.x) * 0.52, -0.32) * innerRim
-              + vec2(sign(hp.x) * 0.24, 0.20) * clamp(outerRim, 0.0, 1.0)
-              + (mbNor.rg * 2.0 - 1.0) * 0.42;
+    vec2 rimN = vec2(-sign(hp.x) * 0.38, -0.24) * innerRim
+              + vec2(sign(hp.x) * 0.18, 0.14) * clamp(outerRim, 0.0, 1.0)
+              + (mbNor.rg * 2.0 - 1.0) * 0.26;
 
     albedo = mix(albedo, mbCol, frameMask);
     normalXY = mix(normalXY, rimN, frameMask);
-    rough = mix(rough, mix(mbAlb.a, 0.28, brassTrim), frameMask);
-    gloss = mix(gloss, clamp(1.0 - mbAlb.a, 0.28, 0.54), frameMask);
-    exposure = mix(exposure, mix(0.62, 0.82, innerRim), frameMask);
+    rough = mix(rough, mix(mbAlb.a, 0.36, brassTrim), frameMask);
+    gloss = mix(gloss, clamp((1.0 - mbAlb.a) * 0.55, 0.12, 0.26), frameMask);
+    exposure = mix(exposure, mix(0.56, 0.72, innerRim), frameMask);
   }
 
   // 3. One-point perspective inner firebox (soot-weathered firebricks on angled sidewalls)
@@ -263,31 +264,23 @@ void bakeAlpineFireplace(vec2 uv, float aspect) {
     exposure = mix(exposure, 1.0, kettleM);
   }
 
-  // 7. Perspective Natural Split-Slate Flagstone Hearth Floor (PBR Stone + Sobel Normal)
+  // 7. Perspective Natural Split-Slate Flagstone Hearth Floor (clean slate apron, zero blurry rug smudge!)
   float floorMask = invSmooth(0.182, 0.194, uv.y);
   if (floorMask > 0.001) {
     float perspZ = 0.24 / max(0.22 - uv.y, 0.024);
     vec2 slabUv = vec2((uv.x - 0.5) * aspect * perspZ * 0.36, perspZ * 0.24);
     vec4 stAlb = texture(uStoneAlb, slabUv);
     vec4 stNor = texture(uStoneNor, slabUv);
-    vec3 slabCol = stAlb.rgb * vec3(0.62, 0.60, 0.58) * (0.45 + 0.55 * stNor.a);
+    float fgFalloff = smoothstep(0.0, 0.14, uv.y) * 0.35 + 0.65;
+    vec3 slabCol = stAlb.rgb * vec3(0.58, 0.56, 0.54) * (0.48 + 0.52 * stNor.a) * fgFalloff;
 
-    // Subtle dark burgundy-charcoal woven cabin rug edge at very bottom center
-    float rugMask = invSmooth(0.036, 0.046, uv.y) * invSmooth(0.44, 0.48, abs((uv.x - 0.5) * aspect));
-    if (rugMask > 0.001) {
-      float weave = sin(uv.x * 260.0) * sin(uv.y * 260.0) * 0.5 + 0.5;
-      float stripe = smoothstep(0.025, 0.030, uv.y) * invSmooth(0.033, 0.038, uv.y);
-      vec3 rugCol = mix(vec3(0.032, 0.013, 0.012), vec3(0.062, 0.034, 0.022), stripe) * (0.82 + 0.28 * weave);
-      slabCol = mix(slabCol, rugCol, rugMask);
-    }
-
-    vec2 sN = (stNor.rg * 2.0 - 1.0) * 0.48;
-    vec2 fNorm = vec2(sN.x, 0.72 + sN.y * 0.35);
+    vec2 sN = (stNor.rg * 2.0 - 1.0) * 0.36;
+    vec2 fNorm = vec2(sN.x, 0.72 + sN.y * 0.30);
     albedo = mix(albedo, slabCol, floorMask);
     normalXY = mix(normalXY, fNorm, floorMask);
-    rough = mix(rough, mix(stAlb.a * 0.68, 0.92, rugMask), floorMask);
-    gloss = mix(gloss, mix(0.44, 0.03, rugMask), floorMask);
-    exposure = mix(exposure, mix(0.88, 0.42, rugMask), floorMask);
+    rough = mix(rough, clamp(stAlb.a * 0.78, 0.42, 0.88), floorMask);
+    gloss = mix(gloss, 0.24, floorMask);
+    exposure = mix(exposure, 0.84, floorMask);
   }
 
   // Soft architectural corner AO seam where hearth flagstone meets charcoal brick wall & marble surround
@@ -295,27 +288,29 @@ void bakeAlpineFireplace(vec2 uv, float aspect) {
   albedo *= (1.0 - 0.48 * wallFloorAO);
   exposure *= (1.0 - 0.28 * wallFloorAO);
 
-  // 8. Right Cast-Iron Fireplace Tool Stand (deep charcoal wrought iron + grounding contact shadow)
+  // 8. Right Cast-Iron Fireplace Tool Stand (solid sculpted matte blackened iron — zero wireframe halo!)
   vec2 tP = vec2((uv.x - 0.79) * aspect, uv.y - 0.12);
   if (abs(tP.x) < 0.13 && tP.y > -0.05 && tP.y < 0.30) {
-    // Directional grounding shadow under iron base extending right (away from fire)
-    float toolBaseSh = invSmooth(0.018, 0.068, length(vec2((tP.x - 0.012) * 0.85, (tP.y + 0.008) * 3.8)));
-    albedo *= (1.0 - 0.54 * toolBaseSh);
-    exposure *= (1.0 - 0.32 * toolBaseSh);
+    float toolBaseSh = invSmooth(0.018, 0.072, length(vec2((tP.x - 0.014) * 0.82, (tP.y + 0.008) * 3.6)));
+    albedo *= (1.0 - 0.58 * toolBaseSh);
+    exposure *= (1.0 - 0.36 * toolBaseSh);
 
-    float baseD = sdRoundBox(tP - vec2(0.0, 0.0), vec2(0.042, 0.009), 0.004);
-    float poleD = sdSegment(tP, vec2(0.0, 0.005), vec2(0.0, 0.245)) - 0.0045;
-    float pokerD = sdSegment(tP, vec2(-0.020, 0.018), vec2(-0.016, 0.225)) - 0.0032;
-    float shovelD = sdSegment(tP, vec2(0.020, 0.018), vec2(0.016, 0.225)) - 0.0032;
-    float topBar = sdSegment(tP, vec2(-0.024, 0.232), vec2(0.024, 0.232)) - 0.0035;
-    float toolD = min(min(baseD, poleD), min(min(pokerD, shovelD), topBar));
-    float toolM = invSmooth(-0.002, 0.003, toolD);
+    float baseD = sdRoundBox(tP - vec2(0.0, 0.002), vec2(0.044, 0.011), 0.004);
+    float poleD = sdSegment(tP, vec2(0.0, 0.006), vec2(0.0, 0.246)) - 0.0062;
+    float finialD = length(tP - vec2(0.0, 0.254)) - 0.0095;
+    float pokerD = sdSegment(tP, vec2(-0.022, 0.022), vec2(-0.018, 0.226)) - 0.0046;
+    float shovelHead = sdRoundBox(tP - vec2(0.022, 0.036), vec2(0.013, 0.018), 0.004);
+    float shovelD = min(sdSegment(tP, vec2(0.022, 0.048), vec2(0.018, 0.226)) - 0.0044, shovelHead);
+    float topBar = sdSegment(tP, vec2(-0.026, 0.232), vec2(0.026, 0.232)) - 0.0048;
+    float toolD = min(min(min(baseD, poleD), finialD), min(min(pokerD, shovelD), topBar));
+    float toolM = invSmooth(-0.0018, 0.0022, toolD);
     if (toolM > 0.001) {
-      albedo = mix(albedo, vec3(0.009, 0.009, 0.011), toolM);
-      normalXY = mix(normalXY, vec2(-0.68, 0.12), toolM);
-      rough = mix(rough, 0.42, toolM);
-      gloss = mix(gloss, 0.26, toolM);
-      exposure = mix(exposure, 0.35, toolM);
+      float ironShade = 0.65 + 0.35 * smoothstep(0.03, -0.03, tP.x);
+      albedo = mix(albedo, vec3(0.014, 0.013, 0.015) * ironShade, toolM);
+      normalXY = mix(normalXY, vec2(-0.36, 0.14), toolM);
+      rough = mix(rough, 0.62, toolM);
+      gloss = mix(gloss, 0.14, toolM);
+      exposure = mix(exposure, 0.26, toolM);
     }
   }
 
@@ -329,29 +324,6 @@ void bakeAlpineFireplace(vec2 uv, float aspect) {
 // =========================================================================
 // THEME 1: Lofoten / Tromso Arctic Fjord (24mm Wide-Angle)
 // =========================================================================
-// Fractal multi-tiered snow-laden spruce silhouette (replaces sawtooth triangles)
-vec2 evalSpruceTree(vec2 p, float h, float w, float seed) {
-  // Returns (treeMask, snowOnBough)
-  if (p.y < -0.01 || p.y > h * 1.06 || abs(p.x) > w * 1.25) return vec2(0.0);
-  float t = clamp(p.y / max(h, 0.01), 0.0, 1.0);
-  // Trunk near bottom
-  float trunk = invSmooth(w * 0.12, w * 0.17, abs(p.x)) * invSmooth(0.16, 0.24, t);
-
-  // 5 drooping bough tiers
-  float tiers = 5.0 + floor(fract(seed * 3.1) * 2.0);
-  float tierPhase = fract(t * tiers);
-  float droop = (1.0 - tierPhase) * 0.55;
-  float boughW = w * (1.0 - pow(t, 0.82)) * (0.48 + 0.62 * droop);
-  // Organic needle irregularity
-  float needle = (tNoise(vec2(p.x * 58.0 + seed * 17.0, p.y * 42.0)) - 0.5) * w * 0.28;
-  float crown = invSmooth(boughW + needle - 0.003, boughW + needle + 0.004, abs(p.x)) * smoothstep(0.06, 0.14, t);
-
-  float mask = max(trunk, crown);
-  // Snow settles on the upper half of each drooping bough tier
-  float snow = crown * smoothstep(0.42, 0.85, tierPhase) * smoothstep(0.18, 0.85, t);
-  return vec2(mask, snow);
-}
-
 void bakeLofotenAurora(vec2 uv, float aspect) {
   float mx = uv.x * aspect;
 
@@ -469,38 +441,42 @@ void bakeLofotenAurora(vec2 uv, float aspect) {
     }
   }
 
-  // 5. Organic Clustered Snow-Laden Spruce Stands on left & right shores (3 irregular depth layers)
-  float treeZone = smoothstep(0.16, 0.35, abs(uv.x - 0.53));
-  if (treeZone > 0.01 && uv.y > shoreH - 0.01 && uv.y < shoreH + 0.18) {
-    for (int row = 0; row < 3; row++) {
-      float fRow = float(row);
-      float spacing = row == 0 ? 0.056 : (row == 1 ? 0.078 : 0.104);
-      float offset = row == 0 ? 0.014 : (row == 1 ? 0.047 : 0.083);
-      float id = floor((mx + offset) / spacing);
-      float seed = hash21(vec2(id, fRow * 7.3 + 1.9));
-      float hRnd = hash21(vec2(id, 4.7 + fRow * 2.3));
-      // Organic clumping so trees form natural Nordic spruce groves with scenic clearings
-      float clump = smoothstep(0.24, 0.72, tNoise(vec2(id * 0.42 + fRow * 3.7, 1.8)));
-      if (clump > 0.15) {
-        float centerX = (id + 0.5 + (seed - 0.5) * 0.58) * spacing - offset;
-        float baseShift = (row == 0 ? 0.002 : (row == 1 ? -0.002 : -0.006)) + (seed - 0.5) * 0.004;
-        float h = (0.032 + 0.078 * hRnd * clump) * treeZone * (row == 0 ? 0.76 : (row == 1 ? 0.96 : 1.12));
-        float w = h * (0.31 + 0.12 * seed);
-        vec2 res = evalSpruceTree(vec2(mx - centerX, uv.y - (shoreH + baseShift)), h, w, seed);
-        if (res.x > 0.001) {
-          vec3 pineCol = mix(vec3(0.012, 0.026, 0.042), vec3(0.006, 0.015, 0.023), fRow * 0.5);
-          vec3 snowTip = mix(vec3(0.075, 0.16, 0.22), vec3(0.105, 0.21, 0.27), fRow * 0.5);
-          vec3 col = mix(pineCol, snowTip, res.y * (0.64 + 0.12 * fRow));
-          // Subtle shoreline aerial mist on the back conifer layer for depth separation
-          if (row == 0) {
-            col = mix(col, vec3(0.032, 0.072, 0.108), 0.26);
-          }
-          albedo = mix(albedo, col, res.x * 0.96);
-          normalXY = mix(normalXY, vec2(sign(mx - centerX) * 0.3, 0.4), res.x);
-          rough = mix(rough, 0.90, res.x);
-          gloss = mix(gloss, 0.06, res.x);
-          exposure = mix(exposure, mix(0.14, 0.30, fRow * 0.5), res.x);
+  // 5. Photorealistic Multi-Layer Boreal Conifer Treeline Silhouette (replaces geometric triangle sprites!)
+  float shoreSide = smoothstep(0.16, 0.38, abs(uv.x - 0.52));
+  if (shoreSide > 0.01 && uv.y > shoreH - 0.012 && uv.y < shoreH + 0.16) {
+    // Two organic depth-layered irregular boreal forest ridges (distant misty ridge + near gnarled spruce treeline)
+    for (int layer = 0; layer < 2; layer++) {
+      float fl = float(layer);
+      float freq = layer == 0 ? 11.5 : 7.8;
+      float seedOff = layer == 0 ? 3.1 : 17.4;
+      // Continuous irregular jagged conifer canopy using ridged spire harmonics + multi-scale FBM
+      float macroCanopy = fbm3(vec2(mx * (2.6 + fl * 0.9) + seedOff, 1.4));
+      // Fine jagged boreal spruce spire tips tapering smoothly to zero into the open fjord bay
+      float spireFine = pow(0.5 + 0.5 * sin(mx * (46.0 + fl * 19.0) + fbm3(vec2(mx * 9.0 + seedOff, 2.2)) * 6.5), 2.1);
+      float spireMed  = pow(0.5 + 0.5 * sin(mx * (22.0 + fl * 7.0) + seedOff), 1.6);
+      float needleJit = (fbm3(vec2(mx * freq * 5.2 + seedOff, uv.y * 52.0)) - 0.5) * 0.014 * shoreSide;
+      float groveEnv = smoothstep(0.16, 0.72, macroCanopy);
+      float treeH = (0.012 + 0.078 * groveEnv * (0.34 + 0.38 * spireMed + 0.28 * spireFine)) * shoreSide * (layer == 0 ? 0.86 : 1.08);
+      float baseOff = layer == 0 ? 0.002 : -0.004;
+      float topY = shoreH + baseOff + treeH + needleJit;
+      float mask = invSmooth(topY - 0.003, topY + 0.003, uv.y) * smoothstep(shoreH + baseOff - 0.006, shoreH + baseOff + 0.004, uv.y) * smoothstep(0.004, 0.014, treeH);
+      if (mask > 0.001) {
+        float relH = clamp((uv.y - (shoreH + baseOff)) / max(treeH, 0.01), 0.0, 1.0);
+        float branchTex = fbm3(vec2(mx * 42.0 + seedOff, uv.y * 55.0));
+        // Subtle frost/snow dusted strictly on irregular upper bough clusters (never geometric stripes!)
+        float snowClump = smoothstep(0.56, 0.82, branchTex) * smoothstep(0.32, 0.95, relH);
+        vec3 deepPine = layer == 0 ? vec3(0.012, 0.028, 0.046) : vec3(0.005, 0.013, 0.022);
+        vec3 snowDust = layer == 0 ? vec3(0.062, 0.125, 0.175) : vec3(0.088, 0.172, 0.225);
+        vec3 col = mix(deepPine, snowDust, snowClump * (layer == 0 ? 0.42 : 0.58));
+        // Atmospheric shoreline mist separates back conifer stand from near foreground trees
+        if (layer == 0) {
+          col = mix(col, vec3(0.032, 0.070, 0.104), 0.34 * (1.0 - relH * 0.4));
         }
+        albedo = mix(albedo, col, mask * 0.95);
+        normalXY = mix(normalXY, vec2((branchTex - 0.5) * 0.45, 0.35), mask);
+        rough = mix(rough, 0.92, mask);
+        gloss = mix(gloss, 0.04, mask);
+        exposure = mix(exposure, layer == 0 ? 0.10 : 0.24, mask);
       }
     }
   }
@@ -574,14 +550,232 @@ void bakeLofotenAurora(vec2 uv, float aspect) {
   outNormalMat = vec4(clamp(normalXY * 0.5 + 0.5, 0.0, 1.0), clamp(rough, 0.05, 1.0), clamp(exposure, 0.0, 1.0));
 }
 
+// =========================================================================
+// THEME 2: Starry Night Beach & Surging Surf Bonfire (24mm Coastal Wide-Angle)
+// =========================================================================
+void bakeStarryBeach(vec2 uv, float aspect) {
+  float mx = uv.x * aspect;
+  float horizonY = 0.438;
+
+  // 1. Deep Oceanic Starry Night Sky + Milky Way Galactic Rift + Razor 5-8% Crescent Moon
+  vec3 skyTop = vec3(0.0022, 0.0055, 0.0170);
+  vec3 skyMid = vec3(0.0068, 0.0160, 0.0400);
+  vec3 skyHor = vec3(0.0175, 0.0360, 0.0680);
+  vec3 albedo = mix(skyHor, skyMid, smoothstep(horizonY, 0.68, uv.y));
+  albedo = mix(albedo, skyTop, smoothstep(0.64, 1.0, uv.y));
+
+  vec2 normalXY = vec2(0.0);
+  float rough = 1.0;
+  float gloss = 0.0;
+  float exposure = 0.0;
+
+  if (uv.y > horizonY - 0.01) {
+    float skyFade = smoothstep(horizonY - 0.002, horizonY + 0.14, uv.y);
+
+    // Analytical Razor-Thin Crescent Moon (5-8% silver sliver + 3-4% subtle Earthshine)
+    // Computed FIRST so the lunar disc cleanly occludes all background stars & Milky Way!
+    vec2 moonPos = vec2(0.68, 0.78);
+    vec2 mp = vec2((uv.x - moonPos.x) * aspect, uv.y - moonPos.y);
+    float moonR = 0.0265;
+    float dMoon = length(mp);
+    float moonDisc = invSmooth(moonR - 0.0012, moonR + 0.0012, dMoon);
+
+    // Cohesive Astrophotography Milky Way Galactic Band sweeping diagonally across the sky
+    vec2 mwUv = vec2((uv.x - 0.44) * aspect, uv.y - 0.68);
+    vec2 mwRot = rot2(0.52) * mwUv;
+    float mwArch = mwRot.x + 0.07 * sin(mwRot.y * 2.8 + 0.4);
+    float mwCore = exp(-pow(mwArch * 2.65, 2.0));
+    float mwBroad = exp(-pow(mwArch * 1.45, 2.0));
+    float mwCloud = 0.55 + 0.45 * fbm4(vec2(mwRot.x * 3.8 + 2.1, mwRot.y * 2.6 - 1.3));
+    float mwFine = fbm3(vec2(mwRot.x * 11.0 - 1.2, mwRot.y * 7.5 + 2.4));
+    // Authentic dark Great Rift dust lane threading softly along the galactic spine
+    float mwRift = (fbm3(vec2(mwRot.x * 6.5 - 1.7, mwRot.y * 4.2 + 0.9)) - 0.5) * 0.06;
+    float dustLane = exp(-pow((mwArch - mwRift) * 15.5, 2.0)) * 0.46;
+    float mwGlow = (mwBroad * 0.34 + mwCore * 0.78 * mwCloud) * (1.0 - dustLane) * (0.78 + 0.22 * mwFine) * skyFade * (1.0 - moonDisc);
+    vec3 mwTint = mix(vec3(0.24, 0.36, 0.58), vec3(0.54, 0.58, 0.70), mwCore * mwCloud);
+    albedo += mwTint * mwGlow * 0.115;
+
+    // High-density multi-temperature starfield (auto-masked behind lunar disc!)
+    float starMask = (1.0 - moonDisc) * skyFade;
+    vec2 starUv = vec2(mx, uv.y);
+    // Layer A: Fine dense dusty Milky Way & zenith micro-stars
+    {
+      vec2 g = starUv * 195.0;
+      vec2 id = floor(g);
+      vec2 f = fract(g) - 0.5;
+      vec2 rnd = hash22(id + 47.3);
+      float thresh = mix(0.968, 0.905, mwCore * 0.92);
+      if (rnd.x > thresh) {
+        vec2 off = (rnd - 0.5) * 0.56;
+        float star = invSmooth(0.0, 0.115, length(f - off));
+        vec3 sCol = mix(vec3(0.70, 0.84, 1.0), vec3(1.0, 0.92, 0.80), rnd.y);
+        albedo += sCol * star * starMask * (0.40 + 0.44 * rnd.y);
+      }
+    }
+    // Layer B: Crisp medium coastal night stars
+    {
+      vec2 g = starUv * 96.0;
+      vec2 id = floor(g);
+      vec2 f = fract(g) - 0.5;
+      vec2 rnd = hash22(id + 131.9);
+      float thresh = mix(0.955, 0.928, mwCore * 0.65);
+      if (rnd.x > thresh) {
+        vec2 off = (rnd - 0.5) * 0.52;
+        float star = invSmooth(0.0, 0.105, length(f - off));
+        vec3 sCol = mix(vec3(0.74, 0.88, 1.0), vec3(1.0, 0.90, 0.72), rnd.y);
+        albedo += sCol * star * starMask * (0.68 + 0.38 * fract(rnd.x * 43.0));
+      }
+    }
+    // Layer C: Sparse 1st-magnitude nautical anchor stars with delicate cross-glint
+    {
+      vec2 g = starUv * 38.0;
+      vec2 id = floor(g);
+      vec2 f = fract(g) - 0.5;
+      vec2 rnd = hash22(id + 263.7);
+      if (rnd.x > 0.980) {
+        vec2 off = (rnd - 0.5) * 0.44;
+        vec2 df = f - off;
+        float d = length(df);
+        float core = invSmooth(0.0, 0.062, d);
+        float halo = exp(-d * 15.0) * 0.22;
+        float glint = (exp(-abs(df.x) * 40.0) * exp(-abs(df.y) * 9.5)
+                     + exp(-abs(df.y) * 40.0) * exp(-abs(df.x) * 9.5)) * 0.16;
+        vec3 aCol = mix(vec3(0.78, 0.90, 1.0), vec3(1.0, 0.93, 0.78), rnd.y);
+        albedo += aCol * (core * 1.10 + halo + glint) * starMask * smoothstep(horizonY + 0.05, 0.64, uv.y);
+      }
+    }
+
+    // Restrained directional lunar atmospheric forward-scatter (in front of moon too -> zero dark-disc cutout!)
+    vec2 sunlitDir = normalize(vec2(0.88, -0.47));
+    float sunlitSide = smoothstep(-0.35, 0.65, dot(normalize(mp + vec2(1e-5)), sunlitDir));
+    float moonHalo = (exp(-dMoon * 24.0) * 0.052 + exp(-dMoon * 58.0) * 0.095) * (0.20 + 0.80 * sunlitSide);
+    albedo += vec3(0.68, 0.80, 0.96) * moonHalo;
+
+    // True Astronomical 2-Equal-Circle Razor Crescent (~6.5% phase, needle-sharp horns) + Subtle Earthshine
+    if (moonDisc > 0.001) {
+      // Equal radius moonR shifted by 0.215*R along (-sunlitDir) creates mathematically exact tapered crescent horns!
+      float shadowDist = length(mp + sunlitDir * (moonR * 0.215));
+      float shadowMask = invSmooth(moonR - 0.0012, moonR + 0.0012, shadowDist);
+      float crescent = clamp(moonDisc * (1.0 - shadowMask), 0.0, 1.0);
+      // Soft spherical limb shading across the razor arc
+      float limbTerm = smoothstep(0.0, 0.0055, shadowDist - moonR);
+      float maria = fbm3(mp * 54.0 + vec2(3.1, 1.7));
+      // Subtle 3-4% Earthshine gently brighter than local sky+scatter -> natural lunar sphere, zero eclipse hole!
+      vec3 earthshine = albedo + vec3(0.004, 0.007, 0.014) * (0.55 + 0.55 * maria);
+      vec3 silverArc = vec3(1.18, 1.25, 1.36) * (0.64 + 0.36 * limbTerm) * (0.90 + 0.12 * maria);
+      vec3 moonCol = mix(earthshine, silverArc, crescent);
+      albedo = mix(albedo, moonCol, moonDisc);
+    }
+
+    // 2. Distant low atmospheric coastal headland silhouettes (organic rolling ridges, ZERO triangles/seams!)
+    // Far-left coastal headland tapering smoothly to zero into the open ocean horizon
+    float leftEnv = invSmooth(0.02, 0.34, uv.x);
+    if (leftEnv > 0.001 && uv.y < horizonY + 0.075) {
+      float capeH = (0.006 + 0.036 * fbm3(vec2(mx * 3.2 + 1.4, 0.6)) + 0.010 * fbm3(vec2(mx * 9.0, 2.2))) * leftEnv * leftEnv;
+      float capeTop = horizonY + capeH;
+      float capeM = invSmooth(capeTop - 0.0025, capeTop + 0.0025, uv.y) * smoothstep(horizonY - 0.002, horizonY + 0.002, uv.y) * smoothstep(0.002, 0.008, capeH);
+      if (capeM > 0.001) {
+        vec3 capeCol = mix(vec3(0.007, 0.013, 0.024), vec3(0.014, 0.026, 0.044), smoothstep(horizonY, capeTop, uv.y));
+        albedo = mix(albedo, capeCol, capeM * 0.92);
+      }
+    }
+    // Ultra-distant faint far-right sea promontory for horizon balance
+    float rightEnv = smoothstep(0.76, 0.98, uv.x);
+    if (rightEnv > 0.001 && uv.y < horizonY + 0.045) {
+      float promH = (0.004 + 0.020 * fbm3(vec2(mx * 4.1 + 7.2, 1.3))) * rightEnv * rightEnv;
+      float promTop = horizonY + promH;
+      float promM = invSmooth(promTop - 0.002, promTop + 0.002, uv.y) * smoothstep(horizonY - 0.002, horizonY + 0.002, uv.y) * smoothstep(0.0015, 0.006, promH);
+      if (promM > 0.001) {
+        albedo = mix(albedo, vec3(0.011, 0.022, 0.039), promM * 0.85);
+      }
+    }
+  }
+
+  // 3. Dark Coastal Ocean Base (y: 0.16 .. horizonY; animated waves & Fresnel render in scene.glsl.js)
+  if (uv.y <= horizonY + 0.003) {
+    float seaGrad = smoothstep(0.16, horizonY, uv.y);
+    vec3 seaBase = mix(vec3(0.005, 0.013, 0.026), vec3(0.009, 0.021, 0.042), seaGrad);
+    float seaMask = invSmooth(horizonY - 0.002, horizonY + 0.002, uv.y);
+    albedo = mix(albedo, seaBase, seaMask);
+    rough = mix(rough, 0.14, seaMask);
+    gloss = mix(gloss, 0.88, seaMask);
+    exposure = mix(exposure, 0.08, seaMask);
+  }
+
+  // 4. Foreground Dark Coastal Beach Sand & Wind-Rippled Dunes (y: 0.00 .. 0.245)
+  // Baked up to 0.245 so wet-sand mirror strip (wetY..swashY) always has real micro-sand texture underneath!
+  vec2 fireUv = vec2(0.53, 0.125);
+  float sandTop = 0.245;
+  float sandMask = invSmooth(sandTop - 0.006, sandTop + 0.006, uv.y);
+  if (sandMask > 0.001) {
+    vec2 duneCoord = vec2(mx * 7.8, uv.y * 30.0);
+    float hC = fbm3(duneCoord);
+    float hX = fbm3(duneCoord + vec2(0.06, 0.0));
+    float hY = fbm3(duneCoord + vec2(0.0, 0.06));
+    float grain = texture(uNoiseTex, vec2(mx * 5.5, uv.y * 8.5)).a;
+    vec2 sandNorm = vec2((hC - hX) * 2.1 + (grain - 0.5) * 0.18, 0.58 + (hC - hY) * 1.7);
+
+    // Rich dark nocturnal coastal basalt-taupe sand (catches warm firelight & cool moon sheen)
+    vec3 darkSand = mix(vec3(0.014, 0.016, 0.020), vec3(0.036, 0.033, 0.032), hC * 0.72 + grain * 0.28);
+    // Subtle dark ash & charcoal scorch ring right beneath the beach bonfire
+    vec2 cf = vec2((uv.x - fireUv.x) * aspect, (uv.y - (fireUv.y - 0.006)) * 2.55);
+    float scorch = invSmooth(0.14, 0.26, length(cf) + (fbm3(cf * 5.0) - 0.5) * 0.05);
+    darkSand = mix(darkSand, vec3(0.009, 0.008, 0.009), scorch * 0.78);
+
+    albedo = mix(albedo, darkSand, sandMask);
+    normalXY = mix(normalXY, sandNorm, sandMask);
+    rough = mix(rough, 0.78, sandMask);
+    gloss = mix(gloss, 0.16 + grain * 0.10, sandMask);
+    exposure = mix(exposure, 0.96, sandMask);
+  }
+
+  // 5. Back Half of Irregular Dark Coastal Basalt Cobble Pit (behind logs; front cobbles render OVER logs in scene.glsl.js!)
+  float campScale = 0.54;
+  vec2 fp = vec2((uv.x - fireUv.x) * aspect, uv.y - fireUv.y) / campScale;
+  if (length(fp) < 0.38) {
+    for (int i = 0; i < 7; i++) {
+      float fi = float(i);
+      float jitA = (hash21(vec2(fi, 11.4)) - 0.5) * 0.16;
+      float ang = 0.20 + fi * 0.46 + jitA;
+      float radX = 0.232 + (hash21(vec2(fi, 3.3)) - 0.5) * 0.030;
+      float radY = 0.058 + (hash21(vec2(fi, 7.9)) - 0.5) * 0.014;
+      vec2 sc = vec2(cos(ang) * radX, sin(ang) * radY - 0.018);
+      vec2 sp = fp - sc;
+      float rJit = 0.033 + 0.013 * hash21(vec2(fi, 5.7));
+      float rockFacet = (fbm3(sp * 24.0 + fi * 3.9) - 0.5) * 0.014;
+      float rdStone = length(sp * vec2(0.80, 1.36)) - rJit + rockFacet;
+      if (rdStone < 0.006) {
+        float sm = invSmooth(-0.0035, 0.006, rdStone);
+        float rTex = fbm3(sp * 26.0 + fi * 2.9);
+        vec3 rockCol = mix(vec3(0.014, 0.017, 0.022), vec3(0.044, 0.046, 0.052), rTex);
+        rockCol *= smoothstep(-rJit * 0.85, rJit * 0.45, sp.y);
+        vec2 stNorm = normalize(vec2(sp.x * 0.8, sp.y - 0.015) + vec2(0.0001)) * 0.82;
+        albedo = mix(albedo, rockCol, sm);
+        normalXY = mix(normalXY, stNorm, sm);
+        rough = mix(rough, 0.72, sm);
+        gloss = mix(gloss, 0.24, sm);
+        exposure = mix(exposure, 1.0, sm);
+      }
+    }
+  }
+
+  // 6. Grounding shadow for left sun-bleached driftwood woodpile nestled in beach sand
+  blendWoodpile(uv, aspect, vec2(0.205, 0.110), 0.54, 0.0, false, albedo, normalXY, rough, gloss, exposure);
+
+  outAlbedo = vec4(albedo, gloss);
+  outNormalMat = vec4(clamp(normalXY * 0.5 + 0.5, 0.0, 1.0), clamp(rough, 0.05, 1.0), clamp(exposure, 0.0, 1.0));
+}
+
 void main() {
   // 3% overscan mapping: vUv [0,1] -> world uv [-0.03, 1.03]
   vec2 uv = vUv * 1.06 - 0.03;
   float aspect = uRes.x / max(uRes.y, 1.0);
   if (uTheme == 0) {
     bakeAlpineFireplace(uv, aspect);
-  } else {
+  } else if (uTheme == 1) {
     bakeLofotenAurora(uv, aspect);
+  } else {
+    bakeStarryBeach(uv, aspect);
   }
 }
 `;

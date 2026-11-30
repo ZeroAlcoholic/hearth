@@ -95,7 +95,7 @@ uniform sampler2D uSceneTex;
 uniform sampler2D uFireTex;
 uniform sampler2D uBloomTex;
 uniform float uTime;
-uniform float uThemeMix;
+uniform float uOutdoorMix;
 uniform float uBloomStrength;
 uniform int uUseFloatHDR;
 
@@ -120,9 +120,9 @@ void main() {
   // Cinematic HDR Dual Kawase Bloom
   col += bloomCol * uBloomStrength;
 
-  // Soft cinematic Chiaroscuro vignette (stronger in cabin, gentler in wide Arctic sky)
+  // Soft cinematic Chiaroscuro vignette (stronger in cabin, gentler in wide Arctic & Starry Beach skies)
   vec2 vc = (vUv - 0.5) * vec2(1.12, 1.04);
-  float vigAmt = mix(0.68, 0.34, uThemeMix);
+  float vigAmt = mix(0.68, 0.34, uOutdoorMix);
   float vig = clamp(1.0 - dot(vc, vc) * vigAmt, 0.28, 1.0);
   col *= vig;
 

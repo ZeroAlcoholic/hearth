@@ -1,0 +1,74 @@
+name: Deploy Hearth to GitHub Pages
+
+on:
+  push:
+    branches: ["main"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: "pages"
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Bundle & minify single hashed app.js with esbuild
+        run: |
+          mkdir -p dist
+          npx --yes esbuild src/main.js \
+            --bundle \
+            --minify \
+            --format=iife \
+            --target=es2020 \
+            --outfile=dist/app.min.js
+          HASH=$(sha256sum dist/app.min.js | cut -c1-10)
+          BUNDLE="app.${HASH}.min.js"
+          mv dist/app.min.js "dist/${BUNDLE}"
+          node -e '
+            const fs = require("fs");
+            const bundle = process.argv[1];
+            let html = fs.readFileSync("index.html", "utf8");
+            const tag = "<script type=\"module\" src=\"./src/main.js\"></script>";
+            if (!html.includes(tag)) {
+              throw new Error("Entry script tag not found in index.html");
+            }
+            html = html.replace(tag, `<script defer src="./${bundle}"></script>`);
+            fs.writeFileSync("dist/index.html", html, "utf8");
+          ' "${BUNDLE}"
+          cp .nojekyll dist/.nojekyll
+          if [ -f standalone.html ]; then cp standalone.html dist/standalone.html; fi
+          ls -lh dist/
+          gzip -c "dist/${BUNDLE}" | wc -c | awk '{printf "Gzipped bundle size: %.1f KB\n", $1/1024}'
+
+      - name: Setup Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+
+  deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    needs: build
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

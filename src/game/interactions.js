@@ -56,23 +56,23 @@ export class InteractionController {
   _isInsideFireZone(nx, ny, isTouch = false) {
     const fp = this.state.getFireScreenPos();
     const pad = isTouch ? 1.24 : 1.0;
-    const rx = (this.state.themeMix > 0.5 ? 0.15 : 0.21) * pad;
-    const ry = (this.state.themeMix > 0.5 ? 0.17 : 0.25) * pad;
+    const isOutdoor = this.state.getOutdoorWeight() > 0.5;
+    const rx = (isOutdoor ? 0.15 : 0.21) * pad;
+    const ry = (isOutdoor ? 0.17 : 0.25) * pad;
     const dx = (nx - fp.x) / rx;
     const dy = (ny - (fp.y - 0.05)) / ry;
     return (dx * dx + dy * dy) <= 1.0;
   }
 
   _isOnWoodpile(nx, ny, isTouch = false) {
-    // Matches baked woodpile centers: Fireplace (0.165, 0.862), Aurora (0.22, 0.888)
-    const isAurora = this.state.themeMix > 0.5;
+    // Matches baked woodpile centers across all 3 themes (Fireplace / Aurora / Beach driftwood)
+    const isOutdoor = this.state.getOutdoorWeight() > 0.5;
+    const wp = this.state.getWoodpileScreenPos();
     const pad = isTouch ? 1.30 : 1.05;
-    const wx = isAurora ? 0.22 : 0.165;
-    const wy = isAurora ? 0.888 : 0.862;
-    const rx = (isAurora ? 0.095 : 0.125) * pad;
-    const ry = (isAurora ? 0.095 : 0.125) * pad;
-    const dx = (nx - wx) / rx;
-    const dy = (ny - wy) / ry;
+    const rx = (isOutdoor ? 0.095 : 0.125) * pad;
+    const ry = (isOutdoor ? 0.095 : 0.125) * pad;
+    const dx = (nx - wp.x) / rx;
+    const dy = (ny - wp.y) / ry;
     return (dx * dx + dy * dy) <= 1.0;
   }
 
@@ -136,10 +136,11 @@ export class InteractionController {
   _triggerWoodpileTake(dustX, dustY) {
     this.state.takeWoodpileLog();
     this.audio.playWoodPickup();
-    const isAurora = this.state.themeMix > 0.5;
-    const wx = dustX ?? (isAurora ? 0.22 : 0.165);
-    const wy = dustY ?? (isAurora ? 0.888 : 0.862);
-    this.particles.spawnWoodpileDust(wx, wy, isAurora);
+    const isSnow = this.state.getThemeWeight(1) > 0.5;
+    const wp = this.state.getWoodpileScreenPos();
+    const wx = dustX ?? wp.x;
+    const wy = dustY ?? wp.y;
+    this.particles.spawnWoodpileDust(wx, wy, isSnow);
   }
 
   // Triggered by tapping an item button in the dock or woodpile
@@ -150,7 +151,8 @@ export class InteractionController {
       this._triggerWoodpileTake();
     }
     const fp = this.state.getFireScreenPos();
-    this.particles.spawnThrownItem(itemId, startX, startY, fp.x, fp.y - 0.008, flickVx, flickVy);
+    // Aim neatly into the heart of the burning ember bed so items settle INSIDE the flames!
+    this.particles.spawnThrownItem(itemId, startX, startY, fp.x, fp.y - 0.022, flickVx, flickVy);
     this.audio.playThrowSound(itemId);
   }
 
@@ -201,9 +203,9 @@ export class InteractionController {
       }
       this._notifyActivity(e.pointerType);
 
-      // 1. Direct woodpile press -> promote to physical drag-and-fling once moved > 12px
+      // 1. Direct woodpile press -> promote to physical drag-and-fling once moved (forgiving 22px single-touch tap!)
       if (this.activeGesture === 'woodpile-grab') {
-        if (Math.hypot(e.clientX - this.downX, e.clientY - this.downY) > 12) {
+        if (Math.hypot(e.clientX - this.downX, e.clientY - this.downY) > (isTouch ? 22 : 12)) {
           this.dragMoved = true;
           this.beginItemDrag('oak', e.clientX, e.clientY, e.pointerId, e.pointerType, true);
         }
@@ -231,8 +233,8 @@ export class InteractionController {
         }
         if (this.activeGesture === 'roast-move') {
           const movedDist = Math.hypot(e.clientX - this.downX, e.clientY - this.downY);
-          // 26px touch forgiveness prevents infrared meeting-room screen finger jitter from cancelling tap-to-flip!
-          if (!this.dragMoved && movedDist > (isTouch ? 26 : 6)) {
+          // 36px single-touch forgiveness prevents coarse meeting-room screen finger jitter from cancelling tap-to-flip!
+          if (!this.dragMoved && movedDist > (isTouch ? 36 : 6)) {
             this.dragMoved = true;
           }
           if (this.dragMoved) {
@@ -319,9 +321,9 @@ export class InteractionController {
       if (this.state.roast.tool !== 'none') {
         if (this.state.roast.eating) return;
         if (!isTouch) {
-          // Desktop mouse: click far bottom-right when cooked to eat, otherwise instant flip!
+          // Desktop mouse: click generous bottom-right zone when warmed/cooked to eat, otherwise instant flip!
           const sum = this.state.getRoastSummary();
-          if (sum.avg >= 0.22 && nx > 0.80 && ny > 0.68) {
+          if (sum.avg >= 0.14 && nx > 0.68 && ny > 0.60) {
             this.finishRoast();
           } else {
             this.flipRoast();
@@ -353,7 +355,7 @@ export class InteractionController {
         return;
       }
 
-      // Click/touch inside fire -> poke & scatter sparks
+      // Click/touch inside fire -> hearty single-tap spark scatter OR drag-to-poke
       if (this._isInsideFireZone(nx, ny, isTouch)) {
         this.activePointerId = e.pointerId;
         this.activePointerType = e.pointerType;
@@ -363,8 +365,8 @@ export class InteractionController {
         try { this.canvas.setPointerCapture(e.pointerId); } catch (_) {}
         const fp = this.state.getFireScreenPos();
         const dir = clamp((nx - fp.x) * 8, -1, 1);
-        this.state.applyPoke(dir * 24, -10);
-        this.particles.spawnSparkBurst(nx, ny, 16, 1.15, dir, this.state.chemMix);
+        this.state.applyPoke(dir * 28, -12);
+        this.particles.spawnSparkBurst(nx, ny, 22, 1.24, dir, this.state.chemMix);
         this.audio.playPokeSound(nx * 2 - 1);
         return;
       }
@@ -409,9 +411,9 @@ export class InteractionController {
             // Quick forgiving touch tap while roasting -> crisp flip!
             this.flipRoast();
           } else if (this.dragMoved) {
-            // Natural pull-back-to-eat gesture: pull cooked skewer toward bottom-right handle to eat!
+            // Generous pull-back-to-eat zone: pull warmed/cooked skewer toward bottom-right to eat effortlessly!
             const sum = this.state.getRoastSummary();
-            if (sum.avg >= 0.22 && nx > 0.80 && ny > 0.68) {
+            if (sum.avg >= 0.14 && nx > 0.68 && ny > 0.60) {
               this.finishRoast();
             }
           }
@@ -449,6 +451,7 @@ export class InteractionController {
         e.preventDefault();
         this.audio.ensureInit();
         this.state.bellowsActive = true;
+        this.state.triggerBellowsPulse(0.55);
         this.audio.playBellowsBurst();
       } else if ((e.code === 'KeyR' || e.code === 'KeyF') && this.state.roast.tool !== 'none') {
         this.flipRoast();
@@ -465,7 +468,10 @@ export class InteractionController {
     window.addEventListener('keyup', (e) => {
       if (e.code === 'Space') {
         e.preventDefault();
-        this.state.bellowsActive = false;
+        if (this.state.bellowsActive) {
+          this.state.bellowsActive = false;
+          this.audio.playBellowsRelease();
+        }
       }
     });
   }

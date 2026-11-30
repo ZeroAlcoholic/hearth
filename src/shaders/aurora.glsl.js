@@ -68,17 +68,16 @@ void main() {
   vec3 accRgb = vec3(0.0);
   float accA = 0.0;
 
-  // March upward through 3D atmospheric emission layer (28 smooth silky steps — zero electronic mesh!)
+  // March upward through 3D atmospheric emission layer with full stochastic sub-step jitter (zero horizon banding!)
   for (int i = 0; i < 28; i++) {
     if (i >= steps) break;
     float fi = float(i);
-    // Gentle sub-step jitter avoids both slice banding and half-res pixel-mesh grain
-    float hNorm = (fi + 0.35 + 0.30 * dither) / fSteps;
+    float hNorm = (fi + dither) / max(float(steps), 1.0);
     if (hNorm > 1.0) break;
 
-    // Curved altitude shell intersection: vertical columns automatically fan in true 3D perspective!
-    float alt = 0.92 + pow(hNorm, 1.18) * 1.25;
-    float pt = alt / max(rd.y + 0.08, 0.04);
+    // Exponentially spaced altitude shell: denser sampling near crisp ~100km lower border, silky fade aloft!
+    float alt = 0.90 + pow(hNorm, 1.28) * 1.38;
+    float pt = alt / max(rd.y + 0.085, 0.045);
     vec2 xz = rd.xz * pt;
 
     // 3 gracefully weaving geomagnetic ribbons across the sky dome

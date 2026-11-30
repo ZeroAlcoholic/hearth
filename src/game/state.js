@@ -7,7 +7,7 @@
  * - Cast-iron kettle thermal simmer (Fireplace) & 4-phase Aurora Substorm cycle
  */
 
-export const FIRE_MIN = 0.25;
+export const FIRE_MIN = 0.06;
 export const FIRE_MAX = 1.0;
 export const FIRE_BASE = 0.58;
 
@@ -26,8 +26,10 @@ export function clamp(v, lo, hi) {
 export class GameState {
   constructor() {
     this.time = 0;
-    this.targetTheme = 0; // 0 = Alpine Fireplace, 1 = Lofoten Aurora
-    this.themeMix = 0.0;
+    this.targetTheme = 0; // 0 = Alpine Fireplace, 1 = Lofoten Aurora, 2 = Starry Night Beach
+    this.fromTheme = 0;
+    this.toTheme = 0;
+    this.themeMix = 0.0;  // 0..1 smooth crossfade from fromTheme -> toTheme (0 when settled)
 
     // Fire thermal state
     this.fire = FIRE_BASE;
@@ -37,6 +39,9 @@ export class GameState {
     this.emberBoost = 0.0;
     this.windGust = 0.0;
     this.bellowsActive = false;
+    this.bellowsPressure = 0.0; // 0..1 smooth pneumatic bellows pressure (drives air-jet, sparks & coal glow)
+    this.bellowsPulse = 0.0;    // >0 guarantees a crisp 0.78s puff even on a single quick touchscreen tap!
+    this.paperFlash = 0.0;      // 0..1 brief bright golden parchment flash-ignition envelope
 
     // Flame chemistry (Copper teal vs Potassium violet alternating)
     this.chemTimer = 0.0;
@@ -57,6 +62,21 @@ export class GameState {
 
     // Aurora substorm wave (Theme 1)
     this.auroraSubstorm = 0.18;
+
+    // Non-periodic asymmetric Ocean Surf & Wet-Sand Retention state machine (Theme 2)
+    // Shared 1:1 between Beach GLSL shader and 3-layer stereo surf audio!
+    this.ocean = {
+      phase: 'swell',       // 'swell' (3-4s) -> 'crest' (0.8s) -> 'recede' (4-6s) -> 'trough' (2-4s)
+      phaseTime: 1.2,
+      phaseDur: 3.4,
+      waveStrength: 0.78,   // 0.62..0.90 regular wave, 0.96..1.24 occasional big long-period swell
+      swashLine: 0.24,      // 0..1 live water run-up edge on sand
+      wetLine: 0.42,        // 0..1 delayed wet-sand mirror edge (lags 4-6s behind swashLine!)
+      swellEnergy: 0.35,    // 0..1 deep sub-bass ocean buildup
+      crestEnergy: 0.0,     // 0..1 sharp breaking-crest peak
+      foamEnergy: 0.22,     // 0..1 trailing bubble-lace foam fizz
+      stereoSweep: 0.0      // -1..1 gentle lateral wave approach angle
+    };
 
     // Interactive Woodpile (4 dynamic upper logs over 3 baked base logs; never runs dry, smoothly restocks!)
     this.woodpile = {
@@ -87,12 +107,13 @@ export class GameState {
       heatRate: 0.0,      // current instantaneous heat
       sizzle: 0.0,        // 0..1 drives sizzling audio & oil/aroma wisps
       onFire: false,      // marshmallow caught flame! shake fast or tap blow button to extinguish
+      fireLevel: 0.0,     // smooth 0..1 visual flame ignition/extinguish envelope
       fireTimer: 0.0,
       nearIgnition: 0.0,  // 0..1 pre-ignition heat glow cue
       lastTargetX: 0.65,
       shakeAccum: 0.0,
-      eating: false,      // physical 2-bite pull-to-eat animation active
-      eatProgress: 0.0,   // 0..1 (0..0.24 pull up, 0.24 bite 1, 0.54 bite 2, 0.54..1.0 empty stick retracts)
+      eating: false,      // physical 1.35s 2-bite pull-to-eat animation active
+      eatProgress: 0.0,   // 0..1 (0..0.22 pull up, 0.22 bite 1, 0.58 bite 2, 0.92..1.0 empty stick retracts)
       eatBites: 0,        // 0, 1, 2
       eatStartX: 0.65,
       eatStartY: 0.55,
@@ -100,34 +121,100 @@ export class GameState {
     };
   }
 
+  setTargetTheme(idx) {
+    const next = ((idx % 3) + 3) % 3;
+    if (next === this.targetTheme) return;
+    this.targetTheme = next;
+    if (this.fromTheme === this.toTheme) {
+      this.toTheme = next;
+      this.themeMix = 0.0;
+    } else if (next === this.fromTheme) {
+      // Smoothly reverse mid-transition without visual pop
+      const prevTo = this.toTheme;
+      this.toTheme = this.fromTheme;
+      this.fromTheme = prevTo;
+      this.themeMix = 1.0 - this.themeMix;
+    } else {
+      // Switching to the 3rd theme mid-transition: anchor from dominant visible theme
+      this.fromTheme = this.themeMix >= 0.5 ? this.toTheme : this.fromTheme;
+      this.toTheme = next;
+      this.themeMix = 0.0;
+    }
+  }
+
+  setThemeImmediate(idx) {
+    const t = ((idx % 3) + 3) % 3;
+    this.targetTheme = t;
+    this.fromTheme = t;
+    this.toTheme = t;
+    this.themeMix = 0.0;
+  }
+
+  getThemeWeight(themeId) {
+    if (this.fromTheme === this.toTheme) {
+      return this.fromTheme === themeId ? 1.0 : 0.0;
+    }
+    let w = 0.0;
+    if (this.fromTheme === themeId) w += (1.0 - this.themeMix);
+    if (this.toTheme === themeId) w += this.themeMix;
+    return w;
+  }
+
+  getOutdoorWeight() {
+    return 1.0 - this.getThemeWeight(0);
+  }
+
+  isTransitioningTheme() {
+    return this.fromTheme !== this.toTheme;
+  }
+
   // Returns screen-space (0..1, top-down Y) center of current fire
   getFireScreenPos() {
-    // WebGL uv.y is bottom-up: Fireplace fireUv=(0.50, 0.245) -> screenY=0.755
-    // Aurora fireUv=(0.54, 0.132) -> screenY=0.868
-    const fx = 0.50 * (1 - this.themeMix) + 0.54 * this.themeMix;
-    const fy = (1.0 - 0.245) * (1 - this.themeMix) + (1.0 - 0.132) * this.themeMix;
+    // WebGL uv.y is bottom-up:
+    // Theme 0 Fireplace: (0.50, 0.245) -> screenY=0.755
+    // Theme 1 Aurora:    (0.54, 0.132) -> screenY=0.868
+    // Theme 2 Beach:     (0.53, 0.125) -> screenY=0.875
+    const w0 = this.getThemeWeight(0);
+    const w1 = this.getThemeWeight(1);
+    const w2 = this.getThemeWeight(2);
+    const fx = 0.50 * w0 + 0.54 * w1 + 0.53 * w2;
+    const fy = (1.0 - 0.245) * w0 + (1.0 - 0.132) * w1 + (1.0 - 0.125) * w2;
     return { x: fx, y: fy };
+  }
+
+  // Returns screen-space (0..1, top-down Y) center of interactive woodpile
+  getWoodpileScreenPos() {
+    const w0 = this.getThemeWeight(0);
+    const w1 = this.getThemeWeight(1);
+    const w2 = this.getThemeWeight(2);
+    return {
+      x: 0.165 * w0 + 0.220 * w1 + 0.205 * w2,
+      y: 0.862 * w0 + 0.888 * w1 + 0.890 * w2
+    };
   }
 
   // Returns live optical lighting parameters for 2D overlay cohesion
   getLightingSample() {
-    const effFire = clamp(this.fire + this.flare * 0.44, 0.25, 1.40);
+    const effFire = clamp(this.fire + this.flare * 0.44, FIRE_MIN, 1.40);
     const f1 = Math.sin(this.time * 6.8) * 0.5 + 0.5;
     const f2 = Math.sin(this.time * 14.9 + 1.9) * 0.5 + 0.5;
-    const flicker = (0.85 + 0.30 * (f1 * 0.5 + f2 * 0.5)) * (0.55 + 0.65 * effFire);
+    const flicker = (0.85 + 0.30 * (f1 * 0.5 + f2 * 0.5)) * (0.35 + 0.80 * effFire);
 
     const baseR = 255, baseG = 126, baseB = 38;
     const chemR = this.flameTint[0] * 255;
     const chemG = this.flameTint[1] * 255;
     const chemB = this.flameTint[2] * 255;
     const m = this.chemMix * 0.78;
+    const outdoor = this.getOutdoorWeight();
     return {
       r: Math.round(baseR + (chemR - baseR) * m),
       g: Math.round(baseG + (chemG - baseG) * m),
       b: Math.round(baseB + (chemB - baseB) * m),
       flicker,
       effFire,
-      isAurora: this.themeMix > 0.5
+      isAurora: this.getThemeWeight(1) > 0.5,
+      isBeach: this.getThemeWeight(2) > 0.5,
+      isOutdoor: outdoor > 0.5
     };
   }
 
@@ -145,8 +232,10 @@ export class GameState {
         this.emberBoost = Math.min(1.35, this.emberBoost + 0.65);
         break;
       case 'paper':
-        this.flareTarget = Math.min(1.0, this.flareTarget + 0.42);
-        this.emberBoost = Math.min(1.2, this.emberBoost + 0.25);
+        // Bright brief golden flash-flare as dry parchment catches flame!
+        this.flareTarget = Math.min(1.0, this.flareTarget + 0.72);
+        this.emberBoost = Math.min(1.35, this.emberBoost + 0.36);
+        this.paperFlash = 1.0;
         break;
       case 'salt':
         this.chemVariant = (this.chemVariant + 1) % 2;
@@ -157,10 +246,10 @@ export class GameState {
         this.flareTarget = Math.min(1.0, this.flareTarget + 0.46);
         break;
       case 'snowball':
-        this.fireTarget = clamp(this.fire - 0.14, FIRE_MIN, FIRE_MAX);
-        this.fire = clamp(this.fire - 0.08, FIRE_MIN, FIRE_MAX);
-        this.flareTarget *= 0.25;
-        this.emberBoost *= 0.35;
+        this.fireTarget = clamp(Math.min(this.fire, this.fireTarget) - 0.22, FIRE_MIN, FIRE_MAX);
+        this.fire = clamp(this.fire - 0.18, FIRE_MIN, FIRE_MAX);
+        this.flareTarget *= 0.15;
+        this.emberBoost *= 0.25;
         break;
     }
   }
@@ -170,6 +259,10 @@ export class GameState {
     this.flareTarget = Math.min(0.75, this.flareTarget + 0.18);
     this.windGust = clamp(this.windGust + vx * 0.014, -0.95, 0.95);
     void vy;
+  }
+
+  triggerBellowsPulse(duration = 0.55) {
+    this.bellowsPulse = Math.max(this.bellowsPulse, duration);
   }
 
   takeWoodpileLog() {
@@ -221,6 +314,7 @@ export class GameState {
     this.roast.holdRotating = false;
     this.roast.sides = [0, 0, 0, 0];
     this.roast.onFire = false;
+    this.roast.fireLevel = 0;
     this.roast.fireTimer = 0;
     this.roast.nearIgnition = 0;
     this.roast.sizzle = 0;
@@ -250,9 +344,11 @@ export class GameState {
     const avg = (s[0] + s[1] + s[2] + s[3]) * 0.25;
     const maxS = Math.max(s[0], s[1], s[2], s[3]);
     const minS = Math.min(s[0], s[1], s[2], s[3]);
-    if (maxS >= 1.12) return { stage: 'burnt', avg, evenness: 1 - (maxS - minS) };
-    if (avg >= 0.50 && maxS < 1.08 && (maxS - minS) < 0.46) return { stage: 'perfect', avg, evenness: 1 - (maxS - minS) };
-    if (avg >= 0.18) return { stage: 'warming', avg, evenness: 1 - (maxS - minS) };
+    const burntLim = this.roast.tool === 'marshmallow' ? 1.22 : 1.12;
+    const perfMax = this.roast.tool === 'marshmallow' ? 1.16 : 1.08;
+    if (maxS >= burntLim) return { stage: 'burnt', avg, evenness: 1 - (maxS - minS) };
+    if (avg >= 0.48 && maxS < perfMax && (maxS - minS) < 0.48) return { stage: 'perfect', avg, evenness: 1 - (maxS - minS) };
+    if (avg >= 0.14) return { stage: 'warming', avg, evenness: 1 - (maxS - minS) };
     return { stage: 'raw', avg, evenness: 1 };
   }
 
@@ -282,12 +378,13 @@ export class GameState {
   step(dt) {
     this.time += dt;
 
-    // Smooth theme transition
-    const tDiff = this.targetTheme - this.themeMix;
-    if (Math.abs(tDiff) > 0.001) {
-      this.themeMix += Math.sign(tDiff) * Math.min(Math.abs(tDiff), dt * 1.15);
-    } else {
-      this.themeMix = this.targetTheme;
+    // Smooth 3-theme crossfade (fromTheme -> toTheme)
+    if (this.fromTheme !== this.toTheme) {
+      this.themeMix = Math.min(1.0, this.themeMix + dt * 1.15);
+      if (this.themeMix >= 0.999) {
+        this.fromTheme = this.toTheme;
+        this.themeMix = 0.0;
+      }
     }
 
     // Parallax damping
@@ -295,11 +392,29 @@ export class GameState {
     this.parallaxX += (this.parallaxTargetX - this.parallaxX) * pDamp;
     this.parallaxY += (this.parallaxTargetY - this.parallaxY) * pDamp;
 
-    // Bellows active: blows oxygen into ember bed
-    if (this.bellowsActive) {
-      this.emberBoost = Math.min(1.4, this.emberBoost + dt * 1.45);
-      this.flareTarget = Math.min(0.85, this.flareTarget + dt * 0.65);
-      this.windGust = clamp(this.windGust + dt * 1.8, -0.95, 0.95);
+    // Bellows pneumatic oxygen blast (supports BOTH quick tap-puff AND sustained hold!)
+    if (this.bellowsPulse > 0) {
+      this.bellowsPulse = Math.max(0, this.bellowsPulse - dt);
+    }
+    const blowing = this.bellowsActive || this.bellowsPulse > 0;
+    const targetPressure = blowing ? 1.0 : 0.0;
+    const pRate = blowing ? 8.0 : 3.6;
+    this.bellowsPressure += (targetPressure - this.bellowsPressure) * (1.0 - Math.exp(-dt * pRate));
+    if (this.bellowsPressure < 0.002) this.bellowsPressure = 0;
+
+    if (this.bellowsPressure > 0.02) {
+      const bp = this.bellowsPressure;
+      // Blowing oxygen revives even low smoldering coals back into roaring flame!
+      this.fireTarget = clamp(Math.max(this.fire, this.fireTarget) + dt * 0.30 * bp, FIRE_MIN, FIRE_MAX);
+      this.emberBoost = Math.min(2.05, this.emberBoost + dt * 2.95 * bp);
+      this.flareTarget = Math.min(0.96, this.flareTarget + dt * 1.05 * bp);
+      this.windGust = clamp(this.windGust + dt * 2.6 * bp, -0.95, 0.98);
+    }
+
+    if (this.paperFlash > 0.001) {
+      this.paperFlash *= Math.exp(-dt * 2.4);
+    } else {
+      this.paperFlash = 0;
     }
 
     // Fire level ramp toward target, then gentle 120s decay back to baseline
@@ -331,8 +446,8 @@ export class GameState {
       this.chemMix = 0;
     }
 
-    // Hearth kettle thermal accumulation (Fireplace theme)
-    if (this.themeMix < 0.5) {
+    // Hearth kettle thermal accumulation (Theme 0 Fireplace only)
+    if (this.getThemeWeight(0) > 0.5) {
       const heatIn = this.fire > 0.62 ? (this.fire - 0.55) * 0.16 : -0.04;
       this.kettleHeat = clamp(this.kettleHeat + heatIn * dt, 0, 1);
       this.kettleSimmering = this.kettleHeat > 0.82;
@@ -346,6 +461,10 @@ export class GameState {
     const surge = Math.pow(Math.sin(this.time * 0.029 + 1.1) * 0.5 + 0.5, 2.2);
     const shimmer = 0.08 * (Math.sin(this.time * 0.23) * 0.5 + 0.5);
     this.auroraSubstorm = clamp(0.18 + 0.36 * slowPhase + 0.44 * surge + shimmer, 0.12, 1.0);
+
+    // Non-periodic asymmetric Ocean Surf & 4-6s Delayed Wet-Sand Retention (Theme 2)
+    // Always steps cheaply (~10 FLOPs) so switching to Beach enters mid-breath naturally!
+    this._stepOcean(dt);
 
     // Dynamic woodpile micro-settle rattle & gentle auto-restock (stays stocked without feeling static!)
     const wp = this.woodpile;
@@ -373,29 +492,37 @@ export class GameState {
       wp.restockTimer = 0;
     }
 
-    // Roasting stick spring-damped motion, smooth rotation, physical eating sequence & angular doneness
+    // Roasting stick spring-damped motion, smooth rotation, physical 1.35s eating sequence & angular doneness
     if (this.roast.tool !== 'none') {
+      // Smooth ignition / extinguish flame envelope (never snaps abruptly!)
+      const fireTarget = (this.roast.onFire && !this.roast.eating) ? 1.0 : 0.0;
+      const fireRate = fireTarget > this.roast.fireLevel ? 5.5 : 8.5;
+      this.roast.fireLevel += (fireTarget - this.roast.fireLevel) * (1.0 - Math.exp(-dt * fireRate));
+      if (this.roast.fireLevel < 0.005) this.roast.fireLevel = 0;
+
       if (this.roast.eating) {
-        this.roast.eatProgress += dt / 0.92;
+        this.roast.eatProgress += dt / 1.35;
         const ep = Math.min(1.0, this.roast.eatProgress);
-        if (ep < 0.25) {
+        if (ep < 0.22) {
           // Pull eagerly toward center-right closer to viewer
-          const t = 1 - Math.pow(1 - ep / 0.25, 3);
-          this.roast.x = this.roast.eatStartX + (0.64 - this.roast.eatStartX) * t;
-          this.roast.y = this.roast.eatStartY + (0.48 - this.roast.eatStartY) * t;
-        } else if (ep < 0.56) {
-          // Hold poised during Bite 1 -> Bite 2 with subtle crunch recoil
-          const b1 = Math.max(0, 1 - (ep - 0.25) / 0.14);
-          this.roast.x = 0.64 + Math.sin(b1 * Math.PI) * 0.015;
-          this.roast.y = 0.48 + Math.sin(b1 * Math.PI) * 0.022;
+          const t = 1 - Math.pow(1 - ep / 0.22, 3);
+          this.roast.x = this.roast.eatStartX + (0.63 - this.roast.eatStartX) * t;
+          this.roast.y = this.roast.eatStartY + (0.47 - this.roast.eatStartY) * t;
+        } else if (ep < 0.72) {
+          // Hold poised through Bite 1 (0.22) -> Bite 2 (0.56) with crisp tactile recoil on each bite!
+          const b1 = Math.max(0, 1 - Math.abs(ep - 0.26) / 0.08);
+          const b2 = Math.max(0, 1 - Math.abs(ep - 0.60) / 0.08);
+          const recoil = Math.max(b1, b2);
+          this.roast.x = 0.63 + Math.sin(recoil * Math.PI * 0.5) * 0.018;
+          this.roast.y = 0.47 + Math.sin(recoil * Math.PI * 0.5) * 0.025;
         } else {
-          // Empty wooden twig / gleaming steel fork glides cleanly off bottom-right
-          const t = Math.pow((ep - 0.56) / 0.44, 2);
-          this.roast.x = 0.64 + (1.06 - 0.64) * t;
-          this.roast.y = 0.48 + (1.02 - 0.48) * t;
+          // Gleaming bare steel fork / charred wooden twig glides smoothly off bottom-right
+          const t = Math.pow((ep - 0.72) / 0.28, 2);
+          this.roast.x = 0.63 + (1.08 - 0.63) * t;
+          this.roast.y = 0.47 + (1.04 - 0.47) * t;
         }
-        if (ep >= 0.25 && this.roast.eatBites < 1) this.roast.eatBites = 1;
-        if (ep >= 0.55 && this.roast.eatBites < 2) this.roast.eatBites = 2;
+        if (ep >= 0.22 && this.roast.eatBites < 1) this.roast.eatBites = 1;
+        if (ep >= 0.56 && this.roast.eatBites < 2) this.roast.eatBites = 2;
         this.roast.sizzle = 0;
         this.roast.heatRate = 0;
         if (ep >= 1.0) {
@@ -403,6 +530,7 @@ export class GameState {
           this.roast.eating = false;
           this.roast.eatProgress = 0;
           this.roast.eatBites = 0;
+          this.roast.fireLevel = 0;
         }
       } else {
         if (this.roast.holdRotating) {
@@ -446,16 +574,16 @@ export class GameState {
           this.roast.shakeAccum = 0;
         }
 
-        // Direct flame ignition check (marshmallow ignites if held deep inside core flames)
-        if (this.roast.tool === 'marshmallow' && dist < 0.068 && heat > 0.72) {
+        // Direct flame ignition check: marshmallow toasts caramel-brown first, only ignites after sustained 2.35s in deep flame core!
+        if (this.roast.tool === 'marshmallow' && dist < 0.062 && heat > 0.78) {
           this.roast.fireTimer += dt;
-          this.roast.nearIgnition = clamp(this.roast.fireTimer / 1.45, 0, 1);
-          if (this.roast.fireTimer > 1.45) {
+          this.roast.nearIgnition = clamp(this.roast.fireTimer / 2.35, 0, 1);
+          if (this.roast.fireTimer > 2.35) {
             this.roast.onFire = true;
           }
         } else {
-          this.roast.fireTimer = Math.max(0, this.roast.fireTimer - dt * 0.9);
-          this.roast.nearIgnition = clamp(this.roast.fireTimer / 1.45, 0, 1);
+          this.roast.fireTimer = Math.max(0, this.roast.fireTimer - dt * 1.1);
+          this.roast.nearIgnition = clamp(this.roast.fireTimer / 2.35, 0, 1);
         }
 
         const normAng = ((this.roast.angle % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
@@ -486,5 +614,95 @@ export class GameState {
       this.roast.heatRate = 0;
       this.roast.nearIgnition = 0;
     }
+  }
+
+  /**
+   * Non-periodic asymmetric natural ocean surf cycle (7-12s total period + occasional big swells):
+   *   swell (3-4s slow low-pass gather) -> crest (0.8s sharp breaking lip)
+   *   -> recede (4-6s long foam lace pull-back) -> trough (1.8-3.6s calm breath)
+   * Wet-sand mirror line expands instantly on run-up and drains slowly with 4-6s lag!
+   */
+  _stepOcean(dt) {
+    const oc = this.ocean;
+    oc.phaseTime += dt;
+    const p = clamp(oc.phaseTime / Math.max(oc.phaseDur, 0.05), 0, 1);
+
+    let targetSwash = 0.14;
+    let targetSwell = 0.25;
+    let targetCrest = 0.0;
+    let targetFoam = 0.12;
+    let swashRate = 2.4;
+
+    if (oc.phase === 'swell') {
+      // Slow gathering deep swell; water draws slightly back before cresting!
+      const easeIn = p * p;
+      targetSwash = clamp(0.14 - 0.05 * Math.sin(p * Math.PI) + easeIn * 0.22 * oc.waveStrength, 0.04, 1.0);
+      targetSwell = clamp((0.28 + 0.72 * easeIn) * oc.waveStrength, 0, 1.25);
+      targetCrest = p > 0.78 ? ((p - 0.78) / 0.22) * 0.45 * oc.waveStrength : 0.0;
+      targetFoam = 0.10 + 0.12 * (1.0 - p);
+      swashRate = 2.0;
+      if (oc.phaseTime >= oc.phaseDur) {
+        oc.phase = 'crest';
+        oc.phaseTime = 0;
+        oc.phaseDur = 0.74 + Math.random() * 0.24; // ~0.8s crisp breaking crest!
+      }
+    } else if (oc.phase === 'crest') {
+      // Energetic breaking crest & rapid foamy rush up the beach sand!
+      const rush = 1.0 - Math.pow(1.0 - p, 2.2);
+      targetSwash = clamp(0.30 + 0.62 * rush * oc.waveStrength, 0.10, 1.0);
+      targetSwell = clamp(0.85 * oc.waveStrength, 0, 1.25);
+      targetCrest = clamp(Math.sin(p * Math.PI) * 1.05 * oc.waveStrength, 0, 1.25);
+      targetFoam = clamp((0.45 + 0.55 * rush) * oc.waveStrength, 0, 1.2);
+      swashRate = 6.2;
+      if (oc.phaseTime >= oc.phaseDur) {
+        oc.phase = 'recede';
+        oc.phaseTime = 0;
+        oc.phaseDur = 3.8 + Math.random() * 2.1; // 4-6s silky receding foam hiss
+      }
+    } else if (oc.phase === 'recede') {
+      // Long gentle slide back into the surf as bubble-lace foam fizzles out
+      const back = 1.0 - Math.pow(1.0 - p, 1.65);
+      targetSwash = clamp((0.30 + 0.62 * oc.waveStrength) * (1.0 - back) + 0.14 * back, 0.08, 1.0);
+      targetSwell = clamp((0.55 * (1.0 - p) + 0.18) * oc.waveStrength, 0, 1.0);
+      targetCrest = Math.max(0, (1.0 - p * 3.2) * 0.35 * oc.waveStrength);
+      // Foam trails longer (~1.5-2.5s fizz tail) before fading cleanly
+      targetFoam = clamp(Math.pow(1.0 - p, 1.35) * 0.92 * oc.waveStrength, 0, 1.15);
+      swashRate = 1.85;
+      if (oc.phaseTime >= oc.phaseDur) {
+        oc.phase = 'trough';
+        oc.phaseTime = 0;
+        oc.phaseDur = 1.7 + Math.random() * 1.9; // 1.7-3.6s calm trough breath
+      }
+    } else {
+      // Calm resting trough between wave sets
+      targetSwash = 0.12 + 0.04 * Math.sin(p * Math.PI);
+      targetSwell = 0.18 + 0.10 * p;
+      targetCrest = 0.0;
+      targetFoam = 0.05 * (1.0 - p);
+      swashRate = 1.6;
+      if (oc.phaseTime >= oc.phaseDur) {
+        oc.phase = 'swell';
+        oc.phaseTime = 0;
+        oc.phaseDur = 2.9 + Math.random() * 1.3; // 2.9-4.2s swell gather
+        // ~26% chance of a memorable long-period big coastal swell!
+        oc.waveStrength = Math.random() < 0.26
+          ? (0.98 + Math.random() * 0.24)
+          : (0.64 + Math.random() * 0.26);
+        oc.stereoSweep = (Math.random() - 0.5) * 1.4;
+      }
+    }
+
+    oc.swashLine += (targetSwash - oc.swashLine) * (1.0 - Math.exp(-dt * swashRate));
+    oc.swellEnergy += (targetSwell - oc.swellEnergy) * (1.0 - Math.exp(-dt * 2.4));
+    oc.crestEnergy += (targetCrest - oc.crestEnergy) * (1.0 - Math.exp(-dt * 7.5));
+    oc.foamEnergy += (targetFoam - oc.foamEnergy) * (1.0 - Math.exp(-dt * 3.0));
+
+    // Delayed wet-sand mirror line: wets INSTANTLY when wave runs up, drains slowly over ~5s!
+    if (oc.swashLine > oc.wetLine) {
+      oc.wetLine = oc.swashLine;
+    } else {
+      oc.wetLine += (oc.swashLine - oc.wetLine) * (1.0 - Math.exp(-dt * 0.21));
+    }
+    oc.wetLine = clamp(oc.wetLine, oc.swashLine, 1.0);
   }
 }

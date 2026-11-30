@@ -19,11 +19,14 @@ uniform sampler2D uAuroraTex;
 
 uniform vec2 uRes;
 uniform float uTime;
-uniform float uFire;          // 0.25 .. 1.0
+uniform float uFire;          // 0.06 .. 1.0
 uniform float uFlare;         // 0.0 .. 1.0
-uniform float uEmberBoost;    // 0.0 .. 1.4
+uniform float uEmberBoost;    // 0.0 .. 2.05
 uniform float uWindGust;      // -1.0 .. 1.0
-uniform float uThemeMix;      // 0.0 = Alpine Fireplace, 1.0 = Lofoten Aurora
+uniform int uThemeA;          // Theme ID currently baked in Slot A (0=Fireplace, 1=Aurora, 2=Beach)
+uniform int uThemeB;          // Theme ID currently baked in Slot B
+uniform float uSlotMix;       // 0.0 = pure Slot A, 1.0 = pure Slot B
+uniform vec4 uOceanParams;    // x=swashLine, y=wetLine, z=crestEnergy, w=foamEnergy
 uniform vec2 uParallax;       // -1 .. 1
 uniform vec3 uFlameTint;      // chemistry flame tint (e.g. copper peacock teal / violet)
 uniform float uFlameChemMix;  // 0 .. 1
@@ -40,14 +43,26 @@ vec2 toBakedUv(vec2 worldUv) {
   return clamp((worldUv + 0.03) / 1.06, 0.001, 0.999);
 }
 
+vec4 sampleSlotAlbedo(int slotIdx, vec2 uv) {
+  return slotIdx == 0 ? texture(uBackdropAlbedo0, uv) : texture(uBackdropAlbedo1, uv);
+}
+
+vec4 sampleSlotNormal(int slotIdx, vec2 uv) {
+  return slotIdx == 0 ? texture(uBackdropNormal0, uv) : texture(uBackdropNormal1, uv);
+}
+
 // ---------- Native WebGL2 Dynamic Woodpile (100% identical PBR FBM bark, end-grain & firelight!) ----------
-// Bounding box early-out covers ~2.5% of screen pixels -> ~0ms GPU cost with zero 2D/3D visual mismatch!
+// woodMode: 0 = Indoor Seasoned Oak, 1 = Arctic Snow-Dusted, 2 = Sun-Bleached Coastal Driftwood
 vec4 renderNativeWoodpile(
   vec2 uv, float aspect, vec2 pileCenter, float scale, float snowAmount,
-  vec2 fireUv, float flicker, vec3 fireLightCol, bool isAurora
+  vec2 fireUv, float flicker, vec3 fireLightCol, int woodMode
 ) {
   vec2 p = vec2((uv.x - pileCenter.x) * aspect, uv.y - pileCenter.y) / scale;
   if (abs(p.x) > 0.27 || abs(p.y) > 0.21) return vec4(0.0);
+
+  bool isOutdoor = (woodMode > 0);
+  bool isAurora = (woodMode == 1);
+  bool isDriftwood = (woodMode == 2);
 
   int totalLogs = 3 + clamp(uWoodpileCount, 0, 4);
   float jostle = uWoodpileAnim.x;
@@ -58,10 +73,10 @@ vec4 renderNativeWoodpile(
   vec3 toFire = vec3((fireUv.x - uv.x) * aspect, (fireUv.y + 0.06 - uv.y), 0.30);
   float dSq = dot(toFire.xy, toFire.xy);
   vec3 L = normalize(toFire);
-  float atten = 1.0 / (1.0 + dSq * (isAurora ? 6.8 : 4.2));
+  float atten = 1.0 / (1.0 + dSq * (isOutdoor ? 6.8 : 4.2));
   vec3 ambientCol = isAurora
     ? vec3(0.065, 0.105, 0.155) + vec3(0.03, 0.12, 0.09) * uAuroraSubstorm
-    : vec3(0.072, 0.060, 0.064);
+    : (isDriftwood ? vec3(0.068, 0.095, 0.145) : vec3(0.072, 0.060, 0.064));
 
   vec3 col = vec3(0.0);
   float alpha = 0.0;
@@ -111,7 +126,9 @@ vec4 renderNativeWoodpile(
     if (dBack < 0.08) {
       float m = invSmooth(-0.04, 0.08, dBack) * logVis;
       float bark = fbm3(p * vec2(26.0, 48.0) + fi * 4.1);
-      vec3 barkCol = mix(vec3(0.028, 0.019, 0.014), vec3(0.092, 0.058, 0.038), bark) * toneVar * rowAO;
+      vec3 barkCol = isDriftwood
+        ? mix(vec3(0.045, 0.046, 0.048), vec3(0.142, 0.138, 0.132), bark) * toneVar * rowAO
+        : mix(vec3(0.028, 0.019, 0.014), vec3(0.092, 0.058, 0.038), bark) * toneVar * rowAO;
       if (isAurora) barkCol *= vec3(0.55, 0.64, 0.78);
       if (snowAmount > 0.01) {
         float topCap = smoothstep(0.006, 0.036, lp.y) * snowAmount;
@@ -120,12 +137,12 @@ vec4 renderNativeWoodpile(
       vec2 nXY = normalize(vec2(0.35 + (bark - 0.5) * 0.35, lp.y / max(rad.y, 0.02) * 0.7)) * 0.65;
       vec3 N = normalize(vec3(nXY, sqrt(max(1.0 - dot(nXY, nXY), 0.12))));
       float NdotL = max(dot(N, L), 0.0);
-      vec3 lit = barkCol * (ambientCol + fireLightCol * atten * flicker * (0.28 + 1.35 * NdotL) * (isAurora ? 2.1 : 1.75));
+      vec3 lit = barkCol * (ambientCol + fireLightCol * atten * flicker * (0.28 + 1.35 * NdotL) * (isOutdoor ? 2.15 : 1.75));
       col = mix(col, lit, m);
       alpha = max(alpha, m);
     }
 
-    // 2) Weathered cut oak end-grain face with organic growth rings, cracks & dark bark collar
+    // 2) Weathered cut oak / sun-bleached driftwood end-grain face with organic growth rings & cracks
     float dFace = length(rlp / rad) - 1.0 + barkJitter * 8.0;
     if (splitCut > 0.5) dFace = max(dFace, -(rlp.y / rad.y + 0.62));
     if (dFace < 0.07) {
@@ -135,19 +152,22 @@ vec4 renderNativeWoodpile(
       float ring = sin(nd * 18.0 + tNoise(rlp * 26.0 + fi) * 2.8) * 0.5 + 0.5;
       float grain = fbm3(rlp * 34.0 + fi * 3.7);
       float crack = smoothstep(0.91, 0.99, sin(ang * 3.0 + fi * 2.4)) * smoothstep(0.12, 0.85, nd);
-      vec3 heartA = vec3(0.115, 0.078, 0.052);
-      vec3 heartB = vec3(0.225, 0.158, 0.104);
+      vec3 heartA = isDriftwood ? vec3(0.118, 0.114, 0.108) : vec3(0.115, 0.078, 0.052);
+      vec3 heartB = isDriftwood ? vec3(0.228, 0.218, 0.202) : vec3(0.225, 0.158, 0.104);
       vec3 woodCol = mix(heartA, heartB, ring * 0.45 + grain * 0.55) * toneVar;
       woodCol *= (1.0 - 0.52 * crack);
 
       float barkCollar = smoothstep(0.74, 0.94, nd);
-      vec3 darkBark = vec3(0.036, 0.024, 0.017) * (0.75 + 0.5 * grain);
+      vec3 darkBark = isDriftwood
+        ? vec3(0.068, 0.066, 0.064) * (0.75 + 0.5 * grain)
+        : vec3(0.036, 0.024, 0.017) * (0.75 + 0.5 * grain);
       woodCol = mix(woodCol, darkBark, barkCollar);
 
       float sideShade = 0.56 + 0.44 * smoothstep(-rad.x * 0.9, rad.x * 0.7, lp.x);
       float vertShade = 0.62 + 0.38 * smoothstep(-rad.y * 0.8, rad.y * 0.6, lp.y);
       woodCol *= sideShade * vertShade * rowAO;
       if (isAurora) woodCol *= vec3(0.55, 0.64, 0.78);
+      if (isDriftwood) woodCol *= vec3(0.88, 0.92, 0.98);
 
       if (snowAmount > 0.01 && (i >= 3 || totalLogs <= 3)) {
         float topDust = smoothstep(rad.y * 0.42, rad.y * 0.92, lp.y) * snowAmount;
@@ -157,7 +177,7 @@ vec4 renderNativeWoodpile(
       vec2 nXY = normalize(rlp / rad + vec2(0.0001)) * (0.28 + 0.40 * barkCollar) + vec2(0.22, 0.05);
       vec3 N = normalize(vec3(nXY, sqrt(max(1.0 - dot(nXY, nXY), 0.12))));
       float NdotL = max(dot(N, L), 0.0);
-      float expGain = mix(0.45, 0.76, sideShade) * (isAurora ? 2.45 : 2.15);
+      float expGain = mix(0.45, 0.76, sideShade) * (isOutdoor ? 2.40 : 2.15);
       vec3 lit = woodCol * (ambientCol + fireLightCol * atten * flicker * (0.26 + 1.38 * NdotL) * expGain);
       // Subtle physical warm firelight rim kiss on topmost log when hovered!
       if (isTopmost && uWoodpileHover > 0.01) {
@@ -169,10 +189,13 @@ vec4 renderNativeWoodpile(
     }
   }
 
-  // Soft snow-drift lap over bottom edge of outdoor Arctic pile
+  // Soft snow-drift lap over bottom edge of outdoor Arctic pile; subtle sand nestle on Beach driftwood
   if (isAurora && alpha > 0.01) {
     float snowLap = invSmooth(0.052, 0.082, uv.y + (tNoise(vec2(uv.x * aspect * 8.0, 1.5)) - 0.5) * 0.014);
     alpha *= (1.0 - snowLap * 0.78);
+  } else if (isDriftwood && alpha > 0.01) {
+    float sandLap = invSmooth(0.052, 0.078, uv.y + (tNoise(vec2(uv.x * aspect * 9.0, 2.7)) - 0.5) * 0.012);
+    alpha *= (1.0 - sandLap * 0.68);
   }
   return vec4(col, alpha);
 }
@@ -184,23 +207,26 @@ vec4 renderBurningLogs(vec2 p, float t, float effFire, float emberBoost, float f
   vec3 col = vec3(0.0);
   float alpha = 0.0;
 
-  // Deep chunky charcoal & glowing red-hot ember bed with feathered cooled-ash outer rim
-  float cMed = texture(uNoiseTex, p * 2.2 + vec2(0.0, t * 0.015)).b;
-  float cFine = texture(uNoiseTex, p * 4.5).a;
+  // Deep chunky charcoal & glowing red-hot ember bed with cellular glowing coal crevices
+  float cMed = texture(uNoiseTex, p * 2.2 + vec2(0.0, t * 0.014)).b;
+  float cFine = texture(uNoiseTex, p * 5.2 - vec2(t * 0.008, 0.0)).a;
+  float cCrack = 1.0 - abs(texture(uNoiseTex, p * 3.6 + vec2(0.17, 0.31)).b * 2.0 - 1.0);
   float ashJitter = (cMed - 0.5) * 0.042;
   float ashD = length(vec2(p.x * 0.90, (p.y + 0.030) * 3.45)) - 0.195 + ashJitter;
   if (ashD < 0.045) {
     float ashM = invSmooth(-0.032, 0.045, ashD);
     // Keep glowing red-orange coals nestled INSIDE the woodpile; outer/lower skirt cools to dark matte ash
     float emberCoreMask = invSmooth(-0.088, -0.012, ashD) * smoothstep(-0.048, -0.016, p.y);
-    float coal = cMed * 0.65 + cFine * 0.35;
-    float hotCoal = smoothstep(0.42, 0.74, coal) * emberCoreMask;
-    float coreHot = smoothstep(0.66, 0.88, coal) * emberCoreMask * clamp(emberBoost * 0.85 + effFire * 0.42, 0.0, 1.3);
-    float pulse = 0.78 + 0.22 * sin(t * 2.2 + p.x * 11.0 + cMed * 4.0);
-    vec3 darkAsh = mix(vec3(0.010, 0.008, 0.008), vec3(0.034, 0.024, 0.021), cFine);
-    vec3 emberRed = fireLightCol * vec3(1.15, 0.55, 0.25) * 1.50 * (0.65 + 0.85 * effFire + emberBoost * 1.1) * pulse;
+    float coal = cMed * 0.52 + cFine * 0.26 + pow(cCrack, 2.4) * 0.42;
+    float hotCoal = smoothstep(0.38, 0.72, coal) * emberCoreMask;
+    float coreHot = smoothstep(0.64, 0.88, coal) * emberCoreMask * clamp(emberBoost * 0.95 + effFire * 0.46 + 0.18, 0.0, 1.85);
+    float oxygenBlast = smoothstep(0.85, 1.90, emberBoost);
+    float breath = 0.72 + 0.28 * sin(t * 1.9 + p.x * 11.0 + cMed * 5.0);
+    vec3 darkAsh = mix(vec3(0.008, 0.007, 0.007), vec3(0.032, 0.022, 0.019), cFine);
+    vec3 emberRed = fireLightCol * vec3(1.22, 0.48, 0.18) * 1.60 * (0.48 + 0.85 * effFire + emberBoost * 1.25) * breath;
     vec3 ashCol = mix(darkAsh, emberRed, hotCoal);
-    ashCol += vec3(1.45, 0.72, 0.20) * coreHot * 0.68;
+    vec3 coreTint = mix(vec3(1.55, 0.76, 0.22), vec3(2.45, 1.62, 0.78), oxygenBlast);
+    ashCol += coreTint * coreHot * (0.78 + 0.42 * oxygenBlast) * breath;
     col = mix(col, ashCol, ashM);
     alpha = max(alpha, ashM * mix(0.68, 1.0, emberCoreMask));
   }
@@ -252,7 +278,7 @@ vec4 renderBurningLogs(vec2 p, float t, float effFire, float emberBoost, float f
 // =========================================================================
 // THEME 0 DYNAMIC PASS: Alpine Fireplace
 // =========================================================================
-vec3 renderFireplaceDynamic(vec2 uv, float aspect, float t, float effFire, float emberBoost, float gust, vec3 fireLightCol) {
+vec3 renderFireplaceDynamic(vec2 uv, float aspect, float t, float effFire, float emberBoost, float gust, vec3 fireLightCol, int slotIdx) {
   float flicker = fireFlicker(t, effFire);
   vec2 fireUv = vec2(0.50, 0.245);
   vec2 midUv = uv + uParallax * 0.012;
@@ -264,8 +290,8 @@ vec3 renderFireplaceDynamic(vec2 uv, float aspect, float t, float effFire, float
   vec2 shimmer = (tNoise2(vec2(midUv.x * 16.0, midUv.y * 14.0 - t * 4.0)) - 0.5) * 0.007 * heatMask * effFire;
 
   vec2 sampleUv = toBakedUv(midUv + shimmer);
-  vec4 albedoGloss = texture(uBackdropAlbedo0, sampleUv);
-  vec4 normMat = texture(uBackdropNormal0, sampleUv);
+  vec4 albedoGloss = sampleSlotAlbedo(slotIdx, sampleUv);
+  vec4 normMat = sampleSlotNormal(slotIdx, sampleUv);
 
   vec3 albedo = albedoGloss.rgb;
   float gloss = albedoGloss.a;
@@ -366,7 +392,7 @@ vec3 renderFireplaceDynamic(vec2 uv, float aspect, float t, float effFire, float
   scene = mix(scene, logs.rgb, logs.a);
 
   // Native WebGL2 Interactive Stacked Woodpile (bottom-left cradle: 3 base + 0..4 dynamic upper logs)
-  vec4 pile = renderNativeWoodpile(midUv, aspect, vec2(0.165, 0.138), 0.84, 0.0, fireUv, flicker, fireLightCol, false);
+  vec4 pile = renderNativeWoodpile(midUv, aspect, vec2(0.165, 0.138), 0.84, 0.0, fireUv, flicker, fireLightCol, 0);
   scene = mix(scene, pile.rgb, pile.a);
 
   // Cast-iron hearth grate silhouette with crisp fire-lit metallic rim specular
@@ -386,7 +412,7 @@ vec3 renderFireplaceDynamic(vec2 uv, float aspect, float t, float effFire, float
 // =========================================================================
 // THEME 1 DYNAMIC PASS: Lofoten Arctic Fjord
 // =========================================================================
-vec3 renderAuroraDynamic(vec2 uv, float aspect, float t, float effFire, float emberBoost, float gust, vec3 fireLightCol) {
+vec3 renderAuroraDynamic(vec2 uv, float aspect, float t, float effFire, float emberBoost, float gust, vec3 fireLightCol, int slotIdx) {
   float flicker = fireFlicker(t, effFire);
   vec2 fireUv = vec2(0.54, 0.132);
   vec2 skyUv = uv + uParallax * 0.005;
@@ -395,8 +421,8 @@ vec3 renderAuroraDynamic(vec2 uv, float aspect, float t, float effFire, float em
   float dither = ignDither(gl_FragCoord.xy);
 
   vec2 sampleUv = toBakedUv(midUv);
-  vec4 albedoGloss = texture(uBackdropAlbedo1, sampleUv);
-  vec4 normMat = texture(uBackdropNormal1, sampleUv);
+  vec4 albedoGloss = sampleSlotAlbedo(slotIdx, sampleUv);
+  vec4 normMat = sampleSlotNormal(slotIdx, sampleUv);
 
   vec3 albedo = albedoGloss.rgb;
   float gloss = albedoGloss.a;
@@ -454,16 +480,16 @@ vec3 renderAuroraDynamic(vec2 uv, float aspect, float t, float effFire, float em
     scene = mix(scene, waterCol, lakeMask);
   }
 
-  // 3. Distant Norwegian Red Rorbuer warm amber window pinpoints (crisp scale anchor!)
+  // 3. Distant Norwegian Red Rorbuer warm amber lantern window pinpoints (crisp delicate scale anchor!)
   for (int c = 0; c < 2; c++) {
-    vec2 winPos = c == 0 ? vec2(0.742, lakeTop + 0.0085) : vec2(0.768, lakeTop + 0.0062);
+    vec2 winPos = c == 0 ? vec2(0.742, lakeTop + 0.0072) : vec2(0.768, lakeTop + 0.0054);
     vec2 wp = vec2((midUv.x - winPos.x) * aspect, midUv.y - winPos.y);
-    float winGlow = exp(-length(wp) * 340.0) * 1.45 + exp(-length(wp) * 95.0) * 0.14;
-    float warmPulse = 0.95 + 0.05 * sin(t * 1.6 + float(c) * 2.1);
-    scene += vec3(1.35, 0.72, 0.22) * winGlow * warmPulse;
+    float winGlow = exp(-length(wp) * 620.0) * 1.35 + exp(-length(wp) * 190.0) * 0.12;
+    float warmPulse = 0.96 + 0.04 * sin(t * 1.4 + float(c) * 2.1);
+    scene += vec3(1.30, 0.72, 0.26) * winGlow * warmPulse;
   }
 
-  // 4. Foreground Snowy Shore normal-mapped campfire light + radial stone cast shadows
+  // 4. Foreground Snowy Shore normal-mapped campfire light + soft organic stone-ring ambient shadow
   if (exposure > 0.01) {
     vec2 lightPos = fireUv + vec2(gust * 0.012, 0.028);
     vec3 toLight = vec3((lightPos.x - midUv.x) * aspect, (lightPos.y - midUv.y) * 2.15, 0.22);
@@ -472,20 +498,12 @@ vec3 renderAuroraDynamic(vec2 uv, float aspect, float t, float effFire, float em
     float NdotL = max(dot(N, L), 0.0);
     float atten = 1.0 / (1.0 + distSq * 7.8);
 
-    // Radial cast shadows behind the campfire ring stones onto surrounding snow
+    // Organic soft occlusion band outside the irregular boulder ring (no geometric clock-tick spokes!)
     float campScale = 0.62;
     vec2 fpMid = vec2((midUv.x - fireUv.x) * aspect, midUv.y - fireUv.y) / campScale;
-    float rDist = length(fpMid * vec2(1.0, 2.2));
-    float stoneShadow = 1.0;
-    if (rDist > 0.20 && rDist < 0.62) {
-      float fragAng = atan(fpMid.y * 2.6, fpMid.x);
-      for (int i = 0; i < 8; i++) {
-        float stAng = -3.08 + float(i) * 0.445;
-        float dAng = abs(atan(sin(fragAng - stAng), cos(fragAng - stAng)));
-        float sh = invSmooth(0.08, 0.19, dAng) * smoothstep(0.20, 0.26, rDist) * invSmooth(0.45, 0.62, rDist);
-        stoneShadow *= (1.0 - 0.58 * sh);
-      }
-    }
+    float rDist = length(fpMid * vec2(1.0, 2.35));
+    float occNoise = fbm3(fpMid * 9.5 + vec2(1.7, 3.1));
+    float stoneShadow = 1.0 - 0.34 * smoothstep(0.21, 0.27, rDist) * invSmooth(0.32, 0.50, rDist) * (0.55 + 0.45 * occNoise);
 
     vec3 warmBounce = fireLightCol * atten * flicker * stoneShadow * (0.35 + 1.15 * NdotL) * exposure;
     // Subtle living aurora emerald-teal sky-bounce breathing gently across the snowdrifts!
@@ -511,29 +529,35 @@ vec3 renderAuroraDynamic(vec2 uv, float aspect, float t, float effFire, float em
   scene = mix(scene, logs.rgb, logs.a);
 
   // Native WebGL2 Interactive Outdoor Arctic Woodpile (3 base + 0..4 dynamic upper logs with live snow/firelight)
-  vec4 pile = renderNativeWoodpile(midUv, aspect, vec2(0.22, 0.112), 0.56, 0.78, fireUv, flicker, fireLightCol, true);
+  vec4 pile = renderNativeWoodpile(midUv, aspect, vec2(0.22, 0.112), 0.56, 0.78, fireUv, flicker, fireLightCol, 1);
   scene = mix(scene, pile.rgb, pile.a);
 
-  // Foreground semicircle of river stones rendered IN FRONT of the burning logs so the fire sits INSIDE the stone pit!
-  if (length(fp) < 0.38 && fp.y < 0.04) {
-    for (int i = 0; i < 8; i++) {
+  // Foreground irregular faceted granite fjord boulders nestled into snowbank (zero uniform bean-ring!)
+  if (length(fp) < 0.40 && fp.y < 0.045) {
+    for (int i = 0; i < 7; i++) {
       float fi = float(i);
-      float ang = -3.02 + fi * 0.425; // Front semicircle
-      vec2 sc = vec2(cos(ang) * 0.240, sin(ang) * 0.068 - 0.022);
+      float jitA = (hash21(vec2(fi, 8.3)) - 0.5) * 0.19;
+      float ang = -2.96 + fi * 0.475 + jitA;
+      float radX = 0.232 + (hash21(vec2(fi, 4.1)) - 0.5) * 0.036;
+      float radY = 0.064 + (hash21(vec2(fi, 6.7)) - 0.5) * 0.016;
+      vec2 sc = vec2(cos(ang) * radX, sin(ang) * radY - 0.022);
       vec2 sp = fp - sc;
-      float rJit = 0.036 + 0.011 * hash21(vec2(fi, 2.7));
-      float rockBump = (tNoise(sp * 22.0 + fi * 4.3) - 0.5) * 0.010;
-      float rdStone = length(sp * vec2(0.80, 1.34)) - rJit + rockBump;
-      if (rdStone < 0.007) {
-        float sm = invSmooth(-0.004, 0.007, rdStone);
-        float rTex = fbm3(sp * 24.0 + fi * 3.1);
-        // Dark Arctic cold shadow on outer front face + crisp warm orange firelight rim along top/inner lip!
-        vec3 coldRock = mix(vec3(0.010, 0.018, 0.032), vec3(0.030, 0.044, 0.064), rTex);
-        float topRim = smoothstep(-rJit * 0.15, rJit * 0.72, sp.y) * smoothstep(-0.02, 0.04, -sp.y + rJit);
-        float innerRim = smoothstep(0.0, 0.025, dot(normalize(-sc), normalize(sp + vec2(0.0001))));
-        float contactAO = smoothstep(-rJit * 0.95, -rJit * 0.1, sp.y);
-        vec3 stoneCol = coldRock * (0.35 + 0.65 * contactAO);
-        stoneCol += fireLightCol * (0.36 * topRim + 0.22 * innerRim) * flicker * (0.55 + 0.45 * rTex);
+      float rJit = 0.034 + 0.017 * hash21(vec2(fi, 2.7));
+      float aspectS = 0.68 + 0.34 * hash21(vec2(fi, 9.2));
+      float rockFacet = (fbm3(sp * 24.0 + fi * 4.3) - 0.5) * 0.018;
+      float rdStone = length(sp * vec2(aspectS, 1.38)) - rJit + rockFacet;
+      if (rdStone < 0.006) {
+        float sm = invSmooth(-0.0035, 0.006, rdStone);
+        float rTex = fbm3(sp * 28.0 + fi * 3.1);
+        vec3 coldRock = mix(vec3(0.010, 0.016, 0.026), vec3(0.034, 0.044, 0.058), rTex);
+        // Subtle snow-drift dusting on the cold outer base facing away from fire
+        float snowCap = smoothstep(-rJit * 0.1, -rJit * 0.85, sp.y) * smoothstep(0.40, 0.72, rTex);
+        coldRock = mix(coldRock, vec3(0.065, 0.115, 0.160), snowCap * 0.55);
+        float topRim = smoothstep(-rJit * 0.10, rJit * 0.76, sp.y);
+        float innerRim = smoothstep(0.0, 0.030, dot(normalize(-sc), normalize(sp + vec2(0.0001))));
+        float contactAO = smoothstep(-rJit * 0.95, -rJit * 0.12, sp.y);
+        vec3 stoneCol = coldRock * (0.36 + 0.64 * contactAO);
+        stoneCol += fireLightCol * (0.32 * topRim + 0.24 * innerRim) * flicker * (0.50 + 0.50 * rTex);
         scene = mix(scene, stoneCol, sm);
       }
     }
@@ -542,23 +566,296 @@ vec3 renderAuroraDynamic(vec2 uv, float aspect, float t, float effFire, float em
   return scene;
 }
 
+// =========================================================================
+// THEME 2 DYNAMIC PASS: Starry Night Beach & Surging Surf Bonfire
+// (4-Band Vertical Early-Out + 3-Band Wave Normals + GGX Silver Moon Glitter
+//  + Asymmetric Swash Lace Foam + 4-6s Delayed Wet-Sand Mirror + Driftwood)
+// =========================================================================
+vec3 renderBeachDynamic(vec2 uv, float aspect, float t, float effFire, float emberBoost, float gust, vec3 fireLightCol, int slotIdx) {
+  float flicker = fireFlicker(t, effFire);
+  vec2 fireUv = vec2(0.53, 0.125);
+  float horizonY = 0.438;
+  float moonX = 0.68;
+  vec2 midUv = uv + uParallax * 0.011;
+  vec2 fgUv = uv + uParallax * 0.016;
+
+  vec2 sampleUv = toBakedUv(midUv);
+  vec4 albedoGloss = sampleSlotAlbedo(slotIdx, sampleUv);
+  vec4 normMat = sampleSlotNormal(slotIdx, sampleUv);
+  vec3 albedo = albedoGloss.rgb;
+
+  // -----------------------------------------------------------------------
+  // BAND 1 EARLY-OUT (y > horizonY + 0.004): Starry Sky & Milky Way ONLY!
+  // Skips 100% of ocean wave, foam, wet-sand, cobble & driftwood ALU on top ~56% of frame.
+  // -----------------------------------------------------------------------
+  if (midUv.y > horizonY + 0.004) {
+    float starMask = smoothstep(0.16, 0.52, dot(albedo, vec3(0.333)));
+    float twinkle = mix(1.0, 0.80 + 0.20 * sin(t * 2.6 + hash21(floor(midUv * 185.0)) * 47.0), starMask);
+    return albedo * twinkle;
+  }
+
+  float mx = midUv.x * aspect;
+  vec2 nXY = normMat.rg * 2.0 - 1.0;
+  float rough = normMat.b;
+  float exposure = normMat.a;
+  vec3 N = normalize(vec3(nXY, sqrt(max(1.0 - dot(nXY, nXY), 0.10))));
+
+  // Curved natural coastal shoreline driven 1:1 by non-periodic state.ocean (uOceanParams)
+  float shoreWave = 0.012 * sin(mx * 1.15 - 0.55)
+                  + 0.006 * (texture(uNoiseTex, vec2(mx * 0.24, 0.31)).r - 0.5)
+                  + 0.003 * sin(mx * 3.8 + t * 0.32);
+  float swashY = 0.246 - uOceanParams.x * 0.064 + shoreWave;
+  float wetY   = 0.246 - uOceanParams.y * 0.092 + shoreWave;
+  float crestE = clamp(uOceanParams.z, 0.0, 1.25);
+  float foamE  = clamp(uOceanParams.w, 0.0, 1.20);
+
+  vec3 scene = albedo;
+  float waterMask = smoothstep(swashY - 0.003, swashY + 0.004, midUv.y) * invSmooth(horizonY - 0.002, horizonY + 0.003, midUv.y);
+
+  // -----------------------------------------------------------------------
+  // BAND 2: Deep Ocean to Approaching Surf (3-Band Wave Normals + Schlick Fresnel + GGX Moon Glitter)
+  // -----------------------------------------------------------------------
+  if (waterMask > 0.001) {
+    float viewDepth = max(horizonY - midUv.y, 0.002);
+    float z = 0.20 / (viewDepth + 0.014);
+    float nearShore = invSmooth(swashY, horizonY, midUv.y);
+
+    // 3-Band Wave Normals reusing uNoiseTex R (swell), G (gravity chop), A (capillary micro-ripples)
+    vec2 uvSwell = vec2(mx * 0.38, z * 0.26 + t * 0.13);
+    vec2 uvGrav  = vec2(mx * 1.18 - t * 0.032, z * 0.72 + t * 0.28);
+    vec2 uvCap   = vec2(mx * 2.95 + t * 0.055, z * 1.65 + t * 0.52);
+
+    float eS = 0.012;
+    float wS0 = texture(uNoiseTex, uvSwell).r;
+    float wSx = texture(uNoiseTex, uvSwell + vec2(eS, 0.0)).r - wS0;
+    float wSz = texture(uNoiseTex, uvSwell + vec2(0.0, eS)).r - wS0;
+
+    float wG0 = texture(uNoiseTex, uvGrav).g;
+    float wGx = texture(uNoiseTex, uvGrav + vec2(eS, 0.0)).g - wG0;
+    float wGz = texture(uNoiseTex, uvGrav + vec2(0.0, eS)).g - wG0;
+
+    float wC0 = texture(uNoiseTex, uvCap).a;
+    float wCx = texture(uNoiseTex, uvCap + vec2(eS, 0.0)).a - wC0;
+    float wCz = texture(uNoiseTex, uvCap + vec2(0.0, eS)).a - wC0;
+
+    float slopeScale = mix(0.55, 1.35, nearShore);
+    vec2 wSlope = (vec2(wSx, wSz) * 3.8 + vec2(wGx, wGz) * 2.4 + vec2(wCx, wCz) * 1.3) * slopeScale;
+    vec3 Nw = normalize(vec3(wSlope.x, 1.0, wSlope.y));
+
+    // Grazing view vector & Schlick Fresnel (F0 = 0.02)
+    vec3 Vw = normalize(vec3((midUv.x - 0.5) * aspect * 0.32, 0.10 + viewDepth * 1.45, -1.0));
+    float NdotV = clamp(dot(Nw, Vw), 0.0, 1.0);
+    float fresnel = 0.02 + 0.98 * pow(1.0 - NdotV, 5.0);
+
+    vec3 deepSea = mix(vec3(0.004, 0.012, 0.025), vec3(0.008, 0.020, 0.038), nearShore);
+    vec3 skyRefl = mix(vec3(0.014, 0.032, 0.062), vec3(0.005, 0.013, 0.034), clamp(Nw.z * 0.8 + nearShore * 0.7, 0.0, 1.0));
+    // Subtle reflected Milky Way sheen across mid-ocean ripples
+    float mwRefl = exp(-pow((midUv.x - 0.56 + wSlope.x * 0.25) * 3.4, 2.0)) * 0.032;
+    skyRefl += vec3(0.32, 0.44, 0.68) * mwRefl;
+
+    vec3 waterCol = mix(deepSea, skyRefl, clamp(fresnel * 1.15 + 0.14, 0.0, 0.88));
+
+    // Analytical GGX Silver Moonlight Glitter Path directly beneath the razor crescent moon!
+    vec3 Lmoon = normalize(vec3((moonX - midUv.x) * aspect * 0.62, 0.34, 1.0));
+    vec3 Hm = normalize(Lmoon + Vw);
+    float NdotH = max(dot(Nw, Hm), 0.0);
+    float alphaG = mix(0.055, 0.130, nearShore);
+    float a2 = alphaG * alphaG;
+    float denom = NdotH * NdotH * (a2 - 1.0) + 1.0;
+    float ggx = a2 / (3.14159 * denom * denom + 1e-5);
+    float moonAxis = exp(-pow((midUv.x - moonX) * aspect * 4.2, 2.0));
+    float moonGlitter = min(ggx * 0.016, 1.35) * moonAxis * smoothstep(0.0, 0.015, viewDepth);
+    waterCol += vec3(0.76, 0.86, 1.0) * moonGlitter;
+
+    // Approaching breaking wave crest roll just behind the shoreline swash
+    float dFromSwash = midUv.y - swashY;
+    float breakerBand = exp(-pow((dFromSwash - 0.036) / 0.016, 2.0)) * (0.28 + 0.92 * crestE);
+    float breakerTex = texture(uNoiseTex, vec2(mx * 3.2 - t * 0.03, midUv.y * 22.0 + t * 0.32)).b;
+    float breakerFoam = breakerBand * smoothstep(0.36, 0.74, breakerTex + crestE * 0.20);
+    // Secondary distant swell white-glint line
+    float farSwellLine = exp(-pow((dFromSwash - 0.088) / 0.012, 2.0)) * smoothstep(0.54, 0.84, wS0 * 0.6 + breakerTex * 0.4) * 0.26;
+    float seaFoam = clamp(breakerFoam * 0.72 + farSwellLine, 0.0, 0.88);
+    vec3 foamShade = vec3(0.36, 0.46, 0.62) + fireLightCol * exp(-abs((midUv.x - fireUv.x) * aspect) * 4.2) * flicker * 0.42;
+    waterCol = mix(waterCol, foamShade, seaFoam);
+
+    // Warm campfire (and sea-salt copper teal/violet!) reflection column dancing on near-shore waves
+    float fireWaterX = exp(-pow((midUv.x - fireUv.x) * aspect * 4.6, 2.0));
+    float fireWaterY = invSmooth(swashY, horizonY - 0.06, midUv.y);
+    float waveGlintF = 0.40 + 0.60 * smoothstep(-0.18, 0.32, wSlope.y * 1.4 + (wC0 - 0.5));
+    waterCol += fireLightCol * fireWaterX * fireWaterY * flicker * waveGlintF * 0.56;
+
+    // Horizon atmospheric mist blend for crisp infinite sea edge
+    float horMist = invSmooth(0.0, 0.018, viewDepth);
+    waterCol = mix(waterCol, vec3(0.016, 0.033, 0.062), horMist * 0.62);
+
+    scene = mix(scene, waterCol, waterMask);
+  }
+
+  // -----------------------------------------------------------------------
+  // BAND 3 & 4: Wet-Sand Mirror Strip (4-6s delayed, roughness=0.18),
+  // Organic Bubble-Lace Swash Foam, Foreground Dark Sand, Cobbles & Driftwood
+  // -----------------------------------------------------------------------
+  float onBeach = 1.0 - waterMask;
+  if (onBeach > 0.001) {
+    // Exposed gleaming wet-sand mirror strip between wetY and swashY!
+    float wetBand = smoothstep(wetY - 0.007, wetY + 0.011, midUv.y) * invSmooth(swashY - 0.003, swashY + 0.004, midUv.y);
+    float wetProg = clamp((midUv.y - wetY) / max(swashY - wetY, 0.010), 0.0, 1.0);
+    float wetness = wetBand * (0.48 + 0.52 * smoothstep(0.0, 0.55, wetProg));
+
+    // Darken water-saturated sand & plunge roughness to 0.18 mirror sheen
+    vec3 sandAlb = albedo * mix(1.0, 0.38, wetness);
+    float sandRough = mix(rough, 0.18, wetness);
+
+    // Normal-mapped campfire lighting on foreground coastal sand + organic cobble AO
+    vec2 lightPos = fireUv + vec2(gust * 0.012, 0.026);
+    vec3 toLight = vec3((lightPos.x - midUv.x) * aspect, (lightPos.y - midUv.y) * 2.15, 0.22);
+    float distSq = dot(toLight.xy, toLight.xy);
+    vec3 L = normalize(toLight);
+    float NdotL = max(dot(N, L), 0.0);
+    float atten = 1.0 / (1.0 + distSq * 7.6);
+
+    float campScale = 0.54;
+    vec2 fpMid = vec2((midUv.x - fireUv.x) * aspect, midUv.y - fireUv.y) / campScale;
+    float rDist = length(fpMid * vec2(1.0, 2.35));
+    float occNoise = fbm3(fpMid * 9.5 + vec2(2.3, 4.1));
+    float stoneShadow = 1.0 - 0.34 * smoothstep(0.21, 0.27, rDist) * invSmooth(0.32, 0.50, rDist) * (0.55 + 0.45 * occNoise);
+
+    vec3 warmBounce = fireLightCol * atten * flicker * stoneShadow * (0.34 + 1.18 * NdotL) * exposure;
+    // Subtle cool moonlit ambient on dark coastal sand
+    vec3 moonAmb = vec3(0.032, 0.048, 0.078) * max(N.y, 0.25);
+
+    // Glossy GGX-like specular on wet sand from campfire (amplifies warm orange & copper-salt teal/violet!)
+    vec3 Vsand = vec3(0.0, 0.22, 0.975);
+    vec3 Hsand = normalize(L + Vsand);
+    float sandSpecPow = mix(9.0, 46.0, wetness);
+    float sandSpec = pow(max(dot(N, Hsand), 0.0), sandSpecPow) * mix(0.06, 1.15, wetness);
+
+    vec3 beachCol = sandAlb * (1.0 + moonAmb * 1.4 + warmBounce * 3.15)
+                  + fireLightCol * sandSpec * atten * flicker * 2.25;
+
+    // Wet-Sand Thin-Water-Film Mirror Reflections (stars + crescent moon streak + campfire / sea-salt tint!)
+    if (wetness > 0.01) {
+      float sandRipple = (texture(uNoiseTex, vec2(mx * 4.5, midUv.y * 26.0)).a - 0.5) * 0.22;
+      vec3 mirrorSky = vec3(0.024, 0.048, 0.094) * (0.86 + 0.28 * sandRipple);
+      // Shimmering vertical silver moon reflection column across the glossy wet sand film
+      float moonMirror = exp(-pow((midUv.x - moonX + sandRipple * 0.035) * aspect * 5.2, 2.0));
+      // Vivid foreground campfire & copper-salt teal/violet mirror streak across the wet sand!
+      float fireMirror = exp(-pow((midUv.x - fireUv.x + sandRipple * 0.03) * aspect * 3.2, 2.0))
+                       * invSmooth(0.140, 0.255, midUv.y);
+      // Crisp 1px pinpoint reflected star/sand-grain glints on glossy wet-sand film (ZERO square blocks!)
+      vec2 wsG = vec2(mx * 310.0, midUv.y * 380.0);
+      vec2 wsId = floor(wsG);
+      vec2 wsF = fract(wsG) - 0.5;
+      float wsR = hash21(wsId);
+      float wetStar = step(0.986, wsR) * invSmooth(0.0, 0.28, length(wsF)) * (0.45 + 0.55 * sin(t * 3.2 + wsR * 60.0)) * 0.28;
+      float filmFresnel = (0.42 + 0.56 * wetness) * (0.82 + 0.18 * (1.0 - sandRough));
+      vec3 mirrorCol = mirrorSky + vec3(0.65, 0.80, 1.0) * wetStar
+                     + vec3(0.72, 0.84, 1.0) * moonMirror * (0.38 + 0.30 * smoothstep(-0.08, 0.10, sandRipple))
+                     + fireLightCol * fireMirror * flicker * (1.28 + 0.65 * uFlameChemMix) * (0.80 + 0.32 * sandRipple);
+      beachCol = mix(beachCol, beachCol * 0.68 + mirrorCol * filmFresnel, wetness);
+    }
+
+    scene = mix(scene, beachCol, onBeach);
+  }
+
+  // Organic Dual-Layer Bubble-Lace Swash Foam straddling swashY (crisp leading edge + receding lace)
+  float dSwash = midUv.y - swashY;
+  if (dSwash > -0.024 && dSwash < 0.056) {
+    float fTex1 = texture(uNoiseTex, vec2(mx * 2.5 + t * 0.015, midUv.y * 18.0 - uOceanParams.x * 1.6)).b;
+    float fTex2 = texture(uNoiseTex, vec2(mx * 6.2 - t * 0.022, midUv.y * 38.0 - uOceanParams.x * 2.4)).b;
+    // Cellular bubble-lace web: bright ridges with dark translucent water holes
+    float laceWeb = smoothstep(0.40, 0.72, fTex1 * 0.60 + fTex2 * 0.40);
+    float bubbleHoles = smoothstep(0.60, 0.86, fTex2) * 0.52;
+    float lace = clamp(laceWeb - bubbleHoles * (1.0 - smoothstep(-0.002, 0.006, -abs(dSwash))), 0.0, 1.0);
+
+    // Crisp leading whitewater curl right at swash edge + receding lacy sheet behind it
+    float leadingLip = exp(-pow(dSwash / 0.0055, 2.0)) * (0.55 + 0.65 * fTex1) * (0.45 + 0.75 * max(foamE, crestE));
+    float surfTrail  = smoothstep(-0.002, 0.004, dSwash) * invSmooth(0.012, 0.052, dSwash) * lace * (0.32 + 0.72 * foamE);
+    float sandCling  = smoothstep(-0.018, -0.001, dSwash) * invSmooth(0.000, 0.004, dSwash) * lace * (0.25 + 0.65 * foamE);
+
+    float foamMask = clamp(leadingLip * 0.92 + surfTrail * 0.76 + sandCling * 0.55, 0.0, 0.94);
+    if (foamMask > 0.005) {
+      float fireFoamProx = exp(-pow((midUv.x - fireUv.x) * aspect * 2.6, 2.0));
+      vec3 foamCol = vec3(0.46, 0.56, 0.72) * (0.78 + 0.22 * fTex2)
+                   + fireLightCol * fireFoamProx * flicker * (0.68 + 0.30 * uFlameChemMix);
+      scene = mix(scene, foamCol, foamMask);
+    }
+  }
+
+  // -----------------------------------------------------------------------
+  // Foreground Bonfire Warm Halo, Burning Logs, Sun-Bleached Driftwood Pile & Basalt Cobbles
+  // -----------------------------------------------------------------------
+  if (midUv.y < 0.28) {
+    float campScale = 0.54;
+    vec2 fp = vec2((fgUv.x - fireUv.x) * aspect, fgUv.y - fireUv.y) / campScale;
+    float airGlow = exp(-length(fp * vec2(1.15, 1.55)) * 3.4) * flicker;
+    scene += fireLightCol * airGlow * 0.11;
+
+    vec4 logs = renderBurningLogs(fp, t, effFire, emberBoost, flicker, fireLightCol);
+    scene = mix(scene, logs.rgb, logs.a);
+
+    // Native WebGL2 Interactive Sun-Bleached Coastal Driftwood Pile (woodMode = 2)
+    vec4 pile = renderNativeWoodpile(midUv, aspect, vec2(0.205, 0.110), 0.54, 0.0, fireUv, flicker, fireLightCol, 2);
+    scene = mix(scene, pile.rgb, pile.a);
+
+    // Foreground irregular faceted dark coastal basalt cobbles framing the beach bonfire
+    if (length(fp) < 0.40 && fp.y < 0.045) {
+      for (int i = 0; i < 7; i++) {
+        float fi = float(i);
+        float jitA = (hash21(vec2(fi, 13.7)) - 0.5) * 0.18;
+        float ang = -2.96 + fi * 0.475 + jitA;
+        float radX = 0.232 + (hash21(vec2(fi, 5.1)) - 0.5) * 0.034;
+        float radY = 0.064 + (hash21(vec2(fi, 8.3)) - 0.5) * 0.016;
+        vec2 sc = vec2(cos(ang) * radX, sin(ang) * radY - 0.022);
+        vec2 sp = fp - sc;
+        float rJit = 0.033 + 0.016 * hash21(vec2(fi, 3.7));
+        float aspectS = 0.70 + 0.32 * hash21(vec2(fi, 9.8));
+        float rockFacet = (fbm3(sp * 24.0 + fi * 4.7) - 0.5) * 0.016;
+        float rdStone = length(sp * vec2(aspectS, 1.38)) - rJit + rockFacet;
+        if (rdStone < 0.006) {
+          float sm = invSmooth(-0.0035, 0.006, rdStone);
+          float rTex = fbm3(sp * 28.0 + fi * 3.5);
+          vec3 basalt = mix(vec3(0.008, 0.010, 0.014), vec3(0.025, 0.028, 0.034), rTex);
+          float topRim = smoothstep(0.02 * rJit, rJit * 0.84, sp.y);
+          float innerRim = smoothstep(0.0, 0.032, dot(normalize(-sc), normalize(sp + vec2(0.0001))));
+          float contactAO = smoothstep(-rJit * 0.90, rJit * 0.05, sp.y);
+          vec3 stoneCol = basalt * (0.28 + 0.72 * contactAO);
+          stoneCol += fireLightCol * (0.22 * topRim + 0.20 * innerRim) * flicker * (0.45 + 0.55 * rTex);
+          scene = mix(scene, stoneCol, sm * smoothstep(-rJit * 0.85, -rJit * 0.30, sp.y));
+        }
+      }
+    }
+  }
+
+  return scene;
+}
+
+vec3 renderThemeById(int themeId, int slotIdx, vec2 uv, float aspect, float t, float effFire, float emberBoost, float gust, vec3 fireLightCol) {
+  if (themeId == 0) {
+    return renderFireplaceDynamic(uv, aspect, t, effFire, emberBoost, gust, fireLightCol, slotIdx);
+  } else if (themeId == 1) {
+    return renderAuroraDynamic(uv, aspect, t, effFire, emberBoost, gust, fireLightCol, slotIdx);
+  }
+  return renderBeachDynamic(uv, aspect, t, effFire, emberBoost, gust, fireLightCol, slotIdx);
+}
+
 void main() {
   float aspect = uRes.x / max(uRes.y, 1.0);
-  float effFire = clamp(uFire + uFlare * 0.44, 0.25, 1.40);
+  float effFire = clamp(uFire + uFlare * 0.44, 0.06, 1.40);
 
   // Flame light chromaticity blends naturally with chemistry (e.g. copper peacock teal / violet)
   vec3 baseWarm = vec3(1.0, 0.44, 0.10);
-  vec3 fireLightCol = mix(baseWarm, uFlameTint, uFlameChemMix * 0.78);
+  vec3 fireLightCol = mix(baseWarm, uFlameTint, uFlameChemMix * 0.92);
 
   vec3 col;
-  if (uThemeMix <= 0.001) {
-    col = renderFireplaceDynamic(vUv, aspect, uTime, effFire, uEmberBoost, uWindGust, fireLightCol);
-  } else if (uThemeMix >= 0.999) {
-    col = renderAuroraDynamic(vUv, aspect, uTime, effFire, uEmberBoost, uWindGust, fireLightCol);
+  if (uSlotMix <= 0.001) {
+    col = renderThemeById(uThemeA, 0, vUv, aspect, uTime, effFire, uEmberBoost, uWindGust, fireLightCol);
+  } else if (uSlotMix >= 0.999) {
+    col = renderThemeById(uThemeB, 1, vUv, aspect, uTime, effFire, uEmberBoost, uWindGust, fireLightCol);
   } else {
-    float m = smoothstep(0.0, 1.0, uThemeMix);
-    vec3 colA = renderFireplaceDynamic(vUv, aspect, uTime, effFire, uEmberBoost, uWindGust, fireLightCol);
-    vec3 colB = renderAuroraDynamic(vUv, aspect, uTime, effFire, uEmberBoost, uWindGust, fireLightCol);
+    float m = smoothstep(0.0, 1.0, uSlotMix);
+    vec3 colA = renderThemeById(uThemeA, 0, vUv, aspect, uTime, effFire, uEmberBoost, uWindGust, fireLightCol);
+    vec3 colB = renderThemeById(uThemeB, 1, vUv, aspect, uTime, effFire, uEmberBoost, uWindGust, fireLightCol);
     col = mix(colA, colB, m);
   }
 
@@ -585,7 +882,9 @@ uniform float uTime;
 uniform float uFire;
 uniform float uFlare;
 uniform float uWindGust;
-uniform float uThemeMix;
+uniform int uThemeA;
+uniform int uThemeB;
+uniform float uSlotMix;
 uniform vec2 uParallax;
 uniform vec3 uFlameTint;
 uniform float uFlameChemMix;
@@ -619,10 +918,11 @@ float evalVolumetricTongue(vec2 p, vec2 origin, float width, float height, float
   float taper = mix(width, width * 0.08, pow(clamp(h, 0.0, 1.0), 0.76));
   float d = abs(q.x + edgeWarp) / max(taper, 0.007);
 
-  // Velvety turbulent optical density with organic dark crevices & clean tapering tips
+  // Velvety turbulent optical density with organic dark smoke crevices & clean tapering tips
   float turb = medLobe * 0.60 + fineLick * 0.40;
+  float crevice = smoothstep(0.28, 0.62, abs(medLobe - fineLick) * 1.65);
   float env = invSmooth(0.16, 1.08, d + h * 0.46) * smoothstep(-0.025, 0.035, q.y) * invSmooth(0.76, 1.28, h);
-  float wisp = smoothstep(0.24, 0.76, turb + (1.0 - clamp(h, 0.0, 1.0)) * 0.50 - h * 0.22);
+  float wisp = smoothstep(0.24, 0.76, turb + (1.0 - clamp(h, 0.0, 1.0)) * 0.50 - h * 0.22) * (1.0 - crevice * 0.24 * h);
 
   return env * wisp;
 }
@@ -639,8 +939,8 @@ vec4 evalFireAt(vec2 uv, float aspect, vec2 fireUv, float fireScale, float wind,
   vec2 fp = vec2((uv.x - fireUv.x) * aspect, uv.y - fireUv.y) / fireScale;
   if (abs(fp.x) > 0.52 || fp.y < -0.10 || fp.y > 0.85) return vec4(0.0);
 
-  float hScale = 0.50 + 0.72 * effFire;
-  float wScale = 0.76 + 0.34 * effFire;
+  float hScale = 0.20 + 0.94 * effFire;
+  float wScale = 0.58 + 0.48 * effFire;
 
   // Back roaring plumes (rise behind the front charred logs)
   float backD = 0.0;
@@ -671,8 +971,10 @@ vec4 evalFireAt(vec2 uv, float aspect, vec2 fireUv, float fireScale, float wind,
   // Flame chemistry reaction (Copper sea-salt peacock teal or Potassium violet)
   if (uFlameChemMix > 0.005) {
     float lum = dot(col, vec3(0.299, 0.587, 0.114));
-    vec3 chemCol = mix(uFlameTint * lum * 1.32, vec3(0.84, 1.0, 0.96) * lum * 1.08, smoothstep(0.72, 0.98, temp));
-    col = mix(col, chemCol, uFlameChemMix * (0.88 - 0.25 * smoothstep(0.75, 1.0, temp)));
+    vec3 deepTint = uFlameTint * vec3(0.95, 1.08, 1.12);
+    vec3 coreTint = mix(uFlameTint, vec3(0.75, 1.0, 0.98), 0.42);
+    vec3 chemCol = mix(deepTint * lum * 1.48, coreTint * lum * 1.18, smoothstep(0.68, 0.98, temp));
+    col = mix(col, chemCol, uFlameChemMix * (0.94 - 0.18 * smoothstep(0.78, 1.0, temp)));
   }
 
   // Very subtle wood-gas blue plasma hugging the very bottom log gap (no pink/magenta tint!)
@@ -687,23 +989,33 @@ vec4 evalFireAt(vec2 uv, float aspect, vec2 fireUv, float fireScale, float wind,
   return vec4(col, smokeAlpha);
 }
 
+vec4 evalFireForTheme(int themeId, vec2 fgUv, float aspect, float effFire, float t) {
+  if (themeId == 0) {
+    float indoorWind = uWindGust + 0.032 * sin(t * 1.15);
+    return evalFireAt(fgUv, aspect, vec2(0.50, 0.245), 0.88, indoorWind, effFire, t);
+  } else if (themeId == 1) {
+    float arcticWind = 0.24 + 0.12 * sin(t * 0.42) + uWindGust;
+    return evalFireAt(fgUv, aspect, vec2(0.54, 0.132), 0.62, arcticWind, effFire, t);
+  }
+  // Theme 2: Starry Night Beach bonfire (scale 0.54x, gentle coastal night breeze)
+  float beachWind = 0.14 + 0.08 * sin(t * 0.52) + uWindGust;
+  return evalFireAt(fgUv, aspect, vec2(0.53, 0.125), 0.54, beachWind, effFire, t);
+}
+
 void main() {
   float aspect = uRes.x / max(uRes.y, 1.0);
-  float effFire = clamp(uFire + uFlare * 0.44, 0.25, 1.40);
+  float effFire = clamp(uFire + uFlare * 0.44, 0.06, 1.40);
   vec2 fgUv = vUv + uParallax * 0.017;
 
-  float indoorWind = uWindGust + 0.032 * sin(uTime * 1.15);
-  float outdoorWind = 0.24 + 0.12 * sin(uTime * 0.42) + uWindGust;
-
   vec4 fireRes;
-  if (uThemeMix <= 0.001) {
-    fireRes = evalFireAt(fgUv, aspect, vec2(0.50, 0.245), 0.88, indoorWind, effFire, uTime);
-  } else if (uThemeMix >= 0.999) {
-    fireRes = evalFireAt(fgUv, aspect, vec2(0.54, 0.132), 0.62, outdoorWind, effFire, uTime);
+  if (uSlotMix <= 0.001) {
+    fireRes = evalFireForTheme(uThemeA, fgUv, aspect, effFire, uTime);
+  } else if (uSlotMix >= 0.999) {
+    fireRes = evalFireForTheme(uThemeB, fgUv, aspect, effFire, uTime);
   } else {
-    float m = smoothstep(0.0, 1.0, uThemeMix);
-    vec4 fA = evalFireAt(fgUv, aspect, vec2(0.50, 0.245), 0.88, indoorWind, effFire, uTime);
-    vec4 fB = evalFireAt(fgUv, aspect, vec2(0.54, 0.132), 0.62, outdoorWind, effFire, uTime);
+    float m = smoothstep(0.0, 1.0, uSlotMix);
+    vec4 fA = evalFireForTheme(uThemeA, fgUv, aspect, effFire, uTime);
+    vec4 fB = evalFireForTheme(uThemeB, fgUv, aspect, effFire, uTime);
     fireRes = mix(fA, fB, m);
   }
 

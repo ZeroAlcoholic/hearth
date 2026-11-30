@@ -14,18 +14,23 @@ function rgbStr(r, g, b, a = 1) {
   return `rgba(${r | 0},${g | 0},${b | 0},${a.toFixed(3)})`;
 }
 
-// Smooth color ramp for Marshmallow doneness (0 raw -> 0.65 golden caramel -> 1.15 charred)
+// 4-stage culinary caramelization ramp for Marshmallow:
+// 0..0.32 creamy white -> 0.32..0.68 golden honey -> 0.68..1.04 rich toasted caramel-brown (微焦) -> 1.04..1.40 blackened char
 function marshmallowColor(d) {
-  if (d < 0.35) {
-    const t = d / 0.35;
-    return [lerp(248, 245, t), lerp(244, 224, t), lerp(236, 178, t)];
+  if (d < 0.32) {
+    const t = d / 0.32;
+    return [lerp(249, 246, t), lerp(245, 232, t), lerp(238, 202, t)];
   }
-  if (d < 0.78) {
-    const t = (d - 0.35) / 0.43;
-    return [lerp(245, 206, t), lerp(224, 134, t), lerp(178, 56, t)];
+  if (d < 0.68) {
+    const t = (d - 0.32) / 0.36;
+    return [lerp(246, 214, t), lerp(232, 156, t), lerp(202, 78, t)];
   }
-  const t = Math.min(1, (d - 0.78) / 0.42);
-  return [lerp(206, 36, t), lerp(134, 24, t), lerp(56, 20, t)];
+  if (d < 1.04) {
+    const t = (d - 0.68) / 0.36;
+    return [lerp(214, 134, t), lerp(156, 70, t), lerp(78, 28, t)];
+  }
+  const t = Math.min(1, (d - 1.04) / 0.34);
+  return [lerp(134, 28, t), lerp(70, 20, t), lerp(28, 17, t)];
 }
 
 // Smooth color ramp for Ribeye Steak doneness (0 raw ruby -> 0.68 seared medium-rare -> 1.15 charred)
@@ -282,6 +287,167 @@ function makeRibeyeTextures() {
   return [makeStage(0), makeStage(1), makeStage(2)];
 }
 
+/**
+ * Pre-bake 3 thick 1.5-inch Prime Ribeye 3D side-edge cross-section slabs (180x44)
+ * Expands cleanly into view during 180-deg rotation so the steak NEVER looks paper-thin!
+ */
+function makeRibeyeEdgeTextures() {
+  const W = 180;
+  const H = 44;
+  const makeEdge = (stage) => {
+    const c = document.createElement('canvas');
+    c.width = W;
+    c.height = H;
+    const ctx = c.getContext('2d');
+    const img = ctx.createImageData(W, H);
+    const data = img.data;
+
+    for (let y = 0; y < H; y++) {
+      for (let x = 0; x < W; x++) {
+        const nx = (x - W * 0.5) / (W * 0.44);
+        const ny = (y - H * 0.5) / (H * 0.40);
+        const warp = (fbm2(nx * 4.2 + 2.1, ny * 3.0 + 5.7, 3) - 0.5) * 0.16;
+        // Chunky rounded rectangular meat slab with organic irregular thickness
+        const qx = Math.max(0, Math.abs(nx) - 0.72);
+        const qy = Math.max(0, Math.abs(ny) - 0.54);
+        const d = Math.hypot(qx, qy) - 0.34 + warp;
+        if (d > 0.04) continue;
+        const cov = Math.max(0, Math.min(1, (0.04 - d) / 0.08));
+
+        const fiber = fbm2(nx * 16.0, ny * 10.0 + 3.2, 3);
+        const coarse = fbm2(nx * 6.5 + 1.4, ny * 5.0 + 8.1, 3);
+        // Thick creamy-golden rendered outer fat-cap strip wrapping left & top edge of the cut!
+        const fatRibbon = Math.exp(-Math.pow((ny + 0.12 - Math.sin(nx * 2.4) * 0.18) * 3.4, 2))
+          * (0.45 + 0.55 * coarse) * (nx < 0.45 ? 0.85 : 0.35);
+        const shade = 0.58 + 0.42 * (1.0 - Math.abs(ny) * 0.65) + (fiber - 0.5) * 0.25;
+
+        let r, g, b;
+        if (stage === 0) {
+          r = lerp(128, 232, fatRibbon) * shade;
+          g = lerp(28, 212, fatRibbon) * shade;
+          b = lerp(28, 192, fatRibbon) * shade;
+        } else if (stage === 1) {
+          const crust = 0.4 + 0.6 * coarse;
+          r = lerp(lerp(96, 44, crust), lerp(188, 128, crust), fatRibbon * 0.78) * shade;
+          g = lerp(lerp(44, 18, crust), lerp(118, 68, crust), fatRibbon * 0.78) * shade;
+          b = lerp(lerp(22, 10, crust), lerp(48, 24, crust), fatRibbon * 0.78) * shade;
+        } else {
+          r = lerp(34, 15, coarse) * shade;
+          g = lerp(16, 9, coarse) * shade;
+          b = lerp(11, 8, coarse) * shade;
+        }
+        const idx = (y * W + x) * 4;
+        data[idx]     = Math.max(0, Math.min(255, r | 0));
+        data[idx + 1] = Math.max(0, Math.min(255, g | 0));
+        data[idx + 2] = Math.max(0, Math.min(255, b | 0));
+        data[idx + 3] = Math.max(0, Math.min(255, (cov * 255) | 0));
+      }
+    }
+    ctx.putImageData(img, 0, 0);
+    return c;
+  };
+  return [makeEdge(0), makeEdge(1), makeEdge(2)];
+}
+
+/**
+ * Pre-bake photographic pixel-level split Oak Firewood textures (120x56: 0=seasoned, 1=charred)
+ * Eliminates cartoon vector outlines on flying/settling oak logs & matches native WebGL2 woodpile!
+ */
+function makeOakLogTextures() {
+  const W = 120;
+  const H = 56;
+  const makeLog = (charred) => {
+    const c = document.createElement('canvas');
+    c.width = W;
+    c.height = H;
+    const ctx = c.getContext('2d');
+    const img = ctx.createImageData(W, H);
+    const data = img.data;
+
+    for (let y = 0; y < H; y++) {
+      for (let x = 0; x < W; x++) {
+        // Normalized coords: x in [-1..1] along length, y in [-1..1] across thickness
+        const nx = (x - W * 0.5) / (W * 0.44);
+        const ny = (y - H * 0.5) / (H * 0.36);
+
+        // Cut end-grain ellipse on right end (nx ≈ +0.78)
+        const ex = (nx - 0.78) / 0.21;
+        const ey = (ny - 0.02) / 0.94;
+        const endDist = Math.hypot(ex, ey);
+        const isEnd = endDist < 1.04;
+
+        // Organic bark silhouette along log body (left end slightly rough-split)
+        const barkJit = (fbm2(nx * 5.2 + 1.3, ny * 6.0 + 2.7, 3) - 0.5) * 0.14;
+        const endRough = (fbm2(ny * 8.0 + 4.1, 2.2, 2) - 0.5) * 0.08;
+        const bodyY = Math.abs(ny) - (0.92 + barkJit);
+        const bodyX = Math.max(-nx - (0.98 + endRough), nx - 0.80);
+        const bodyDist = Math.max(bodyX, bodyY);
+
+        const bodyCov = Math.max(0, Math.min(1, (0.06 - bodyDist) / 0.12));
+        const endCov = Math.max(0, Math.min(1, (1.03 - endDist) / 0.09));
+        const cov = Math.max(bodyCov, endCov);
+        if (cov <= 0.005) continue;
+
+        let r, g, b;
+        if (endCov > 0.35 && nx > 0.58) {
+          // Weathered cut oak end-grain with growth rings & radial seasoning crack
+          const ang = Math.atan2(ey, ex);
+          const ring = Math.sin(endDist * 16.0 + fbm2(ex * 5.0, ey * 5.0, 2) * 3.0) * 0.5 + 0.5;
+          const grain = fbm2(ex * 7.0 + 2.1, ey * 7.0 + 5.3, 3);
+          const crack = Math.max(0, Math.min(1, (Math.sin(ang * 3.0 + 1.2) - 0.90) / 0.09)) * (endDist > 0.15 ? 1 : 0);
+          const barkRim = Math.max(0, Math.min(1, (endDist - 0.76) / 0.20));
+          const shade = (0.58 + 0.42 * (1 - ey * 0.35)) * (1 - 0.55 * crack);
+          if (!charred) {
+            r = lerp(lerp(132, 188, ring * 0.45 + grain * 0.55), 42, barkRim) * shade;
+            g = lerp(lerp(88, 134, ring * 0.45 + grain * 0.55), 26, barkRim) * shade;
+            b = lerp(lerp(52, 84, ring * 0.45 + grain * 0.55), 16, barkRim) * shade;
+          } else {
+            r = lerp(42, 18, barkRim) * shade;
+            g = lerp(24, 11, barkRim) * shade;
+            b = lerp(16, 9, barkRim) * shade;
+          }
+        } else {
+          // Cylindrical furrowed dark oak bark on upper half + rough split heartwood face on lower half
+          const cylShade = 0.42 + 0.62 * Math.max(0, Math.min(1, 1.0 - ny * ny * 0.72));
+          const splitMask = Math.max(0, Math.min(1, (ny - 0.04 + barkJit * 0.8) / 0.22));
+          const furrow = fbm2(nx * 9.0 + 3.1, ny * 26.0 + 1.4, 4);
+          const ridge = fbm2(nx * 22.0 + 0.7, ny * 10.0 + 4.9, 3);
+          const grain = fbm2(nx * 14.0, ny * 6.0, 3);
+          if (!charred) {
+            const barkR = lerp(34, 86, furrow * 0.65 + ridge * 0.35);
+            const barkG = lerp(21, 53, furrow * 0.65 + ridge * 0.35);
+            const barkB = lerp(14, 34, furrow * 0.65 + ridge * 0.35);
+            const woodR = lerp(118, 166, grain);
+            const woodG = lerp(78, 114, grain);
+            const woodB = lerp(46, 68, grain);
+            r = lerp(barkR, woodR, splitMask) * cylShade;
+            g = lerp(barkG, woodG, splitMask) * cylShade;
+            b = lerp(barkB, woodB, splitMask) * cylShade;
+          } else {
+            const cVal = furrow * 0.55 + ridge * 0.45;
+            r = lerp(14, 38, cVal) * cylShade;
+            g = lerp(10, 21, cVal) * cylShade;
+            b = lerp(9, 15, cVal) * cylShade;
+            // Glowing ember cracks nestled along bottom underside of charred log
+            if (ny > 0.35 && furrow > 0.56) {
+              const glow = Math.min(1, (ny - 0.35) * 1.9) * Math.min(1, (furrow - 0.56) * 3.5);
+              r += glow * 215; g += glow * 88; b += glow * 16;
+            }
+          }
+        }
+        const idx = (y * W + x) * 4;
+        data[idx]     = Math.max(0, Math.min(255, r | 0));
+        data[idx + 1] = Math.max(0, Math.min(255, g | 0));
+        data[idx + 2] = Math.max(0, Math.min(255, b | 0));
+        data[idx + 3] = Math.max(0, Math.min(255, (cov * 255) | 0));
+      }
+    }
+    ctx.putImageData(img, 0, 0);
+    return c;
+  };
+  return [makeLog(false), makeLog(true)];
+}
+
 export class Overlay2D {
   constructor(canvas) {
     this.canvas = canvas;
@@ -294,7 +460,7 @@ export class Overlay2D {
     this.cssH = 1;
     this.hasDirtyContent = true;
 
-    // Pre-baked soft radial glow sprites + photographic pixel-level Ribeye textures (0 runtime lag!)
+    // Pre-baked soft radial glow sprites + photographic pixel-level Ribeye & thick 3D edge textures!
     this.sprites = {
       steamCool: makeRadialSprite(216, 222, 232, 0.92, 0.38, 64),
       steamWarm: makeRadialSprite(248, 212, 168, 0.92, 0.38, 64),
@@ -305,7 +471,9 @@ export class Overlay2D {
       snowCool:  makeRadialSprite(198, 228, 250, 0.95, 0.45, 32),
       snowWarm:  makeRadialSprite(255, 178, 108, 0.95, 0.45, 32),
       grainTile: makeOrganicGrainTile(128),
-      ribeye:    makeRibeyeTextures()
+      oakLog:    makeOakLogTextures(),
+      ribeye:    makeRibeyeTextures(),
+      ribeyeEdge: makeRibeyeEdgeTextures()
     };
   }
 
@@ -342,15 +510,18 @@ export class Overlay2D {
     const fx = firePos.x * w;
     const fy = firePos.y * h;
     const sprites = this.sprites;
+    const fireplaceW = state.getThemeWeight(0);
+    const auroraW = state.getThemeWeight(1);
+    const outdoorW = state.getOutdoorWeight();
 
-    // 1. Arctic Shooting Stars (Theme 1)
-    if (state.themeMix > 0.1) {
+    // 1. Night-Sky Shooting Stars (Aurora & Starry Night Beach)
+    if (outdoorW > 0.05) {
       const mArr = particles.meteors;
       for (let i = 0; i < 3; i++) {
         const o = i * 7;
         if (mArr[o] <= 0) continue;
         const lifeNorm = mArr[o + 5] / mArr[o + 6];
-        const alpha = Math.sin(lifeNorm * Math.PI) * state.themeMix;
+        const alpha = Math.sin(lifeNorm * Math.PI) * outdoorW;
         const x = mArr[o + 1] * w;
         const y = mArr[o + 2] * h;
         const tx = x - mArr[o + 3] * w * 0.14;
@@ -401,10 +572,10 @@ export class Overlay2D {
     }
     ctx.globalAlpha = 1.0;
 
-    // 3. Warm Airborne Hearth Dust Motes (Theme 0 — catches soft flickering glow inside firelight cone!)
-    if (state.themeMix < 0.95) {
+    // 3. Warm Airborne Hearth Dust Motes (Theme 0 Fireplace only!)
+    if (fireplaceW > 0.05) {
       const mArr = particles.motes;
-      const roomVis = 1.0 - state.themeMix;
+      const roomVis = fireplaceW;
       const invW = 1.0 / (w * 0.28);
       const invH = 1.0 / (h * 0.36);
       const fyCone = fy - h * 0.14;
@@ -423,6 +594,60 @@ export class Overlay2D {
         ctx.drawImage(sprites.moteWarm, mx - sz, my - sz, sz * 2, sz * 2);
       }
       ctx.globalAlpha = 1.0;
+    }
+
+    // 3b. Bellows Pressurized Air-Stream Wisps, Coal Oxidation Flare & Paper Ignition Flash
+    if (state.bellowsPressure > 0.02 || state.paperFlash > 0.02) {
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      if (state.bellowsPressure > 0.02) {
+        const bp = state.bellowsPressure;
+        const flareR = (outdoorW > 0.5 ? 74 : 112) * uiScale * (0.85 + 0.30 * bp);
+        ctx.globalAlpha = bp * 0.42;
+        ctx.drawImage(sprites.flameHalo, fx - flareR * 1.1, fy - flareR * 0.72, flareR * 2.2, flareR * 1.35);
+        // Incandescent white-gold oxygen hot-spot right on the coal bed
+        const coreR = flareR * 0.48;
+        ctx.globalAlpha = bp * 0.36;
+        ctx.drawImage(sprites.moteWarm, fx - coreR * 1.15, fy - coreR * 0.55, coreR * 2.3, coreR * 1.1);
+      }
+      if (state.paperFlash > 0.02) {
+        const pf = state.paperFlash;
+        const pR = (outdoorW > 0.5 ? 110 : 165) * uiScale * (0.9 + 0.35 * pf);
+        ctx.globalAlpha = pf * 0.36;
+        ctx.drawImage(sprites.flameHalo, fx - pR, fy - pR * 1.12, pR * 2.0, pR * 1.9);
+      }
+      ctx.restore();
+    }
+
+    if (particles.wisps) {
+      const wArr = particles.wisps;
+      ctx.save();
+      ctx.lineCap = 'round';
+      for (let i = 0; i < wArr.length; i += 7) {
+        const life = wArr[i + 4];
+        if (life <= 0) continue;
+        const frac = life / wArr[i + 5];
+        const fade = Math.sin(frac * Math.PI);
+        const wx = wArr[i] * w;
+        const wy = wArr[i + 1] * h;
+        const vx = wArr[i + 2];
+        const vy = wArr[i + 3];
+        const vLen = Math.hypot(vx, vy) || 1;
+        const tail = wArr[i + 6] * w;
+        const tx = wx - (vx / vLen) * tail;
+        const ty = wy - (vy / vLen) * tail * (h / Math.max(w, 1));
+        const g = ctx.createLinearGradient(tx, ty, wx, wy);
+        g.addColorStop(0, 'rgba(255, 200, 140, 0)');
+        g.addColorStop(0.55, `rgba(255, 204, 148, ${(fade * 0.11).toFixed(3)})`);
+        g.addColorStop(1, `rgba(255, 224, 185, ${(fade * 0.18).toFixed(3)})`);
+        ctx.strokeStyle = g;
+        ctx.lineWidth = (2.6 + fade * 2.2) * uiScale;
+        ctx.beginPath();
+        ctx.moveTo(tx, ty);
+        ctx.quadraticCurveTo((tx + wx) * 0.5, (ty + wy) * 0.5 - 6 * uiScale, wx, wy);
+        ctx.stroke();
+      }
+      ctx.restore();
     }
 
     // 4. Glowing Sparks / Embers (additive blend, hoisted lineCap)
@@ -456,34 +681,78 @@ export class Overlay2D {
     }
     ctx.restore();
 
-    // 5. Fluttering Glowing Paper Ash
+    // 5. Fluttering Irregular Charred Paper Ash Flakes with Flickering Glowing Ember Rims
+    // Indoors (Fireplace), smoothly tuck ash into the upper chimney flue; outdoors (Aurora & Beach), soar high into stars!
     const aArr = particles.ash;
-    for (let i = 0; i < aArr.length; i += 8) {
+    const aMeta = particles.ashMeta;
+    const indoors = fireplaceW;
+    for (let i = 0, m = 0; i < aArr.length; i += 8, m += 2) {
       const life = aArr[i + 4];
       if (life <= 0) continue;
       const frac = life / aArr[i + 5];
-      const ax = aArr[i] * w;
-      const ay = aArr[i + 1] * h;
+      const axNorm = aArr[i];
+      const ayNorm = aArr[i + 1];
+      let flueFade = 1.0;
+      if (indoors > 0.05) {
+        // Hearth arch sits around y=0.48..0.54 in top-down screen space
+        const archFade = Math.max(0, Math.min(1, (ayNorm - 0.455) / 0.085));
+        flueFade = lerp(1.0, archFade, indoors);
+        if (flueFade < 0.02) continue;
+      }
+      const ax = axNorm * w;
+      const ay = ayNorm * h;
+      const sc = (aMeta ? aMeta[m] : 1.0) * uiScale;
+      const shape = aMeta ? (aMeta[m + 1] | 0) : 0;
+      const emberPulse = 0.55 + 0.45 * Math.sin(state.time * 16.0 + i * 1.9);
+      const hotRim = Math.pow(frac, 0.72) * emberPulse;
+
       ctx.save();
+      ctx.globalAlpha = flueFade;
       ctx.translate(ax, ay);
       ctx.rotate(aArr[i + 6]);
-      const flutterScale = 0.4 + 0.6 * Math.abs(Math.cos(aArr[i + 6] * 1.7));
-      ctx.scale(1, flutterScale);
-      ctx.fillStyle = `rgba(26, 20, 18, ${(frac * 0.85).toFixed(3)})`;
-      ctx.fillRect(-5, -3, 10, 6);
-      ctx.strokeStyle = rgbStr(255, 115, 28, frac * 0.9);
-      ctx.lineWidth = 1.2;
-      ctx.strokeRect(-5, -3, 10, 6);
+      const flutterScale = 0.28 + 0.72 * Math.abs(Math.cos(aArr[i + 6] * 1.85 + i));
+      ctx.scale(sc, sc * flutterScale);
+
+      ctx.beginPath();
+      if (shape === 0) {
+        // Delicate curled burnt parchment flake (~55% finer scale!)
+        ctx.moveTo(-4.6, -1.8);
+        ctx.quadraticCurveTo(-0.5, -3.8, 4.2, -2.0);
+        ctx.quadraticCurveTo(5.0, 0.9, 2.6, 2.8);
+        ctx.quadraticCurveTo(-1.2, 2.2, -4.4, 1.4);
+      } else if (shape === 1) {
+        // Slender gossamer charred ash ribbon
+        ctx.moveTo(-5.2, -0.9);
+        ctx.quadraticCurveTo(-1.0, -3.1, 4.8, -1.2);
+        ctx.quadraticCurveTo(2.4, 2.0, -3.2, 2.3);
+      } else {
+        // Fine irregular ash speck
+        ctx.moveTo(-3.8, -2.2);
+        ctx.lineTo(1.2, -3.1);
+        ctx.lineTo(4.0, -0.3);
+        ctx.lineTo(2.3, 2.8);
+        ctx.lineTo(-2.6, 2.5);
+        ctx.lineTo(-4.2, 0.3);
+      }
+      ctx.closePath();
+
+      ctx.fillStyle = `rgba(22, 17, 15, ${(Math.min(1, frac * 1.35) * 0.84).toFixed(3)})`;
+      ctx.fill();
+      if (hotRim > 0.12) {
+        ctx.strokeStyle = rgbStr(255, Math.round(lerp(95, 205, hotRim)), 28, Math.min(0.90, hotRim * 1.05));
+        ctx.lineWidth = 0.95;
+        ctx.stroke();
+      }
       ctx.restore();
     }
 
-    // 6. Photographic 3-Depth Arctic Snow (sprite-stamps -> zero per-frame gradient churn!)
-    if (state.themeMix > 0.05) {
+    // 6. Photographic 3-Depth Arctic Snow (Theme 1 Aurora ONLY — strictly zero snow on Beach!)
+    if (auroraW > 0.05) {
       const sn = particles.snow;
       const invW = 1.0 / (w * 0.28);
       const invH = 1.0 / (h * 0.36);
       const flickCap = Math.min(1, light.flicker);
-      const tMix = state.themeMix;
+      const tMix = auroraW;
       for (let i = 0; i < sn.length; i += 6) {
         const sx = sn[i] * w;
         const sy = sn[i + 1] * h;
@@ -537,7 +806,7 @@ export class Overlay2D {
       }
     }
 
-    // 8. Thrown Parabolic Items (Flight with projected ground shadow -> Micro-Bounce -> Char/Settle)
+    // 8. Thrown Parabolic Items (Nestled INSIDE the hearth flames during settle with foreground licking flame veil!)
     for (let i = 0; i < particles.thrown.length; i++) {
       const it = particles.thrown[i];
       if (!it.active) continue;
@@ -545,24 +814,33 @@ export class Overlay2D {
       const y = it.y * h;
       const gy = it.groundY * h;
       const alt = Math.max(0, it.groundY - it.y);
+      const isOak = it.itemId === 'oak';
+      const itemBoost = isOak ? 1.48 : (it.itemId === 'paper' ? 1.24 : 1.08);
 
       if (it.phase === 'flight') {
         const p = it.progress;
-        const shAlpha = Math.max(0.06, 0.34 * (1.0 - alt * 2.4)) * (1.0 - p * 0.45);
-        const shRx = (18 + alt * 42) * lerp(1.1, 0.72, p) * uiScale;
+        const shAlpha = Math.max(0.05, 0.30 * (1.0 - alt * 2.4)) * (1.0 - p * 0.45);
+        const shRx = (18 + alt * 40) * lerp(1.12, 0.84, p) * uiScale * (isOak ? 1.25 : 0.95);
         const shRy = shRx * 0.34;
         ctx.fillStyle = `rgba(0, 0, 0, ${shAlpha.toFixed(3)})`;
         ctx.beginPath();
         ctx.ellipse(x, gy + 4, shRx, shRy, 0, 0, Math.PI * 2);
         ctx.fill();
 
-        const sc = lerp(1.18, 0.66, p) * uiScale;
+        // Smooth depth perspective receding INTO the hearth as item approaches fire core!
+        const sc = lerp(1.24, 0.92, p) * itemBoost * uiScale;
         this._drawItemSprite(ctx, it.itemId, x, y, it.angle, sc, 1.0, light, p, 0);
+        if (p > 0.84) {
+          this._drawFlameEngulfVeil(ctx, x, y, (p - 0.84) / 0.16, sc, state.time + i * 2.1, light);
+        }
       } else {
         const sp = Math.min(1.0, it.settleTime / Math.max(0.01, it.settleDuration));
-        const alpha = sp > 0.62 ? (1.0 - sp) / 0.38 : 1.0;
-        const sc = lerp(0.66, 0.56, sp) * uiScale;
+        const alpha = sp > 0.54 ? Math.max(0, (1.0 - sp) / 0.46) * 0.90 : 0.90;
+        const sc = lerp(0.92, 0.82, sp) * itemBoost * uiScale;
         this._drawItemSprite(ctx, it.itemId, x, y, it.angle, sc, alpha, light, 1.0, sp);
+        // Licking foreground fire tongues & warm ember haze wrapping OVER the item so it sits INSIDE the fire!
+        const veilAmt = Math.sin(Math.min(1, sp * 1.15) * Math.PI) * 0.85 + (1 - sp) * 0.35;
+        this._drawFlameEngulfVeil(ctx, x, y, Math.min(1, veilAmt), sc, state.time + i * 2.1, light);
       }
     }
 
@@ -590,13 +868,46 @@ export class Overlay2D {
         ctx.fill();
       }
       const tilt = Math.max(-0.55, Math.min(0.55, (dragPreview.vx || 0) * 0.14 - 0.14));
-      this._drawItemSprite(ctx, dragPreview.itemId, sx, sy, tilt, 1.24 * uiScale, 0.98, light, 0.42, 0);
+      const previewScale = (dragPreview.itemId === 'oak' ? 2.10 : 1.42) * uiScale;
+      this._drawItemSprite(ctx, dragPreview.itemId, sx, sy, tilt, previewScale, 0.98, light, 0.42, 0);
     }
 
     // 10. Roasting Skewer (Marshmallow or Ribeye Steak with live fire optical rim-light)
     if (state.roast.tool !== 'none') {
       this._drawRoastingStick(ctx, state, w, h, fx, fy, light, uiScale);
     }
+  }
+
+  // Translucent foreground flame tongues & warm ember haze wrapping OVER settling items so they look genuinely INSIDE the fire!
+  _drawFlameEngulfVeil(ctx, x, y, strength, scale, t, light) {
+    if (strength <= 0.03) return;
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    // Soft warm glow veil blending item edges into live WebGL firelight
+    const haloR = 34 * scale;
+    ctx.globalAlpha = Math.min(0.55, strength * 0.42);
+    ctx.drawImage(this.sprites.flameHalo, x - haloR, y - haloR * 1.15, haloR * 2.0, haloR * 1.9);
+
+    // 3 organic foreground flame tongues licking upward across the front face of the log/paper/pinecone
+    for (let k = 0; k < 3; k++) {
+      const offX = (k - 1) * 11 * scale + Math.sin(t * 7.5 + k * 2.4) * 4.5 * scale;
+      const sway = Math.sin(t * 11.0 + k * 1.9) * 6.5 * scale;
+      const fh = (20 + (k === 1 ? 11 : 4) + Math.sin(t * 14.0 + k * 3.1) * 5) * scale * (0.6 + 0.4 * strength);
+      const fw = (7.5 + (k === 1 ? 2.5 : 0)) * scale;
+      const baseY = y + 10 * scale;
+      const fg = ctx.createLinearGradient(x + offX, baseY, x + offX + sway, baseY - fh);
+      fg.addColorStop(0, rgbStr(light.r, Math.min(255, light.g * 1.15), light.b, strength * 0.56));
+      fg.addColorStop(0.55, rgbStr(255, Math.round(lerp(135, light.g, 0.5)), 24, strength * 0.34));
+      fg.addColorStop(1, 'rgba(255, 80, 10, 0)');
+      ctx.fillStyle = fg;
+      ctx.beginPath();
+      ctx.moveTo(x + offX - fw, baseY);
+      ctx.quadraticCurveTo(x + offX - fw * 0.45, baseY - fh * 0.55, x + offX + sway, baseY - fh);
+      ctx.quadraticCurveTo(x + offX + fw * 0.45, baseY - fh * 0.52, x + offX + fw, baseY);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.restore();
   }
 
   _drawItemSprite(ctx, itemId, x, y, angle, scale, alpha, light, proximity, charAmt = 0) {
@@ -616,65 +927,29 @@ export class Overlay2D {
     }
 
     if (itemId === 'oak') {
-      // Hand-split seasoned oak firewood: asymmetric wedge with split heartwood face + furrowed dark bark
-      ctx.beginPath();
-      ctx.moveTo(-26, -6);
-      ctx.lineTo(-22, -10.5);
-      ctx.lineTo(18, -9.5);
-      ctx.lineTo(25, -4);
-      ctx.lineTo(24, 7.5);
-      ctx.lineTo(16, 10.5);
-      ctx.lineTo(-23, 9.5);
-      ctx.lineTo(-27, 4);
-      ctx.closePath();
-
-      const barkDark = lerp(1.0, 0.22, charAmt);
-      const grad = ctx.createLinearGradient(0, -11, 0, 11);
-      grad.addColorStop(0, rgbStr(42 * barkDark, 24 * barkDark, 14 * barkDark));
-      grad.addColorStop(0.36, rgbStr(92 * barkDark, 56 * barkDark, 30 * barkDark));
-      // Pale split heartwood face catching warm firelight
-      grad.addColorStop(0.42, rgbStr(lerp(158, 42, charAmt), lerp(108, 24, charAmt), lerp(64, 15, charAmt)));
-      grad.addColorStop(0.84, rgbStr(lerp(132, light.r, rim * 0.45) * barkDark, lerp(86, light.g, rim * 0.45) * barkDark, lerp(48, light.b, rim * 0.45) * barkDark));
-      grad.addColorStop(1, rgbStr(lerp(70, light.r, rim * 0.75), lerp(40, light.g, rim * 0.75), lerp(20, light.b, rim * 0.75)));
-      ctx.fillStyle = grad;
-      ctx.fill();
-      ctx.shadowBlur = 0;
-
-      // Furrowed bark ridges along top & split grain fibers along lower heartwood
-      ctx.strokeStyle = 'rgba(18, 8, 4, 0.62)';
-      ctx.lineWidth = 1.25;
-      ctx.beginPath();
-      ctx.moveTo(-21, -6.5); ctx.quadraticCurveTo(-4, -8.5, 14, -6.2);
-      ctx.moveTo(-19, -3.0); ctx.quadraticCurveTo(2, -4.5, 16, -2.5);
-      ctx.stroke();
-
-      ctx.strokeStyle = `rgba(92, 52, 22, ${(0.42 * barkDark).toFixed(3)})`;
-      ctx.lineWidth = 0.85;
-      ctx.beginPath();
-      ctx.moveTo(-22, 2.2); ctx.quadraticCurveTo(-2, 4.2, 15, 2.0);
-      ctx.moveTo(-18, 6.0); ctx.quadraticCurveTo(0, 7.2, 14, 5.8);
-      ctx.stroke();
-
-      // Cut end-grain face with concentric growth rings & radial split crack
-      ctx.fillStyle = rgbStr(lerp(198, 52, charAmt), lerp(146, 30, charAmt), lerp(92, 18, charAmt));
-      ctx.beginPath();
-      ctx.ellipse(20.5, 0.5, 5.8, 9.2, 0.08, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.strokeStyle = 'rgba(72, 38, 16, 0.68)';
-      ctx.lineWidth = 0.9;
-      ctx.beginPath();
-      ctx.ellipse(20.5, 0.5, 3.6, 5.8, 0.08, 0, Math.PI * 2);
-      ctx.ellipse(20.5, 0.5, 1.6, 2.8, 0.08, 0, Math.PI * 2);
-      ctx.moveTo(20.5, 0.5); ctx.lineTo(25.2, 3.8);
-      ctx.stroke();
-
-      // Glowing molten ember ignition along underside during settle phase!
-      if (charAmt > 0.05) {
-        ctx.strokeStyle = rgbStr(light.r, Math.min(255, light.g * 1.1), light.b, Math.min(0.95, charAmt * 1.35));
-        ctx.lineWidth = 2.6;
+      // Pre-baked pixel-level photographic split oak firewood (zero flat vector outline!)
+      const oakPair = this.sprites.oakLog;
+      const lw = 60, lh = 28;
+      if (charAmt < 0.98) {
+        ctx.drawImage(oakPair[0], -lw * 0.5, -lh * 0.5, lw, lh);
+      }
+      if (charAmt > 0.02) {
+        ctx.save();
+        ctx.globalAlpha = Math.max(0, Math.min(1, alpha * charAmt));
+        ctx.drawImage(oakPair[1], -lw * 0.5, -lh * 0.5, lw, lh);
+        ctx.restore();
+      }
+      // Subtle live firelight underside rim glow matching hearth chromaticity
+      if (rim > 0.25 || charAmt > 0.05) {
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.strokeStyle = rgbStr(light.r, Math.min(255, light.g * 1.08), light.b, Math.min(0.65, rim * 0.26 + charAmt * 0.45));
+        ctx.lineWidth = 2.4;
         ctx.beginPath();
-        ctx.moveTo(-21, 9.0); ctx.quadraticCurveTo(0, 10.5, 17, 9.2);
+        ctx.moveTo(-22, 9.2);
+        ctx.quadraticCurveTo(0, 11.2, 20, 9.0);
         ctx.stroke();
+        ctx.restore();
       }
     } else if (itemId === 'pinecone') {
       // Spiral layered woody pinecone scales with deep crevice shading & firelit tips
@@ -715,31 +990,91 @@ export class Overlay2D {
         ctx.stroke();
       }
     } else if (itemId === 'paper') {
-      // Curled vintage parchment letter with warm translucent firelight glow & scorching ember edge
-      const pG = ctx.createLinearGradient(-15, -11, 15, 11);
-      pG.addColorStop(0, rgbStr(lerp(236, 48, charAmt), lerp(222, 34, charAmt), lerp(196, 26, charAmt)));
-      pG.addColorStop(0.68, rgbStr(lerp(206, 36, charAmt), lerp(184, 24, charAmt), lerp(148, 18, charAmt)));
-      pG.addColorStop(1, rgbStr(lerp(178, light.r, rim * 0.72), lerp(136, light.g, rim * 0.72), lerp(88, light.b, rim * 0.72)));
+      // Vintage deckle-edged letter with crimson wax seal + progressive curling ember burn-front!
+      const curl = charAmt * charAmt;
+      const shrink = 1.0 - charAmt * 0.22;
+      ctx.scale(shrink, shrink * (1.0 - curl * 0.28));
+
+      // Bright brief golden flash halo as dry parchment catches flame
+      if (charAmt > 0.04 && charAmt < 0.78) {
+        const flashA = Math.sin(((charAmt - 0.04) / 0.74) * Math.PI) * 0.58;
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.globalAlpha = flashA;
+        ctx.drawImage(this.sprites.flameHalo, -34, -30, 68, 60);
+        ctx.restore();
+      }
+
+      const traceLetter = () => {
+        ctx.beginPath();
+        ctx.moveTo(-17, -10 + curl * 4);
+        ctx.quadraticCurveTo(-2, -15 - curl * 3, 16 - curl * 4, -10.5);
+        ctx.quadraticCurveTo(19 - curl * 5, 1, 14 - curl * 3, 11 - curl * 2);
+        ctx.quadraticCurveTo(-1, 13.5 - curl * 2, -15, 9.5 + curl * 2);
+        ctx.closePath();
+      };
+
+      // Advancing combustion front sweeps diagonally across the parchment from bottom-right to top-left!
+      const burnPos = lerp(24, -22, Math.min(1, charAmt * 1.15));
+      const pG = ctx.createLinearGradient(-18, -12, 18, 12);
+      const tBurn = Math.max(0.02, Math.min(0.98, (burnPos + 20) / 40));
+      if (charAmt <= 0.02) {
+        pG.addColorStop(0, '#f0e2c6');
+        pG.addColorStop(0.66, '#d9c097');
+        pG.addColorStop(1, rgbStr(lerp(188, light.r, rim * 0.65), lerp(144, light.g, rim * 0.65), lerp(94, light.b, rim * 0.65)));
+      } else {
+        // Unburnt warm cream parchment -> scorched amber -> blazing white-orange combustion front -> blackened ash!
+        pG.addColorStop(0, '#ead8b8');
+        pG.addColorStop(Math.max(0.01, tBurn - 0.16), '#cfa56a');
+        pG.addColorStop(Math.max(0.02, tBurn - 0.05), '#ff9c32');
+        pG.addColorStop(tBurn, '#fff2b0');
+        pG.addColorStop(Math.min(0.99, tBurn + 0.06), '#d94414');
+        pG.addColorStop(Math.min(1.0, tBurn + 0.14), '#1e1512');
+        pG.addColorStop(1, '#120d0c');
+      }
+      traceLetter();
       ctx.fillStyle = pG;
-      ctx.beginPath();
-      ctx.moveTo(-16, -9);
-      ctx.quadraticCurveTo(-2, -14, 15, -10);
-      ctx.quadraticCurveTo(18, 1, 13, 11);
-      ctx.quadraticCurveTo(-1, 13, -14, 9);
-      ctx.closePath();
       ctx.fill();
-      ctx.shadowBlur = 0;
-      // Subtle handwritten ink lines
-      ctx.strokeStyle = `rgba(98, 74, 48, ${(0.52 * (1 - charAmt * 0.7)).toFixed(3)})`;
-      ctx.lineWidth = 0.95;
-      ctx.beginPath();
-      ctx.moveTo(-10, -4); ctx.quadraticCurveTo(-1, -5.5, 9, -4.5);
-      ctx.moveTo(-10,  0.5); ctx.quadraticCurveTo(-2, 0, 8, 0.5);
-      ctx.moveTo(-10,  5); ctx.lineTo(4, 4.5);
-      ctx.stroke();
+
+      // Clip interior calligraphy & crimson wax seal cleanly inside the parchment silhouette
+      ctx.save();
+      traceLetter();
+      ctx.clip();
+      const inkFade = Math.max(0, 1.0 - charAmt * 1.15);
+      if (inkFade > 0.05) {
+        ctx.strokeStyle = `rgba(88, 62, 38, ${(0.56 * inkFade).toFixed(3)})`;
+        ctx.lineWidth = 0.95;
+        ctx.beginPath();
+        ctx.moveTo(-11, -5.5); ctx.quadraticCurveTo(-2, -6.8, 9, -5.5);
+        ctx.moveTo(-11, -1.5); ctx.quadraticCurveTo(-1, -2.0, 10, -1.0);
+        ctx.moveTo(-11,  2.5); ctx.quadraticCurveTo(-3,  2.0,  7,  2.5);
+        ctx.moveTo(-11,  6.2); ctx.lineTo(2, 6.0);
+        ctx.stroke();
+
+        // Vintage crimson wax seal in bottom-right corner
+        ctx.fillStyle = `rgba(148, 28, 24, ${(0.88 * inkFade).toFixed(3)})`;
+        ctx.beginPath();
+        ctx.arc(8.5, 5.5, 3.1, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Blazing jagged ember rim along the active advancing burn front!
+      if (charAmt > 0.03) {
+        ctx.strokeStyle = rgbStr(255, 165, 42, Math.min(1.0, (1.0 - charAmt * 0.45) * 1.2));
+        ctx.lineWidth = 2.4;
+        ctx.beginPath();
+        ctx.moveTo(burnPos + 7, -14);
+        ctx.quadraticCurveTo(burnPos - 2, -3, burnPos + 4, 4);
+        ctx.quadraticCurveTo(burnPos - 3, 10, burnPos - 6, 15);
+        ctx.stroke();
+      }
+      ctx.restore();
+
+      // Glowing charred outer parchment edge
       if (charAmt > 0.04) {
-        ctx.strokeStyle = rgbStr(255, 118, 28, Math.min(1, charAmt * 1.6));
-        ctx.lineWidth = 2.0;
+        traceLetter();
+        ctx.strokeStyle = rgbStr(255, 108, 24, Math.min(0.95, charAmt * 1.35 * (1.0 - charAmt * 0.4)));
+        ctx.lineWidth = 1.6;
         ctx.stroke();
       }
     } else if (itemId === 'salt') {
@@ -966,60 +1301,70 @@ export class Overlay2D {
         ctx.globalAlpha = 1.0;
       }
 
-      // Soft warm subsurface translucency glow seeping upward from bottom rim when near fire
-      const subG = ctx.createRadialGradient(0, mh * 0.45, 1, 0, mh * 0.45, mh * 0.85);
-      const subAlpha = rimAmt * (0.28 * (1 - Math.min(0.85, botDone * 0.75)));
+      // Subtle warm firelight bounce on underside (never makes raw white marshmallow glow neon orange!)
+      const subG = ctx.createRadialGradient(0, mh * 0.48, 1, 0, mh * 0.48, mh * 0.62);
+      const subAlpha = rimAmt * (0.095 * (1 - Math.min(0.85, botDone * 0.70)));
       subG.addColorStop(0, rgbStr(light.r, light.g, light.b, subAlpha));
       subG.addColorStop(1, rgbStr(light.r, light.g, light.b, 0));
       ctx.fillStyle = subG;
       ctx.fillRect(-mw * 0.6, -mh * 0.6, mw * 1.2, mh * 1.4);
 
-      // Multi-layered blistered caramelization spots (toasted outer ring + glossy amber bubble + gooey crack!)
-      if (avgDone > 0.24) {
-        const toastAmt = Math.min(1, (avgDone - 0.24) / 0.48);
-        const charFactor = Math.max(0, Math.min(1, (maxDone - 0.85) / 0.35));
-        const blisters = [
-          [-mw * 0.20, mh * 0.12 + rollShift * 0.52, 5.4, 2.9, 0.16],
-          [ mw * 0.14, -mh * 0.12 - rollShift * 0.48, 4.6, 2.3, -0.22],
-          [-mw * 0.03, mh * 0.28 + rollShift * 0.42, 6.2, 2.7, 0.08],
-          [ mw * 0.24, mh * 0.16 - rollShift * 0.38, 3.6, 1.9, -0.15],
-          [-mw * 0.28, -mh * 0.14 + rollShift * 0.34, 3.8, 2.0, 0.28]
-        ];
-        for (const [bx, by, rx, ry, rot] of blisters) {
-          if (Math.abs(by) > mh * 0.48) continue;
-          // Outer caramelized rim
-          ctx.fillStyle = charFactor > 0.35
-            ? `rgba(18, 9, 5, ${(0.76 * toastAmt).toFixed(3)})`
-            : `rgba(134, 58, 14, ${(0.52 * toastAmt).toFixed(3)})`;
+      // True 3D cylindrical roll: 4 angle-anchored caramelization bands physically wrap over top & bottom!
+      const bandSeeds = [
+        [-mw * 0.18, 5.8, 3.0,  0.14],
+        [ mw * 0.14, 5.0, 2.5, -0.20],
+        [-mw * 0.02, 6.4, 2.8,  0.08],
+        [ mw * 0.22, 4.2, 2.2, -0.14]
+      ];
+      for (let q = 0; q < 4; q++) {
+        const qDone = r.sides[q];
+        if (qDone < 0.28) continue;
+        const bAng = r.angle - q * (Math.PI * 0.5);
+        const visCos = Math.cos(bAng);
+        if (visCos < -0.15) continue; // Currently hidden on back side of cylinder
+        const by = mh * 0.44 * Math.sin(bAng);
+        const fore = Math.max(0.24, Math.abs(visCos));
+        const toastAmt = Math.min(1, (qDone - 0.28) / 0.50);
+        // Stays appetizing toasted amber-brown through 1.05 before gradually blackening!
+        const charF = Math.max(0, Math.min(1, (qDone - 1.04) / 0.32));
+        const [bx, rx, ry, rot] = bandSeeds[q];
+        // Outer toasted caramel -> blackened char ring
+        ctx.fillStyle = charF > 0.45
+          ? `rgba(22, 12, 7, ${(0.82 * toastAmt * fore).toFixed(3)})`
+          : `rgba(138, 66, 20, ${(0.56 * toastAmt * fore).toFixed(3)})`;
+        ctx.beginPath();
+        ctx.ellipse(bx, by, rx, ry * fore, rot, 0, Math.PI * 2);
+        ctx.fill();
+        // Glossy puffed golden-caramel sugar blister core
+        if (charF < 0.72) {
+          ctx.fillStyle = `rgba(224, 144, 56, ${(0.42 * toastAmt * (1 - charF) * fore).toFixed(3)})`;
           ctx.beginPath();
-          ctx.ellipse(bx, by, rx, ry, rot, 0, Math.PI * 2);
+          ctx.ellipse(bx - rx * 0.12, by - ry * 0.12 * fore, rx * 0.54, ry * 0.48 * fore, rot, 0, Math.PI * 2);
           ctx.fill();
-          // Inner warm puffed sugar blister highlight
-          if (charFactor < 0.7) {
-            ctx.fillStyle = `rgba(232, 146, 52, ${(0.42 * toastAmt * (1 - charFactor)).toFixed(3)})`;
-            ctx.beginPath();
-            ctx.ellipse(bx - rx * 0.14, by - ry * 0.15, rx * 0.55, ry * 0.48, rot, 0, Math.PI * 2);
-            ctx.fill();
-          }
         }
-
-        // Subtle molten expansion crack revealing gooey ivory core when well-toasted
-        if (avgDone > 0.52 && maxDone < 1.15) {
-          const gooA = Math.min(0.68, (avgDone - 0.52) * 1.4);
-          ctx.strokeStyle = `rgba(255, 246, 224, ${gooA.toFixed(3)})`;
-          ctx.lineWidth = 1.4;
+        // Subtle molten gooey crack on golden toasted side
+        if (qDone > 0.58 && qDone < 1.15 && fore > 0.45) {
+          ctx.strokeStyle = `rgba(255, 246, 224, ${(0.58 * fore).toFixed(3)})`;
+          ctx.lineWidth = 1.25;
           ctx.lineCap = 'round';
           ctx.beginPath();
-          ctx.moveTo(-mw * 0.14, mh * 0.04 + rollShift * 0.35);
-          ctx.quadraticCurveTo(0, mh * 0.10 + rollShift * 0.35, mw * 0.12, mh * 0.02 + rollShift * 0.35);
+          ctx.moveTo(bx - rx * 0.55, by);
+          ctx.quadraticCurveTo(bx, by + 1.8 * fore, bx + rx * 0.55, by - 0.6);
           ctx.stroke();
         }
       }
 
-      // Glowing cherry-orange ember veins along charred crust when burning or heavily charred!
-      if (r.onFire || maxDone > 0.96) {
+      // Live orange fire reflection painted onto marshmallow crust ONLY when actively burning!
+      if (r.fireLevel > 0.08) {
+        const flGlow = r.fireLevel * (0.65 + 0.35 * Math.sin(state.time * 24.0));
+        ctx.fillStyle = `rgba(255, 118, 22, ${(0.32 * flGlow).toFixed(3)})`;
+        ctx.fillRect(-mw * 0.6, -mh * 0.6, mw * 1.2, mh * 1.3);
+      }
+
+      // Glowing ember cracks ONLY after crust is truly blackened (>1.22) or actively on fire!
+      if (r.fireLevel > 0.25 || maxDone > 1.22) {
         const emberPulse = 0.62 + 0.38 * Math.sin(state.time * 16.0);
-        const emberA = (r.onFire ? 0.92 : Math.min(0.85, (maxDone - 0.96) * 3.0)) * emberPulse;
+        const emberA = Math.max(r.fireLevel * 0.85, Math.min(0.75, (maxDone - 1.22) * 3.8)) * emberPulse;
         ctx.strokeStyle = `rgba(255, 92, 18, ${emberA.toFixed(3)})`;
         ctx.lineWidth = 1.6;
         ctx.beginPath();
@@ -1044,17 +1389,17 @@ export class Overlay2D {
       ctx.ellipse(mw * 0.42, 0, 1.8, 2.2, 0, 0, Math.PI * 2);
       ctx.fill();
 
-      // Warm translucent firelight rim along bottom curve (pulses incandescent right before ignition!)
-      const ignPulse = r.nearIgnition > 0.25 && !r.onFire
-        ? (r.nearIgnition * (0.65 + 0.35 * Math.sin(state.time * 22.0)))
+      // Restrained firelight rim along bottom curve (only intensifies right before real ignition!)
+      const ignPulse = r.nearIgnition > 0.62 && !r.onFire
+        ? (((r.nearIgnition - 0.62) / 0.38) * (0.65 + 0.35 * Math.sin(state.time * 22.0)))
         : 0;
       ctx.strokeStyle = rgbStr(
         lerp(light.r, 255, ignPulse),
         lerp(light.g, 110, ignPulse),
         lerp(light.b, 20, ignPulse),
-        Math.min(1, rimAmt * 0.78 + ignPulse * 0.55)
+        Math.min(0.88, rimAmt * 0.34 + ignPulse * 0.52)
       );
-      ctx.lineWidth = 2.1 + ignPulse * 1.5;
+      ctx.lineWidth = 1.45 + ignPulse * 1.3;
       ctx.beginPath();
       ctx.moveTo(-mw * 0.36, mh * 0.46 + meltSag * 0.8);
       ctx.quadraticCurveTo(0, mh * 0.56 + meltSag * 1.15, mw * 0.34, mh * 0.46 + meltSag * 0.8);
@@ -1070,23 +1415,33 @@ export class Overlay2D {
         ctx.fill();
       }
 
-      // Close Bite 1 clip and expose bright creamy gooey marshmallow interior along the bite curve!
+      // Close Bite 1 clip and expose fluffy creamy interior + delicate stretchy melted marshmallow threads!
       if (r.eating && r.eatBites === 1) {
         ctx.restore();
-        ctx.strokeStyle = 'rgba(255, 250, 238, 0.92)';
-        ctx.lineWidth = 3.2;
+        ctx.strokeStyle = 'rgba(255, 252, 242, 0.96)';
+        ctx.lineWidth = 4.2;
         ctx.lineCap = 'round';
         ctx.beginPath();
         ctx.moveTo(mw * 0.02, -mh * 0.42);
         ctx.quadraticCurveTo(-mw * 0.11, -mh * 0.18, mw * 0.00, 0);
         ctx.quadraticCurveTo(-mw * 0.11,  mh * 0.22, mw * 0.02, mh * 0.45);
         ctx.stroke();
+        // Delicate gooey melted sugar strands pulling gently off the bite curve
+        ctx.strokeStyle = 'rgba(255, 250, 236, 0.72)';
+        ctx.lineWidth = 1.25;
+        ctx.beginPath();
+        ctx.moveTo(-mw * 0.04, -mh * 0.20); ctx.quadraticCurveTo(mw * 0.10, -mh * 0.16, mw * 0.20, -mh * 0.08);
+        ctx.moveTo(-mw * 0.02,  mh * 0.14); ctx.quadraticCurveTo(mw * 0.12,  mh * 0.20, mw * 0.22,  mh * 0.12);
+        ctx.stroke();
       }
     } else if (r.tool === 'steak') {
-      // Unmistakable 3D 180-deg pancake flip! Dips edge-on (0.16) as it flips to reveal the freshly seared face!
+      // TRUE 3D THICK-SLAB 180-DEG ROTATION!
+      // As the face foreshortens (|cos| -> 0), the chunky 1.5-inch seared side edge EXPANDS (|sin| -> 1)!
+      // NEVER flattens into a paper-thin sheet!
       const cosAng = Math.cos(r.angle);
-      const flipScaleY = Math.max(0.16, Math.abs(cosAng));
-      // When cosAng >= 0, Side B (sides[2]) faces viewer; when flipped 180 deg (cosAng < 0), Side A (sides[0]) faces viewer!
+      const sinAng = Math.sin(r.angle);
+      const absCos = Math.abs(cosAng);
+      const absSin = Math.abs(sinAng);
       const visibleDone = cosAng >= 0 ? r.sides[2] : r.sides[0];
 
       // 2a) Forged blackened-steel double-prong campfire fork (ALWAYS visible; gleams cleanly empty after Bite 2!)
@@ -1103,7 +1458,6 @@ export class Overlay2D {
       ctx.stroke();
 
       if (r.eating && r.eatBites >= 2) {
-        // Gleaming metallic highlight along the clean empty steel prongs
         ctx.strokeStyle = rgbStr(light.r, light.g, light.b, rimAmt * 0.55);
         ctx.lineWidth = 1.1;
         ctx.beginPath();
@@ -1114,167 +1468,188 @@ export class Overlay2D {
         return;
       }
 
-      ctx.save();
-      ctx.scale(1.0, flipScaleY);
-
-      // Bite 1 physical scalloped bite-mark clipping on the right half!
+      // Bite 1 physical scalloped bite-mark clipping (applies uniformly to both 3D slab edge & top face!)
       if (r.eating && r.eatBites === 1) {
         ctx.save();
         ctx.beginPath();
-        ctx.moveTo(-56, -44);
-        ctx.lineTo(6, -44);
+        ctx.moveTo(-56, -48);
+        ctx.lineTo(6, -48);
         ctx.quadraticCurveTo(-10, -14, 4, 2);
-        ctx.quadraticCurveTo(-12, 18, 6, 44);
-        ctx.lineTo(-56, 44);
+        ctx.quadraticCurveTo(-12, 18, 6, 48);
+        ctx.lineTo(-56, 48);
         ctx.closePath();
         ctx.clip();
       }
 
-      // 2b) Photographic Pixel-Level Procedural Prime Ribeye Textures (Raw -> Golden-Mahogany Seared -> Charred!)
       const [rawTex, searTex, burntTex] = this.sprites.ribeye;
-      const sw = 98;
-      const sh = 74;
-      const sx = -sw * 0.50;
-      const sy = -sh * 0.46;
+      const [rawEdge, searEdge, burntEdge] = this.sprites.ribeyeEdge;
+      const sw = 102;
+      const sh = 76;
 
-      if (visibleDone < 0.78) {
-        const t = Math.max(0, Math.min(1, visibleDone / 0.78));
-        ctx.globalAlpha = 1.0;
-        ctx.drawImage(rawTex, sx, sy, sw, sh);
-        if (t > 0.01) {
-          ctx.globalAlpha = t;
-          ctx.drawImage(searTex, sx, sy, sw, sh);
+      // Helper to blend raw -> seared -> burnt textures cleanly
+      const drawBlended = (texArr, done, x, y, width, height) => {
+        if (done < 0.78) {
+          const t = Math.max(0, Math.min(1, done / 0.78));
+          ctx.globalAlpha = 1.0;
+          ctx.drawImage(texArr[0], x, y, width, height);
+          if (t > 0.01) {
+            ctx.globalAlpha = t;
+            ctx.drawImage(texArr[1], x, y, width, height);
+          }
+        } else {
+          const t = Math.max(0, Math.min(1, (done - 0.78) / 0.45));
+          ctx.globalAlpha = 1.0;
+          ctx.drawImage(texArr[1], x, y, width, height);
+          if (t > 0.01) {
+            ctx.globalAlpha = t;
+            ctx.drawImage(texArr[2], x, y, width, height);
+          }
         }
-      } else {
-        const t = Math.max(0, Math.min(1, (visibleDone - 0.78) / 0.45));
         ctx.globalAlpha = 1.0;
-        ctx.drawImage(searTex, sx, sy, sw, sh);
-        if (t > 0.01) {
-          ctx.globalAlpha = t;
-          ctx.drawImage(burntTex, sx, sy, sw, sh);
-        }
-      }
-      ctx.globalAlpha = 1.0;
+      };
 
-      // Live flickering warm hearth firelight bounce + glistening sizzling tallow sheen across the cut!
-      if (rimAmt > 0.05 || r.sizzle > 0.16) {
+      // 2b) Chunky 1.5-inch 3D Seared Side-Wall Slab (expands smoothly up to 28px tall at 90-deg mid-flip!)
+      const edgeW = 92;
+      const edgeH = 9 + 21 * absSin;
+      const edgeOffsetY = (sinAng >= 0 ? 1 : -1) * (absCos * 14.0);
+      drawBlended(this.sprites.ribeyeEdge, avgDone, -edgeW * 0.50, -edgeH * 0.50 + edgeOffsetY * 0.45, edgeW, edgeH);
+
+      // 2c) Top / Bottom Photographic Prime Ribeye Face (anchored smoothly onto the thick 3D slab!)
+      if (absCos > 0.04) {
         ctx.save();
-        ctx.globalCompositeOperation = 'lighter';
-        const glowA = Math.min(0.42, rimAmt * 0.30 + r.sizzle * 0.16);
-        const hG = ctx.createRadialGradient(-4, 14, 2, -2, 10, 38);
-        hG.addColorStop(0, rgbStr(light.r, light.g, light.b, glowA));
-        hG.addColorStop(0.65, rgbStr(light.r, light.g, light.b, glowA * 0.30));
-        hG.addColorStop(1, rgbStr(light.r, light.g, light.b, 0));
-        ctx.fillStyle = hG;
-        ctx.beginPath();
-        ctx.ellipse(-2, 10, 36, 18, -0.06, 0, Math.PI * 2);
-        ctx.fill();
+        const faceOffsetY = -(sinAng >= 0 ? 1 : -1) * (absSin * 7.5);
+        ctx.translate(0, faceOffsetY);
+        ctx.scale(1.0, absCos);
+        drawBlended(this.sprites.ribeye, visibleDone, -sw * 0.50, -sh * 0.46, sw, sh);
 
-        if (r.sizzle > 0.18) {
-          const shine = r.sizzle * (0.55 + 0.45 * Math.sin(state.time * 13.5));
-          const shG = ctx.createRadialGradient(-8, -4, 1, -6, -3, 22);
-          shG.addColorStop(0, `rgba(255, 224, 160, ${(shine * 0.34).toFixed(3)})`);
-          shG.addColorStop(1, 'rgba(255, 180, 90, 0)');
-          ctx.fillStyle = shG;
+        // Live flickering warm hearth firelight bounce + glistening sizzling tallow sheen across the cut!
+        if (rimAmt > 0.05 || r.sizzle > 0.16) {
+          ctx.save();
+          ctx.globalCompositeOperation = 'lighter';
+          const glowA = Math.min(0.42, rimAmt * 0.30 + r.sizzle * 0.16);
+          const hG = ctx.createRadialGradient(-4, 14, 2, -2, 10, 38);
+          hG.addColorStop(0, rgbStr(light.r, light.g, light.b, glowA));
+          hG.addColorStop(0.65, rgbStr(light.r, light.g, light.b, glowA * 0.30));
+          hG.addColorStop(1, rgbStr(light.r, light.g, light.b, 0));
+          ctx.fillStyle = hG;
           ctx.beginPath();
-          ctx.ellipse(-6, -3, 20, 10, -0.18, 0, Math.PI * 2);
+          ctx.ellipse(-2, 10, 36, 18, -0.06, 0, Math.PI * 2);
           ctx.fill();
+
+          if (r.sizzle > 0.18) {
+            const shine = r.sizzle * (0.55 + 0.45 * Math.sin(state.time * 13.5));
+            const shG = ctx.createRadialGradient(-8, -4, 1, -6, -3, 22);
+            shG.addColorStop(0, `rgba(255, 224, 160, ${(shine * 0.36).toFixed(3)})`);
+            shG.addColorStop(1, 'rgba(255, 180, 90, 0)');
+            ctx.fillStyle = shG;
+            ctx.beginPath();
+            ctx.ellipse(-6, -3, 20, 10, -0.18, 0, Math.PI * 2);
+            ctx.fill();
+          }
+          ctx.restore();
         }
         ctx.restore();
       }
 
       if (r.eating && r.eatBites === 1) {
         ctx.restore();
-        // Expose juicy medium-rare rosy pink interior cross-section along the scalloped bite edge!
-        const innerCol = avgDone > 0.95 ? 'rgba(116, 78, 62, 0.92)' : (avgDone > 0.35 ? 'rgba(186, 78, 76, 0.94)' : 'rgba(164, 42, 42, 0.94)');
-        ctx.strokeStyle = innerCol;
-        ctx.lineWidth = 4.2;
+        // Layered juicy medium-rare ribeye cross-section along the scalloped bite edge!
+        const crustCol = avgDone > 0.30 ? 'rgba(54, 24, 12, 0.94)' : 'rgba(130, 34, 30, 0.92)';
+        const coreCol = avgDone > 0.96 ? 'rgba(116, 78, 62, 0.94)' : (avgDone > 0.32 ? 'rgba(196, 82, 82, 0.96)' : 'rgba(166, 40, 40, 0.94)');
         ctx.lineCap = 'round';
+        ctx.strokeStyle = crustCol;
+        ctx.lineWidth = 7.2;
         ctx.beginPath();
-        ctx.moveTo(4, -18);
-        ctx.quadraticCurveTo(-8, -8, 2, 2);
-        ctx.quadraticCurveTo(-9, 12, 4, 21);
+        ctx.moveTo(4, -20); ctx.quadraticCurveTo(-9, -8, 2, 2); ctx.quadraticCurveTo(-10, 12, 4, 22);
+        ctx.stroke();
+        ctx.strokeStyle = coreCol;
+        ctx.lineWidth = 4.2;
         ctx.stroke();
       }
-      ctx.restore();
 
-      // 2c) Protruding forged steel fork tips poking cleanly out the far tapered end!
+      // 2d) Protruding forged steel fork tips poking cleanly out the far tapered end!
       ctx.strokeStyle = '#96949c';
       ctx.lineWidth = 2.4;
       ctx.lineCap = 'round';
       ctx.beginPath();
       if (!r.eating || r.eatBites < 1) {
-        ctx.moveTo(35, -6); ctx.lineTo(44, -6);
-        ctx.moveTo(36,  6); ctx.lineTo(44,  6);
+        ctx.moveTo(35, -6); ctx.lineTo(45, -6);
+        ctx.moveTo(36,  6); ctx.lineTo(45,  6);
       } else {
-        ctx.moveTo(4, -6); ctx.lineTo(44, -6);
-        ctx.moveTo(4,  6); ctx.lineTo(44,  6);
+        ctx.moveTo(4, -6); ctx.lineTo(45, -6);
+        ctx.moveTo(4,  6); ctx.lineTo(45,  6);
       }
       ctx.stroke();
     }
 
-    // 3. Ultra-Realistic Multi-Layered Wind-Bent Volumetric Flame when Marshmallow Catches Fire!
-    if (r.onFire) {
+    // 3. Organic Multi-Scale Turbulent Wind-Bent Volumetric Flame when Marshmallow Catches Fire!
+    if (r.fireLevel > 0.01) {
       ctx.rotate(-stickAngle); // Flame always rises upward into gravity!
+      const fl = r.fireLevel;
       const t = state.time;
-      // Flame physically whips & trails behind horizontal stick shake + hearth draft!
-      const windX = Math.max(-28, Math.min(28, -(r.vx || 0) * 32.0 + state.windGust * 14.0));
-      const shakeStretch = Math.min(0.45, Math.abs(r.vx || 0) * 0.42);
+      const windX = Math.max(-32, Math.min(32, -(r.vx || 0) * 34.0 + state.windGust * 15.0));
+      const shakeStretch = Math.min(0.48, Math.abs(r.vx || 0) * 0.45);
 
-      // Layer A: Subtle dark soot veil behind flame tip so flame reads unmistakably even over bright hearth!
       ctx.save();
-      ctx.globalAlpha = 0.42;
-      ctx.drawImage(this.sprites.smokeSoot, -26 + windX * 0.7, -84, 52, 46);
-      ctx.globalCompositeOperation = 'lighter';
-      ctx.globalAlpha = 0.62 + 0.16 * Math.sin(t * 21.0);
-      ctx.drawImage(this.sprites.flameHalo, -42 + windX * 0.25, -58, 84, 78);
+      ctx.scale(0.65 + 0.35 * fl, 0.45 + 0.55 * fl);
 
-      // Helper for organic turbulent sinuous flame tongue
-      const drawTongue = (ox, baseW, height, swayFreq, phase, colTop, colMid, colBot) => {
-        const sway1 = Math.sin(t * swayFreq + phase) * 6.0 + windX * 0.70;
-        const sway2 = Math.cos(t * (swayFreq * 1.37) + phase * 1.7) * 7.8 + windX * 1.25;
-        const tipH = height * (0.90 + 0.18 * Math.sin(t * (swayFreq * 0.9) + phase) + shakeStretch * 0.35);
-        const fG = ctx.createLinearGradient(ox, 5, ox + sway2 * 0.5, -tipH);
+      // Layer A: Soft dark soot plume rising behind turbulent tips (high contrast even over hearth fire!)
+      ctx.globalAlpha = 0.44 * fl;
+      ctx.drawImage(this.sprites.smokeSoot, -30 + windX * 0.85, -92, 60, 52);
+
+      // Layer B: Soft additive incandescent fire halo
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.globalAlpha = (0.62 + 0.18 * Math.sin(t * 21.0)) * fl;
+      ctx.drawImage(this.sprites.flameHalo, -44 + windX * 0.25, -62, 88, 82);
+
+      // Turbulent waist-pinched sinuous flame plume helper (organic S-curve licking fire, NOT smooth teardrop!)
+      const drawTurbulentPlume = (ox, baseW, height, freq, phase, colTop, colMid, colBot) => {
+        const w1 = Math.sin(t * freq + phase) * 5.8 + windX * 0.45;
+        const w2 = Math.cos(t * (freq * 1.43) + phase * 1.9) * 7.2 + windX * 0.92;
+        const w3 = Math.sin(t * (freq * 1.85) + phase * 2.7) * 8.4 + windX * 1.38;
+        const tipH = height * (0.86 + 0.22 * Math.sin(t * (freq * 0.88) + phase) + shakeStretch * 0.35);
+        const fG = ctx.createLinearGradient(ox, 6, ox + w3 * 0.5, -tipH);
         fG.addColorStop(0, colBot);
-        fG.addColorStop(0.45, colMid);
+        fG.addColorStop(0.38, colMid);
         fG.addColorStop(1, colTop);
         ctx.fillStyle = fG;
         ctx.beginPath();
-        ctx.moveTo(ox - baseW, 5);
+        ctx.moveTo(ox - baseW, 6);
         ctx.bezierCurveTo(
-          ox - baseW * 1.20 + sway1 * 0.32, -tipH * 0.32,
-          ox - baseW * 0.44 + sway1, -tipH * 0.72,
-          ox + sway2, -tipH
+          ox - baseW * 1.25 + w1 * 0.35, -tipH * 0.26,
+          ox - baseW * 0.25 + w2 * 0.85, -tipH * 0.56,
+          ox + w3, -tipH
         );
         ctx.bezierCurveTo(
-          ox + baseW * 0.52 + sway1, -tipH * 0.66,
-          ox + baseW * 1.20 + sway1 * 0.32, -tipH * 0.28,
-          ox + baseW, 5
+          ox + baseW * 0.65 + w2 * 0.72, -tipH * 0.52,
+          ox + baseW * 1.22 + w1 * 0.30, -tipH * 0.22,
+          ox + baseW, 6
         );
         ctx.closePath();
         ctx.fill();
       };
 
-      // Layer B: 3 taller, livelier licking outer crimson-orange flame plumes wrapping the marshmallow
-      ctx.globalAlpha = 0.90;
-      drawTongue(-9, 12.0, 56, 16.5, 0.4, 'rgba(255, 55,  8, 0)', 'rgba(255, 102, 16, 0.88)', 'rgba(255, 165, 42, 0.74)');
-      drawTongue( 9, 11.0, 50, 19.2, 2.3, 'rgba(255, 52,  6, 0)', 'rgba(255,  94, 12, 0.86)', 'rgba(255, 155, 36, 0.72)');
-      drawTongue( 0, 14.5, 68, 14.2, 4.1, 'rgba(255, 70, 10, 0)', 'rgba(255, 124, 24, 0.94)', 'rgba(255, 195, 68, 0.84)');
+      // Layer C: 4 asymmetric crimson-amber outer licking plumes
+      ctx.globalAlpha = 0.88 * fl;
+      drawTurbulentPlume(-11, 10.5, 52, 17.5, 0.5, 'rgba(255, 50,  6, 0)', 'rgba(255,  96, 14, 0.86)', 'rgba(255, 162, 38, 0.72)');
+      drawTurbulentPlume( 11,  9.8, 46, 20.1, 2.4, 'rgba(255, 48,  6, 0)', 'rgba(255,  90, 12, 0.84)', 'rgba(255, 152, 34, 0.70)');
+      drawTurbulentPlume( -2, 13.5, 68, 14.6, 4.1, 'rgba(255, 68, 10, 0)', 'rgba(255, 122, 22, 0.94)', 'rgba(255, 194, 66, 0.84)');
+      drawTurbulentPlume(  4, 11.2, 60, 16.2, 5.6, 'rgba(255, 62,  8, 0)', 'rgba(255, 114, 20, 0.90)', 'rgba(255, 182, 54, 0.78)');
 
-      // Layer C: 2 agile incandescent golden-yellow inner tongues
-      ctx.globalAlpha = 0.95;
-      drawTongue(-3.0, 8.2, 44, 22.0, 1.2, 'rgba(255, 185, 45, 0)', 'rgba(255, 220, 105, 0.92)', 'rgba(255, 250, 200, 0.95)');
-      drawTongue( 3.5, 7.2, 38, 25.0, 3.7, 'rgba(255, 175, 40, 0)', 'rgba(255, 214, 95, 0.88)', 'rgba(255, 248, 190, 0.90)');
+      // Layer D: 2 agile incandescent pale-gold inner tongues
+      ctx.globalAlpha = 0.94 * fl;
+      drawTurbulentPlume(-3.0, 7.6, 42, 23.0, 1.3, 'rgba(255, 185, 45, 0)', 'rgba(255, 224, 112, 0.94)', 'rgba(255, 252, 210, 0.96)');
+      drawTurbulentPlume( 3.4, 6.6, 36, 26.2, 3.8, 'rgba(255, 175, 40, 0)', 'rgba(255, 216, 100, 0.90)', 'rgba(255, 250, 198, 0.92)');
 
-      // Layer D: Translucent sapphire-blue burning sugar-vapor root hugging the caramelized crust!
-      ctx.globalAlpha = 0.78;
-      const blueG = ctx.createRadialGradient(0, 3, 1, 0, 3, 17);
-      blueG.addColorStop(0, 'rgba(120, 195, 255, 0.88)');
-      blueG.addColorStop(0.55, 'rgba(42, 118, 255, 0.48)');
+      // Layer E: Translucent sapphire-blue burning sugar-vapor flame root hugging the crust
+      ctx.globalAlpha = 0.80 * fl;
+      const blueG = ctx.createRadialGradient(0, 3, 1, 0, 3, 18);
+      blueG.addColorStop(0, 'rgba(130, 204, 255, 0.90)');
+      blueG.addColorStop(0.55, 'rgba(42, 118, 255, 0.50)');
       blueG.addColorStop(1, 'rgba(20, 60, 220, 0)');
       ctx.fillStyle = blueG;
       ctx.beginPath();
-      ctx.ellipse(0, 3, 17, 8, 0, 0, Math.PI * 2);
+      ctx.ellipse(0, 3, 18, 8.5, 0, 0, Math.PI * 2);
       ctx.fill();
       ctx.restore();
     }

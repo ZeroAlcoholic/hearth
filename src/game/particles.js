@@ -8,14 +8,15 @@
  * - Flying Thrown Items (8): parabolic trajectory with spin & landing impact callback
  */
 
-const MAX_SPARKS = 220;
-const MAX_ASH = 44;
+const MAX_SPARKS = 260;
+const MAX_ASH = 56;
 const MAX_PUFFS = 64;
 const MAX_SNOW = 110;
 const MAX_MOTES = 28;
 const MAX_METEORS = 3;
 const MAX_THROWN = 8;
 const MAX_DRIPS = 18;
+const MAX_WISPS = 18;
 
 export class ParticleSystem {
   constructor() {
@@ -23,9 +24,14 @@ export class ParticleSystem {
     this.sparks = new Float32Array(MAX_SPARKS * 8);
     this.sparkCursor = 0;
 
-    // Glowing paper ash: [x, y, vx, vy, life, maxLife, rot, rotSpd]
+    // Glowing paper ash: [x, y, vx, vy, life, maxLife, rot, rotSpd] + meta [scale, shapeIdx(0..2)]
     this.ash = new Float32Array(MAX_ASH * 8);
+    this.ashMeta = new Float32Array(MAX_ASH * 2);
     this.ashCursor = 0;
+
+    // Pressurized bellows airflow streaks: [x, y, vx, vy, life, maxLife, len]
+    this.wisps = new Float32Array(MAX_WISPS * 7);
+    this.wispCursor = 0;
 
     // Puffs (steam/smoke/aroma): [x, y, vx, vy, life, maxLife, size, type]
     // type: 0 = white steam, 1 = golden potato aroma, 2 = sizzling steak/marshmallow wisp
@@ -96,6 +102,8 @@ export class ParticleSystem {
     this.dripCursor = 0;
 
     this.ambientSparkAccum = 0;
+    this.bellowsSparkAccum = 0;
+    this.bellowsWispAccum = 0;
     this.kettleSteamAccum = 0;
     this.roastSteamAccum = 0;
     this.dripAccum = 0;
@@ -133,20 +141,36 @@ export class ParticleSystem {
     }
   }
 
-  spawnAshBurst(x, y, count) {
+  spawnAshBurst(x, y, count, liftScale = 1.0) {
     for (let i = 0; i < count; i++) {
-      const o = this.ashCursor * 8;
+      const idx = this.ashCursor;
       this.ashCursor = (this.ashCursor + 1) % MAX_ASH;
-      this.ash[o] = x + (Math.random() - 0.5) * 0.07;
-      this.ash[o + 1] = y + (Math.random() - 0.5) * 0.02;
-      this.ash[o + 2] = (Math.random() - 0.5) * 0.07;
-      this.ash[o + 3] = -(0.06 + Math.random() * 0.11);
-      const maxLife = 2.2 + Math.random() * 2.6;
+      const o = idx * 8;
+      const m = idx * 2;
+      this.ash[o] = x + (Math.random() - 0.5) * 0.075;
+      this.ash[o + 1] = y + (Math.random() - 0.5) * 0.025;
+      this.ash[o + 2] = (Math.random() - 0.5) * 0.095;
+      this.ash[o + 3] = -(0.09 + Math.random() * 0.14) * liftScale;
+      const maxLife = 2.6 + Math.random() * 3.0;
       this.ash[o + 4] = maxLife;
       this.ash[o + 5] = maxLife;
       this.ash[o + 6] = Math.random() * Math.PI * 2;
-      this.ash[o + 7] = (Math.random() - 0.5) * 5.2;
+      this.ash[o + 7] = (Math.random() - 0.5) * 6.0;
+      this.ashMeta[m] = 0.48 + Math.random() * 0.68;
+      this.ashMeta[m + 1] = Math.floor(Math.random() * 3);
     }
+  }
+
+  spawnBellowsWisp(x, y, vx, vy, maxLife, len) {
+    const o = this.wispCursor * 7;
+    this.wispCursor = (this.wispCursor + 1) % MAX_WISPS;
+    this.wisps[o] = x;
+    this.wisps[o + 1] = y;
+    this.wisps[o + 2] = vx;
+    this.wisps[o + 3] = vy;
+    this.wisps[o + 4] = maxLife;
+    this.wisps[o + 5] = maxLife;
+    this.wisps[o + 6] = len;
   }
 
   spawnPuff(x, y, vx, vy, maxLife, size, type = 0) {
@@ -302,12 +326,12 @@ export class ParticleSystem {
       slot.bounceH = 0.032;
       slot.bounceDirX = dirSign * (0.016 + Math.random() * 0.012);
     } else if (itemId === 'paper') {
-      // Airy parchment: slower floating glide with gentle aerodynamic flutter
-      slot.duration = Math.max(0.55, distDur * 1.38 + Math.random() * 0.10);
+      // Airy parchment: graceful fluttering glide, then visible 1.45s curling glow-burn shedding soaring ash!
+      slot.duration = Math.max(0.55, distDur * 1.35 + Math.random() * 0.08);
       slot.angle = (Math.random() - 0.5) * 0.7;
       slot.spin = dirSign * (2.6 + Math.random() * 1.8);
-      slot.settleDuration = 0.34;
-      slot.bounceH = 0.006;
+      slot.settleDuration = 1.45;
+      slot.bounceH = 0.008;
       slot.bounceDirX = dirSign * 0.008;
     } else if (itemId === 'salt') {
       slot.duration = Math.max(0.30, distDur * 0.88 - speedBoost * 0.60 + Math.random() * 0.04);
@@ -329,14 +353,19 @@ export class ParticleSystem {
 
   step(dt, state, onItemLand, aspect = 16 / 9) {
     const firePos = state.getFireScreenPos();
-    const wind = state.windGust * 0.16 + (state.themeMix > 0.5 ? 0.055 : 0.008 * Math.sin(state.time * 1.1));
+    const fireplaceW = state.getThemeWeight(0);
+    const auroraW = state.getThemeWeight(1);
+    const beachW = state.getThemeWeight(2);
+    const outdoorW = auroraW + beachW;
+    const isOutdoor = outdoorW > 0.5;
+    const wind = state.windGust * 0.16 + (auroraW * 0.055 + beachW * 0.036 + fireplaceW * 0.008 * Math.sin(state.time * 1.1));
 
     // 1. Ambient rising embers from the fire
     const sparkRate = (7.0 + state.fire * 18.0 + state.flare * 26.0 + state.emberBoost * 14.0);
     this.ambientSparkAccum += dt * sparkRate;
     while (this.ambientSparkAccum >= 1.0) {
       this.ambientSparkAccum -= 1.0;
-      const spread = state.themeMix > 0.5 ? 0.065 : 0.095;
+      const spread = isOutdoor ? 0.062 : 0.095;
       this.spawnSpark(
         firePos.x + (Math.random() - 0.5) * spread,
         firePos.y - 0.01 - Math.random() * 0.04,
@@ -348,8 +377,48 @@ export class ParticleSystem {
       );
     }
 
+    // 1b. Bellows Oxygen Jet: directional torrent of incandescent embers + pressurized air-stream wisps!
+    if (state.bellowsPressure > 0.08) {
+      const bp = state.bellowsPressure;
+      this.bellowsSparkAccum += dt * (66.0 * bp);
+      while (this.bellowsSparkAccum >= 1.0) {
+        this.bellowsSparkAccum -= 1.0;
+        // Dense swirling torrent of incandescent embers blasted diagonally across & up from the coal bed!
+        const originX = firePos.x + (Math.random() - 0.45) * (isOutdoor ? 0.072 : 0.10);
+        const originY = firePos.y + 0.008 - Math.random() * 0.032;
+        const vx = (0.13 + Math.random() * 0.24) * (0.65 + 0.50 * bp);
+        const vy = -(0.14 + Math.random() * 0.24) * (0.75 + 0.45 * bp);
+        this.spawnSpark(
+          originX, originY, vx, vy,
+          0.55 + Math.random() * 0.95,
+          1.3 + Math.random() * 2.1,
+          state.chemMix
+        );
+      }
+      this.bellowsWispAccum += dt * (18.0 * bp);
+      while (this.bellowsWispAccum >= 1.0) {
+        this.bellowsWispAccum -= 1.0;
+        // Soft subtle warm draft wisps converging from lower-left into the glowing coal core
+        const startX = firePos.x - (isOutdoor ? 0.135 : 0.17) - Math.random() * 0.03;
+        const startY = firePos.y + 0.022 + (Math.random() - 0.5) * 0.045;
+        const vx = 0.44 + Math.random() * 0.18;
+        const vy = -(0.06 + Math.random() * 0.06);
+        this.spawnBellowsWisp(startX, startY, vx, vy, 0.20 + Math.random() * 0.10, 0.028 + Math.random() * 0.018);
+      }
+    }
+
+    // Update pressurized bellows air wisps
+    for (let i = 0; i < MAX_WISPS; i++) {
+      const o = i * 7;
+      const life = this.wisps[o + 4];
+      if (life <= 0) continue;
+      this.wisps[o + 4] = life - dt;
+      this.wisps[o] += this.wisps[o + 2] * dt;
+      this.wisps[o + 1] += this.wisps[o + 3] * dt;
+    }
+
     // 2. Hearth kettle steam (Theme 0 — aligned to exact aspect-corrected kettle spout!)
-    if (state.themeMix < 0.4 && state.kettleHeat > 0.55) {
+    if (fireplaceW > 0.6 && state.kettleHeat > 0.55) {
       this.kettleSteamAccum += dt * (3.5 + state.kettleHeat * 7.5);
       const spoutX = 0.50 + 0.093 / Math.max(aspect, 0.5);
       const spoutY = 0.681;
@@ -478,8 +547,8 @@ export class ParticleSystem {
       this.puffs[o + 6] += 11.0 * dt; // Gently expands as it rises
     }
 
-    // Update Indoor Hearth Airborne Dust Motes (Theme 0)
-    if (state.themeMix < 0.95) {
+    // Update Indoor Hearth Airborne Dust Motes (Theme 0 Fireplace only)
+    if (fireplaceW > 0.05) {
       for (let i = 0; i < MAX_MOTES; i++) {
         const o = i * 6;
         const ph = this.motes[o + 5];
@@ -496,8 +565,8 @@ export class ParticleSystem {
       }
     }
 
-    // Update Arctic Snowflakes (Theme 1)
-    if (state.themeMix > 0.05) {
+    // Update Arctic Snowflakes (Theme 1 Aurora ONLY)
+    if (auroraW > 0.05) {
       for (let i = 0; i < MAX_SNOW; i++) {
         const o = i * 6;
         const sway = Math.sin(state.time * 1.4 + this.snow[o + 5]) * 0.012;
@@ -510,20 +579,22 @@ export class ParticleSystem {
           this.snow[o] = Math.random();
         }
       }
+    }
 
-      // Shooting stars
-      this.meteorCooldown -= dt;
+    // Shooting Stars across both open night-sky themes (Aurora & Starry Night Beach!)
+    if (outdoorW > 0.05) {
+      this.meteorCooldown -= dt * (beachW > 0.5 ? 1.35 : 1.0);
       if (this.meteorCooldown <= 0) {
-        this.meteorCooldown = 14.0 + Math.random() * 18.0;
+        this.meteorCooldown = (beachW > 0.5 ? 9.5 : 14.0) + Math.random() * 14.0;
         for (let m = 0; m < MAX_METEORS; m++) {
           const o = m * 7;
           if (this.meteors[o] <= 0) {
             this.meteors[o] = 1;
-            this.meteors[o + 1] = 0.15 + Math.random() * 0.65;
+            this.meteors[o + 1] = 0.14 + Math.random() * 0.68;
             this.meteors[o + 2] = 0.05 + Math.random() * 0.24;
             const dir = Math.random() > 0.5 ? 1 : -1;
             this.meteors[o + 3] = dir * (0.34 + Math.random() * 0.18);
-            this.meteors[o + 4] = 0.16 + Math.random() * 0.10;
+            this.meteors[o + 4] = 0.15 + Math.random() * 0.10;
             this.meteors[o + 5] = 0.72;
             this.meteors[o + 6] = 0.72;
             break;
@@ -613,9 +684,40 @@ export class ParticleSystem {
         const bouncePhase = Math.min(1.0, it.settleTime / 0.24);
         const hop = Math.sin(bouncePhase * Math.PI) * it.bounceH * (1.0 - bouncePhase * 0.35);
         it.x = it.targetX + it.bounceDirX * Math.min(1.0, bouncePhase * 1.15);
-        it.y = it.targetY - hop + sp * 0.008;
+        // Burning parchment gently lifts on hot updraft as it curls to ash!
+        const paperLift = it.itemId === 'paper' ? -Math.pow(sp, 1.8) * 0.036 : sp * 0.008;
+        it.y = it.targetY - hop + paperLift;
         it.groundY = it.targetY + sp * 0.008;
         it.angle += it.spin * dt * Math.max(0, 1.0 - bouncePhase * 1.1);
+
+        // Signature continuous thermal effects during settle!
+        if (it.itemId === 'paper' && sp > 0.08 && sp < 0.96) {
+          // Continuously shed irregular glowing charred ash flakes rising high on thermal draft!
+          it.trailAccum += dt * 19.0;
+          while (it.trailAccum >= 1.0) {
+            it.trailAccum -= 1.0;
+            this.spawnAshBurst(it.x, it.y - 0.008, 1, 1.15);
+            if (Math.random() < 0.45) {
+              this.spawnSpark(
+                it.x + (Math.random() - 0.5) * 0.03,
+                it.y - 0.01,
+                wind * 0.5 + (Math.random() - 0.5) * 0.06,
+                -(0.11 + Math.random() * 0.14),
+                0.7 + Math.random() * 0.8,
+                1.2 + Math.random() * 1.4,
+                state.chemMix
+              );
+            }
+          }
+        } else if (it.itemId === 'pinecone' && sp > 0.06 && sp < 0.85) {
+          // Resinous dry pinecone scales keep bursting in rapid golden spark showers!
+          it.trailAccum += dt * 26.0;
+          while (it.trailAccum >= 1.0) {
+            it.trailAccum -= 1.0;
+            this.spawnSparkBurst(it.x, it.y - 0.008, 2, 1.35, (Math.random() - 0.5) * 0.4, state.chemMix);
+          }
+        }
+
         if (it.settleTime >= it.settleDuration) {
           it.active = false;
         }

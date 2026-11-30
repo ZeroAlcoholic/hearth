@@ -7,14 +7,15 @@ import { SCENE_FRAG, FIRE_FRAG } from '../shaders/scene.glsl.js';
 import { BLOOM_DOWN_FRAG, BLOOM_UP_FRAG, COMPOSITE_FRAG } from '../shaders/post.glsl.js';
 
 /**
- * WebGL2 Multi-Pass HDR Renderer (Upgraded Architecture):
- * - Layer 0: MRT Static Backdrop Cache baked with 512x512 Mipmapped PBR Materials
- *            (Weathered Brick, Split Granite/Slate, Aged Walnut Timber) — 0 ALU/frame thereafter
+ * WebGL2 Multi-Pass HDR Renderer (3-Theme Two-Slot Dynamic MRT Architecture):
+ * - Layer 0: Two-Slot Dynamic MRT Static Backdrop Cache (Slot A / Slot B) baked on demand (<2ms)
+ *            with 512x512 Mipmapped PBR Materials -> 0 extra resident VRAM across 3 themes!
  * - Layer 0.5: Half-Res (0.5x) Half-Rate (every 2nd frame) Dual-Curtain Volumetric Aurora FBO
- *              (20-step raymarch shared by both sky AND fjord lake reflection -> -45% GPU!)
- * - Layer 1: Dynamic Dual-Point Normal-Mapped Firelight, Grate Cast Shadows & Fjord Reflections (RGBA16F HDR)
+ *              (100% skipped on Fireplace & Starry Night Beach!)
+ * - Layer 1: Dynamic Dual-Point Firelight, Fjord Reflections & Starry Beach Ocean/Wet-Sand Mirror (RGBA16F HDR)
  * - Layer 2: Half-Res (0.5x / 0.38x) 2-Stage Recursive Domain-Warped Wood Fire & Smoke (RGBA16F HDR)
  * - Layer 3: Dual Kawase Bloom (0.25x -> 0.125x -> 0.25x) + ACES Filmic + IGN Anti-Banding Dither
+ * - KHR_parallel_shader_compile graceful fallback (non-blocking startup when supported)
  * - Automatic WebGL Context Lost/Restored recovery + strict VRAM cleanup on resize
  */
 export class WebGL2Renderer {
@@ -23,6 +24,9 @@ export class WebGL2Renderer {
     this.gl = null;
     this.vao = null;
     this.useFloatHDR = false;
+    this.extParallel = null;
+    this.parallelCompileSupported = false;
+    this.shadersReady = false;
     this.qualityTier = 0; // 0 = High (1080p), 1 = Balanced (lower fire/aurora), 2 = Perf (720p cap)
     this.fireScale = 0.5;
     this.auroraSteps = 28;
@@ -37,6 +41,10 @@ export class WebGL2Renderer {
     this.auroraFrameCounter = 0;
     this.auroraNeedsPrime = true;
     this.wasAuroraActive = false;
+
+    // Two-slot MRT backdrop theme tracking (-1 = unbaked)
+    this.slotATheme = -1;
+    this.slotBTheme = -1;
 
     this.programs = {};
     this.textures = {};
@@ -64,6 +72,11 @@ export class WebGL2Renderer {
     const extFloat = gl.getExtension('EXT_color_buffer_float');
     gl.getExtension('OES_texture_half_float_linear');
     this.useFloatHDR = Boolean(extFloat);
+    this.extParallel = gl.getExtension('KHR_parallel_shader_compile');
+    this.parallelCompileSupported = Boolean(this.extParallel);
+    this.shadersReady = false;
+    this.slotATheme = -1;
+    this.slotBTheme = -1;
 
     this.vao = gl.createVertexArray();
     gl.bindVertexArray(this.vao);
@@ -72,32 +85,44 @@ export class WebGL2Renderer {
     this.textures.blackbody = createBlackbodyLUT(gl);
     this.pbr = createProceduralPBRMaterials(gl);
 
-    this.programs.backdrop = this._createProgram(FULLSCREEN_VERT, BACKDROP_FRAG, [
-      'uNoiseTex', 'uBrickAlb', 'uBrickNor', 'uMarbleAlb', 'uMarbleNor',
-      'uStoneAlb', 'uStoneNor', 'uWoodAlb', 'uWoodNor', 'uRes', 'uTheme'
-    ]);
-    this.programs.aurora = this._createProgram(FULLSCREEN_VERT, AURORA_FRAG, [
-      'uNoiseTex', 'uRes', 'uTime', 'uParallax', 'uAuroraSubstorm', 'uAuroraSteps', 'uUseFloatHDR'
-    ]);
-    this.programs.scene = this._createProgram(FULLSCREEN_VERT, SCENE_FRAG, [
-      'uNoiseTex', 'uBackdropAlbedo0', 'uBackdropNormal0', 'uBackdropAlbedo1', 'uBackdropNormal1',
-      'uAuroraTex', 'uRes', 'uTime', 'uFire', 'uFlare', 'uEmberBoost', 'uWindGust', 'uThemeMix',
-      'uParallax', 'uFlameTint', 'uFlameChemMix', 'uAuroraSubstorm',
-      'uWoodpileCount', 'uWoodpileAnim', 'uWoodpileHover', 'uUseFloatHDR'
-    ]);
-    this.programs.fire = this._createProgram(FULLSCREEN_VERT, FIRE_FRAG, [
-      'uNoiseTex', 'uBlackbodyLUT', 'uRes', 'uTime', 'uFire', 'uFlare', 'uWindGust',
-      'uThemeMix', 'uParallax', 'uFlameTint', 'uFlameChemMix', 'uUseFloatHDR'
-    ]);
-    this.programs.bloomDown = this._createProgram(FULLSCREEN_VERT, BLOOM_DOWN_FRAG, [
-      'uSrcTex', 'uFireTex', 'uTexelSize', 'uFirstPass', 'uUseFloatHDR'
-    ]);
-    this.programs.bloomUp = this._createProgram(FULLSCREEN_VERT, BLOOM_UP_FRAG, [
-      'uSrcTex', 'uTexelSize', 'uUseFloatHDR'
-    ]);
-    this.programs.composite = this._createProgram(FULLSCREEN_VERT, COMPOSITE_FRAG, [
-      'uSceneTex', 'uFireTex', 'uBloomTex', 'uTime', 'uThemeMix', 'uBloomStrength', 'uUseFloatHDR'
-    ]);
+    // Queue all 7 programs up-front so GPU drivers with KHR_parallel_shader_compile link them concurrently
+    this.programs = {
+      backdrop: this._beginProgram(FULLSCREEN_VERT, BACKDROP_FRAG, [
+        'uNoiseTex', 'uBrickAlb', 'uBrickNor', 'uMarbleAlb', 'uMarbleNor',
+        'uStoneAlb', 'uStoneNor', 'uWoodAlb', 'uWoodNor', 'uRes', 'uTheme'
+      ]),
+      aurora: this._beginProgram(FULLSCREEN_VERT, AURORA_FRAG, [
+        'uNoiseTex', 'uRes', 'uTime', 'uParallax', 'uAuroraSubstorm', 'uAuroraSteps', 'uUseFloatHDR'
+      ]),
+      scene: this._beginProgram(FULLSCREEN_VERT, SCENE_FRAG, [
+        'uNoiseTex', 'uBackdropAlbedo0', 'uBackdropNormal0', 'uBackdropAlbedo1', 'uBackdropNormal1',
+        'uAuroraTex', 'uRes', 'uTime', 'uFire', 'uFlare', 'uEmberBoost', 'uWindGust',
+        'uThemeA', 'uThemeB', 'uSlotMix', 'uOceanParams',
+        'uParallax', 'uFlameTint', 'uFlameChemMix', 'uAuroraSubstorm',
+        'uWoodpileCount', 'uWoodpileAnim', 'uWoodpileHover', 'uUseFloatHDR'
+      ]),
+      fire: this._beginProgram(FULLSCREEN_VERT, FIRE_FRAG, [
+        'uNoiseTex', 'uBlackbodyLUT', 'uRes', 'uTime', 'uFire', 'uFlare', 'uWindGust',
+        'uThemeA', 'uThemeB', 'uSlotMix', 'uParallax', 'uFlameTint', 'uFlameChemMix', 'uUseFloatHDR'
+      ]),
+      bloomDown: this._beginProgram(FULLSCREEN_VERT, BLOOM_DOWN_FRAG, [
+        'uSrcTex', 'uFireTex', 'uTexelSize', 'uFirstPass', 'uUseFloatHDR'
+      ]),
+      bloomUp: this._beginProgram(FULLSCREEN_VERT, BLOOM_UP_FRAG, [
+        'uSrcTex', 'uTexelSize', 'uUseFloatHDR'
+      ]),
+      composite: this._beginProgram(FULLSCREEN_VERT, COMPOSITE_FRAG, [
+        'uSceneTex', 'uFireTex', 'uBloomTex', 'uTime', 'uOutdoorMix', 'uBloomStrength', 'uUseFloatHDR'
+      ])
+    };
+
+    if (!this.extParallel) {
+      // Seamless synchronous fallback when KHR_parallel_shader_compile is unavailable
+      this._finalizeAllPrograms();
+    } else {
+      // Non-blocking poll; finishes immediately if driver already completed compilation
+      this._pollParallelPrograms();
+    }
 
     this.resize(window.innerWidth, window.innerHeight);
   }
@@ -106,6 +131,9 @@ export class WebGL2Renderer {
     this.canvas.addEventListener('webglcontextlost', (e) => {
       e.preventDefault();
       this.contextLost = true;
+      this.shadersReady = false;
+      this.slotATheme = -1;
+      this.slotBTheme = -1;
     }, false);
 
     this.canvas.addEventListener('webglcontextrestored', () => {
@@ -114,39 +142,73 @@ export class WebGL2Renderer {
     }, false);
   }
 
-  _compileShader(type, source) {
+  _beginProgram(vsSrc, fsSrc, uniformNames) {
     const gl = this.gl;
-    const shader = gl.createShader(type);
-    gl.shaderSource(shader, source);
-    gl.compileShader(shader);
-    if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
-      const log = gl.getShaderInfoLog(shader);
-      gl.deleteShader(shader);
-      throw new Error(`Shader compile error: ${log}`);
-    }
-    return shader;
-  }
+    const vs = gl.createShader(gl.VERTEX_SHADER);
+    gl.shaderSource(vs, vsSrc);
+    gl.compileShader(vs);
 
-  _createProgram(vsSrc, fsSrc, uniformNames) {
-    const gl = this.gl;
-    const vs = this._compileShader(gl.VERTEX_SHADER, vsSrc);
-    const fs = this._compileShader(gl.FRAGMENT_SHADER, fsSrc);
+    const fs = gl.createShader(gl.FRAGMENT_SHADER);
+    gl.shaderSource(fs, fsSrc);
+    gl.compileShader(fs);
+
     const prog = gl.createProgram();
     gl.attachShader(prog, vs);
     gl.attachShader(prog, fs);
     gl.linkProgram(prog);
-    gl.deleteShader(vs);
-    gl.deleteShader(fs);
-    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
-      const log = gl.getProgramInfoLog(prog);
-      gl.deleteProgram(prog);
-      throw new Error(`Program link error: ${log}`);
+
+    return { program: prog, vs, fs, uniformNames, uniforms: {}, linked: false };
+  }
+
+  _finalizeProgram(entry) {
+    if (entry.linked) return;
+    const gl = this.gl;
+    const { program, vs, fs, uniformNames } = entry;
+    const linked = gl.getProgramParameter(program, gl.LINK_STATUS);
+    if (!linked) {
+      const vsLog = vs && !gl.getShaderParameter(vs, gl.COMPILE_STATUS) ? gl.getShaderInfoLog(vs) : '';
+      const fsLog = fs && !gl.getShaderParameter(fs, gl.COMPILE_STATUS) ? gl.getShaderInfoLog(fs) : '';
+      const progLog = gl.getProgramInfoLog(program) || '';
+      if (vs) gl.deleteShader(vs);
+      if (fs) gl.deleteShader(fs);
+      gl.deleteProgram(program);
+      throw new Error(`Shader/Program link error: ${vsLog} ${fsLog} ${progLog}`.trim());
     }
-    const uniforms = {};
+    if (vs) gl.deleteShader(vs);
+    if (fs) gl.deleteShader(fs);
+    entry.vs = null;
+    entry.fs = null;
     for (const name of uniformNames) {
-      uniforms[name] = gl.getUniformLocation(prog, name);
+      entry.uniforms[name] = gl.getUniformLocation(program, name);
     }
-    return { program: prog, uniforms };
+    entry.linked = true;
+  }
+
+  _finalizeAllPrograms() {
+    for (const key of Object.keys(this.programs)) {
+      this._finalizeProgram(this.programs[key]);
+    }
+    this.shadersReady = true;
+  }
+
+  _pollParallelPrograms() {
+    if (this.shadersReady) return true;
+    const gl = this.gl;
+    const compEnum = this.extParallel ? this.extParallel.COMPLETION_STATUS_KHR : null;
+    let allDone = true;
+    for (const key of Object.keys(this.programs)) {
+      const entry = this.programs[key];
+      if (entry.linked) continue;
+      if (compEnum !== null && !gl.getProgramParameter(entry.program, compEnum)) {
+        allDone = false;
+        continue;
+      }
+      this._finalizeProgram(entry);
+    }
+    if (allDone) {
+      this.shadersReady = true;
+    }
+    return this.shadersReady;
   }
 
   _createColorTexture(w, h, hdr) {
@@ -263,10 +325,12 @@ export class WebGL2Renderer {
     this.auroraNeedsPrime = true;
 
     this._disposeFBOs();
+    this.slotATheme = -1;
+    this.slotBTheme = -1;
 
-    // Layer 0 MRT static caches for both themes (baked once with 512px PBR textures)
-    this.fbos.backdrop0 = this._createMRTFBO(w, h);
-    this.fbos.backdrop1 = this._createMRTFBO(w, h);
+    // Layer 0 Two-Slot Dynamic MRT static caches (Slot A / Slot B -> 0 extra resident VRAM across 3 themes!)
+    this.fbos.slotA = this._createMRTFBO(w, h);
+    this.fbos.slotB = this._createMRTFBO(w, h);
 
     // Layer 0.5 Half-Res Half-Rate Dual-Curtain Aurora FBO
     const aw = Math.max(64, Math.round(w * 0.5));
@@ -290,12 +354,18 @@ export class WebGL2Renderer {
     this.fbos.bloomDown2 = this._createSingleFBO(b2w, b2h, true);
     this.fbos.bloomUp1 = this._createSingleFBO(b1w, b1h, true);
 
-    this._bakeStaticBackdrops();
+    if (this.shadersReady) {
+      // Only bake the active starting theme (Theme 0) eagerly; idle slot bakes on demand in <2ms!
+      this._bakeBackdropSlot('A', 0);
+    }
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
   }
 
-  _bakeStaticBackdrops() {
+  _bakeBackdropSlot(slotName, themeId) {
     const gl = this.gl;
+    const targetFbo = slotName === 'A' ? this.fbos.slotA : this.fbos.slotB;
+    if (!targetFbo || !this.programs.backdrop || !this.programs.backdrop.linked) return;
+
     const { program, uniforms } = this.programs.backdrop;
     gl.useProgram(program);
     gl.bindVertexArray(this.vao);
@@ -317,32 +387,75 @@ export class WebGL2Renderer {
     bindTex(8, this.pbr.wood.normalAO, uniforms.uWoodNor);
     gl.uniform2f(uniforms.uRes, this.width, this.height);
 
-    // Bake Theme 0: Alpine Stone & Brick Hearth
-    gl.bindFramebuffer(gl.FRAMEBUFFER, this.fbos.backdrop0.fbo);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, targetFbo.fbo);
     gl.viewport(0, 0, this.width, this.height);
-    gl.uniform1i(uniforms.uTheme, 0);
+    gl.uniform1i(uniforms.uTheme, themeId);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
-
-    // Bake Theme 1: Lofoten Arctic Fjord
-    gl.bindFramebuffer(gl.FRAMEBUFFER, this.fbos.backdrop1.fbo);
-    gl.viewport(0, 0, this.width, this.height);
-    gl.uniform1i(uniforms.uTheme, 1);
-    gl.drawArrays(gl.TRIANGLES, 0, 3);
-
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+
+    if (slotName === 'A') {
+      this.slotATheme = themeId;
+    } else {
+      this.slotBTheme = themeId;
+    }
+  }
+
+  /**
+   * Ensures both fromTheme and toTheme are resident in the 2 MRT slots (rebaking only an idle slot in <2ms).
+   * Returns { themeA, themeB, slotMix } where slotMix=0 selects Slot A and slotMix=1 selects Slot B.
+   */
+  _prepareBackdropSlots(fromTheme, toTheme, themeMix) {
+    const ensure = (themeId, protectedTheme) => {
+      if (this.slotATheme === themeId) return 'A';
+      if (this.slotBTheme === themeId) return 'B';
+      // Rebake whichever slot does NOT hold the protected theme
+      const slot = (this.slotATheme === protectedTheme) ? 'B' : 'A';
+      this._bakeBackdropSlot(slot, themeId);
+      return slot;
+    };
+
+    if (fromTheme === toTheme || themeMix <= 0.001) {
+      const slot = ensure(fromTheme, -1);
+      return {
+        themeA: this.slotATheme >= 0 ? this.slotATheme : fromTheme,
+        themeB: this.slotBTheme >= 0 ? this.slotBTheme : fromTheme,
+        slotMix: slot === 'A' ? 0.0 : 1.0
+      };
+    }
+
+    const fromSlot = ensure(fromTheme, toTheme);
+    const toSlot = ensure(toTheme, fromTheme);
+    const slotMix = (fromSlot === 'A' && toSlot === 'B') ? themeMix : (1.0 - themeMix);
+    return {
+      themeA: this.slotATheme,
+      themeB: this.slotBTheme,
+      slotMix
+    };
   }
 
   render(params) {
     if (this.contextLost || !this.gl || !this.fbos.scene) return;
+    if (!this.shadersReady && !this._pollParallelPrograms()) return;
+
     const gl = this.gl;
     const hdrFlag = this.useFloatHDR ? 1 : 0;
+
+    const fromTheme = params.fromTheme ?? 0;
+    const toTheme = params.toTheme ?? fromTheme;
+    const themeMix = params.themeMix ?? 0.0;
+    const auroraWeight = params.auroraWeight ?? ((fromTheme === 1 ? (1 - themeMix) : 0) + (toTheme === 1 ? themeMix : 0));
+    const outdoorMix = params.outdoorMix ?? (1.0 - ((fromTheme === 0 ? (1 - themeMix) : 0) + (toTheme === 0 ? themeMix : 0)));
+    const oc = params.ocean || { swashLine: 0.24, wetLine: 0.42, crestEnergy: 0.0, foamEnergy: 0.22 };
+
+    // On-demand two-slot MRT backdrop management (<2ms rebake on theme change, 0 extra VRAM)
+    const { themeA, themeB, slotMix } = this._prepareBackdropSlots(fromTheme, toTheme, themeMix);
 
     gl.bindVertexArray(this.vao);
 
     // ---------------------------------------------------------
-    // Pass 0.5: Half-Rate Dual-Curtain Aurora FBO (only when Aurora visible, every 2nd frame)
+    // Pass 0.5: Half-Rate Dual-Curtain Aurora FBO (100% SKIPPED on Fireplace & Starry Night Beach!)
     // ---------------------------------------------------------
-    if (params.themeMix > 0.001) {
+    if (auroraWeight > 0.001) {
       if (!this.wasAuroraActive) {
         this.auroraNeedsPrime = true;
         this.wasAuroraActive = true;
@@ -371,7 +484,7 @@ export class WebGL2Renderer {
     }
 
     // ---------------------------------------------------------
-    // Pass 1: Dynamic Dual-Light Scene, Grate Shadows & Shared Fjord Reflection
+    // Pass 1: Dynamic Dual-Light Scene (Fireplace / Aurora Fjord / Starry Night Beach)
     // ---------------------------------------------------------
     {
       const { program, uniforms } = this.programs.scene;
@@ -384,19 +497,19 @@ export class WebGL2Renderer {
       gl.uniform1i(uniforms.uNoiseTex, 0);
 
       gl.activeTexture(gl.TEXTURE1);
-      gl.bindTexture(gl.TEXTURE_2D, this.fbos.backdrop0.albedoTex);
+      gl.bindTexture(gl.TEXTURE_2D, this.fbos.slotA.albedoTex);
       gl.uniform1i(uniforms.uBackdropAlbedo0, 1);
 
       gl.activeTexture(gl.TEXTURE2);
-      gl.bindTexture(gl.TEXTURE_2D, this.fbos.backdrop0.normalTex);
+      gl.bindTexture(gl.TEXTURE_2D, this.fbos.slotA.normalTex);
       gl.uniform1i(uniforms.uBackdropNormal0, 2);
 
       gl.activeTexture(gl.TEXTURE3);
-      gl.bindTexture(gl.TEXTURE_2D, this.fbos.backdrop1.albedoTex);
+      gl.bindTexture(gl.TEXTURE_2D, this.fbos.slotB.albedoTex);
       gl.uniform1i(uniforms.uBackdropAlbedo1, 3);
 
       gl.activeTexture(gl.TEXTURE4);
-      gl.bindTexture(gl.TEXTURE_2D, this.fbos.backdrop1.normalTex);
+      gl.bindTexture(gl.TEXTURE_2D, this.fbos.slotB.normalTex);
       gl.uniform1i(uniforms.uBackdropNormal1, 4);
 
       gl.activeTexture(gl.TEXTURE5);
@@ -409,7 +522,10 @@ export class WebGL2Renderer {
       gl.uniform1f(uniforms.uFlare, params.flare);
       gl.uniform1f(uniforms.uEmberBoost, params.emberBoost);
       gl.uniform1f(uniforms.uWindGust, params.windGust);
-      gl.uniform1f(uniforms.uThemeMix, params.themeMix);
+      gl.uniform1i(uniforms.uThemeA, themeA);
+      gl.uniform1i(uniforms.uThemeB, themeB);
+      gl.uniform1f(uniforms.uSlotMix, slotMix);
+      gl.uniform4f(uniforms.uOceanParams, oc.swashLine, oc.wetLine, oc.crestEnergy, oc.foamEnergy);
       gl.uniform2f(uniforms.uParallax, params.parallaxX, params.parallaxY);
       gl.uniform3f(uniforms.uFlameTint, params.flameTint[0], params.flameTint[1], params.flameTint[2]);
       gl.uniform1f(uniforms.uFlameChemMix, params.flameChemMix);
@@ -444,7 +560,9 @@ export class WebGL2Renderer {
       gl.uniform1f(uniforms.uFire, params.fire);
       gl.uniform1f(uniforms.uFlare, params.flare);
       gl.uniform1f(uniforms.uWindGust, params.windGust);
-      gl.uniform1f(uniforms.uThemeMix, params.themeMix);
+      gl.uniform1i(uniforms.uThemeA, themeA);
+      gl.uniform1i(uniforms.uThemeB, themeB);
+      gl.uniform1f(uniforms.uSlotMix, slotMix);
       gl.uniform2f(uniforms.uParallax, params.parallaxX, params.parallaxY);
       gl.uniform3f(uniforms.uFlameTint, params.flameTint[0], params.flameTint[1], params.flameTint[2]);
       gl.uniform1f(uniforms.uFlameChemMix, params.flameChemMix);
@@ -532,7 +650,7 @@ export class WebGL2Renderer {
       gl.uniform1i(uniforms.uBloomTex, 2);
 
       gl.uniform1f(uniforms.uTime, params.time);
-      gl.uniform1f(uniforms.uThemeMix, params.themeMix);
+      gl.uniform1f(uniforms.uOutdoorMix, outdoorMix);
       gl.uniform1f(uniforms.uBloomStrength, 0.44 + 0.14 * params.flare);
       gl.uniform1i(uniforms.uUseFloatHDR, hdrFlag);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
