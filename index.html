@@ -1,0 +1,238 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#050608" />
+  <title>Hearth — 擬真雙主題互動動態桌布</title>
+  <style>
+    *, *::before, *::after {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #040507;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang TC", "Microsoft JhengHei", sans-serif;
+      color: #f0ece6;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    #gl-canvas, #overlay-canvas {
+      position: fixed;
+      inset: 0;
+      width: 100vw;
+      height: 100vh;
+      display: block;
+    }
+
+    #gl-canvas { z-index: 1; }
+    #overlay-canvas { z-index: 2; touch-action: none; }
+
+    /* Single Unified Pure-Icon Luxury Floating Dock (visibility:hidden when idle drops compositor layer) */
+    #visual-dock {
+      position: fixed;
+      left: 50%;
+      bottom: 22px;
+      transform: translate(-50%, 0);
+      z-index: 20;
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      padding: 6px 10px;
+      border-radius: 999px;
+      background: rgba(10, 11, 15, 0.54);
+      border: 1px solid rgba(255, 240, 224, 0.11);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      box-shadow: 0 12px 36px rgba(0, 0, 0, 0.48);
+      opacity: 1;
+      visibility: visible;
+      transition: opacity 0.45s ease, transform 0.45s ease, visibility 0.45s ease;
+    }
+
+    #visual-dock.hidden {
+      opacity: 0;
+      visibility: hidden;
+      transform: translate(-50%, 12px);
+      pointer-events: none;
+    }
+
+    #fuel-group {
+      display: flex;
+      align-items: center;
+      gap: 3px;
+    }
+
+    .dock-btn {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 36px;
+      height: 36px;
+      border: none;
+      border-radius: 50%;
+      background: transparent;
+      color: rgba(242, 236, 228, 0.80);
+      cursor: pointer;
+      transition: background 0.2s ease, color 0.2s ease, transform 0.16s ease, box-shadow 0.2s ease;
+    }
+
+    .dock-btn.fuel-btn { cursor: grab; }
+    .dock-btn.fuel-btn:active { cursor: grabbing; }
+
+    .dock-btn:hover {
+      background: rgba(255, 212, 165, 0.14);
+      color: #fff8ef;
+      transform: translateY(-2px);
+    }
+
+    .dock-btn.accent-teal:hover {
+      background: rgba(45, 225, 195, 0.18);
+      color: #7efbe3;
+    }
+
+    .dock-btn.accent-ice:hover {
+      background: rgba(130, 200, 255, 0.18);
+      color: #c8ebff;
+    }
+
+    .dock-btn.active {
+      background: rgba(255, 168, 84, 0.24);
+      color: #ffdaa8;
+      box-shadow: 0 0 12px rgba(255, 150, 60, 0.26);
+    }
+
+    .dock-btn:active { transform: scale(0.92); }
+
+    .dock-btn svg {
+      width: 17px;
+      height: 17px;
+      fill: none;
+      stroke: currentColor;
+      stroke-width: 1.65;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+      pointer-events: none;
+    }
+
+    .dock-divider {
+      width: 1px;
+      height: 18px;
+      background: rgba(255, 255, 255, 0.11);
+      margin: 0 4px;
+    }
+
+    /* Pure visual glowing ember filament (zero text clutter!) */
+    .heat-filament {
+      width: 44px;
+      height: 4px;
+      margin: 0 4px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.12);
+      overflow: hidden;
+    }
+
+    #fire-bar-fill {
+      height: 100%;
+      width: 58%;
+      border-radius: 999px;
+      background: linear-gradient(90deg, #c83e12, #ff9d3b, #ffe08a);
+      box-shadow: 0 0 8px rgba(255, 145, 45, 0.65);
+      transition: width 0.16s linear;
+    }
+
+    #fallback-msg {
+      position: fixed;
+      inset: 0;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      background: #08090c;
+      color: #ddd;
+      font-size: 15px;
+      text-align: center;
+      padding: 24px;
+      z-index: 60;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="gl-canvas" aria-label="WebGL2 擬真動態桌布"></canvas>
+  <canvas id="overlay-canvas" aria-label="互動粒子與燒烤畫布"></canvas>
+
+  <!-- Unified Pure-Icon Floating Visual Dock (hidden by default; glides up ONLY when hovering bottom edge!) -->
+  <div id="visual-dock" class="hidden" role="toolbar" aria-label="互動控制列">
+    <!-- Group 1: Fuel & Elements (click or drag-to-throw) -->
+    <div id="fuel-group"></div>
+
+    <div class="dock-divider"></div>
+
+    <!-- Group 2: Roasting Tools, Bellows & Pure-Visual Heat Filament -->
+    <button id="btn-marshmallow" class="dock-btn" type="button" data-tip="棉花糖烤叉" aria-label="棉花糖烤叉">
+      <svg viewBox="0 0 24 24"><path d="M4 20L14.5 9.5"/><rect x="13" y="4" width="7" height="7" rx="2.2" transform="rotate(45 16.5 7.5)"/></svg>
+    </button>
+
+    <button id="btn-steak" class="dock-btn" type="button" data-tip="炭烤牛排" aria-label="炭烤牛排">
+      <svg viewBox="0 0 24 24"><path d="M4 20l6.5-6.5"/><path d="M12 6c3.2-2 7-1 8 2s-1 7-4 8-7 0-8-3 1-5 4-7z"/><path d="M11 10.5l4 2.5"/></svg>
+    </button>
+
+    <button id="btn-bellows" class="dock-btn" type="button" data-tip="風箱吹氣 (Space)" aria-label="風箱吹氣">
+      <svg viewBox="0 0 24 24"><path d="M3 12h11a3 3 0 1 0-3-3"/><path d="M3 16h14a3 3 0 1 1-3 3"/><path d="M3 8h7"/></svg>
+    </button>
+
+    <div class="heat-filament" aria-label="火力指示"><div id="fire-bar-fill"></div></div>
+
+    <div class="dock-divider"></div>
+
+    <!-- Group 3: Theme, Audio, Fullscreen -->
+    <button id="btn-theme" class="dock-btn" type="button" data-tip="切換極光營火" aria-label="切換雙主題">
+      <svg id="icon-theme-fire" viewBox="0 0 24 24">
+        <path d="M12 2.5c2.6 3.1 5.2 6.2 5.2 10a5.2 5.2 0 1 1-10.4 0c0-3.8 2.6-6.9 5.2-10z"/>
+      </svg>
+      <svg id="icon-theme-aurora" viewBox="0 0 24 24" style="display:none;">
+        <path d="M3 15c3-5 6-5 9-2s6 3 9-3"/>
+        <path d="M3 10c3-4 6-4 9-1s6 2 9-3" opacity="0.6"/>
+        <path d="M4 20l5-5 4 3 4-4 3 6"/>
+      </svg>
+    </button>
+
+    <button id="btn-mute" class="dock-btn" type="button" data-tip="靜音" aria-label="音效開關">
+      <svg id="icon-sound-on" viewBox="0 0 24 24">
+        <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+        <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+      </svg>
+      <svg id="icon-sound-off" viewBox="0 0 24 24" style="display:none;">
+        <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+        <line x1="23" y1="9" x2="17" y2="15"></line>
+        <line x1="17" y1="9" x2="23" y2="15"></line>
+      </svg>
+    </button>
+
+    <button id="btn-fs" class="dock-btn" type="button" data-tip="全螢幕" aria-label="切換全螢幕">
+      <svg id="icon-fs-enter" viewBox="0 0 24 24">
+        <polyline points="15 3 21 3 21 9"></polyline>
+        <polyline points="9 21 3 21 3 15"></polyline>
+        <line x1="21" y1="3" x2="14" y2="10"></line>
+        <line x1="3" y1="21" x2="10" y2="14"></line>
+      </svg>
+      <svg id="icon-fs-exit" viewBox="0 0 24 24" style="display:none;">
+        <polyline points="4 14 10 14 10 20"></polyline>
+        <polyline points="20 10 14 10 14 4"></polyline>
+        <line x1="14" y1="10" x2="21" y2="3"></line>
+        <line x1="3" y1="21" x2="10" y2="14"></line>
+      </svg>
+    </button>
+  </div>
+
+  <div id="fallback-msg">無法初始化 WebGL2，請確認瀏覽器已啟用硬體加速。</div>
+
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>
