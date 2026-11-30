@@ -82,7 +82,8 @@ export class WebGL2Renderer {
     this.programs.scene = this._createProgram(FULLSCREEN_VERT, SCENE_FRAG, [
       'uNoiseTex', 'uBackdropAlbedo0', 'uBackdropNormal0', 'uBackdropAlbedo1', 'uBackdropNormal1',
       'uAuroraTex', 'uRes', 'uTime', 'uFire', 'uFlare', 'uEmberBoost', 'uWindGust', 'uThemeMix',
-      'uParallax', 'uFlameTint', 'uFlameChemMix', 'uAuroraSubstorm', 'uUseFloatHDR'
+      'uParallax', 'uFlameTint', 'uFlameChemMix', 'uAuroraSubstorm',
+      'uWoodpileCount', 'uWoodpileAnim', 'uWoodpileHover', 'uUseFloatHDR'
     ]);
     this.programs.fire = this._createProgram(FULLSCREEN_VERT, FIRE_FRAG, [
       'uNoiseTex', 'uBlackbodyLUT', 'uRes', 'uTime', 'uFire', 'uFlare', 'uWindGust',
@@ -413,6 +414,9 @@ export class WebGL2Renderer {
       gl.uniform3f(uniforms.uFlameTint, params.flameTint[0], params.flameTint[1], params.flameTint[2]);
       gl.uniform1f(uniforms.uFlameChemMix, params.flameChemMix);
       gl.uniform1f(uniforms.uAuroraSubstorm, params.auroraSubstorm);
+      gl.uniform1i(uniforms.uWoodpileCount, params.woodpileCount ?? 4);
+      gl.uniform3f(uniforms.uWoodpileAnim, params.woodpileJostle ?? 0, params.woodpileJostlePhase ?? 0, params.woodpileRestockFade ?? 1);
+      gl.uniform1f(uniforms.uWoodpileHover, params.woodpileHover ?? 0);
       gl.uniform1i(uniforms.uUseFloatHDR, hdrFlag);
 
       gl.drawArrays(gl.TRIANGLES, 0, 3);

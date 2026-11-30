@@ -28,6 +28,9 @@ uniform vec2 uParallax;       // -1 .. 1
 uniform vec3 uFlameTint;      // chemistry flame tint (e.g. copper peacock teal / violet)
 uniform float uFlameChemMix;  // 0 .. 1
 uniform float uAuroraSubstorm;// 0.12 .. 1.0 subtle living emerald sky-bounce on snow
+uniform int uWoodpileCount;   // 0 .. 4 dynamic upper logs over 3 grounded base logs (total 3..7)
+uniform vec3 uWoodpileAnim;   // x = jostle (0..1), y = jostlePhase, z = restockFade (0..1)
+uniform float uWoodpileHover; // 0 .. 1 subtle warm firelight rim kiss when hovered
 uniform int uUseFloatHDR;     // 1 = RGBA16F, 0 = RGBM fallback
 
 ${COMMON_GLSL}
@@ -35,6 +38,143 @@ ${COMMON_GLSL}
 // Convert world uv [-0.03..1.03] back to overscanned FBO uv [0..1]
 vec2 toBakedUv(vec2 worldUv) {
   return clamp((worldUv + 0.03) / 1.06, 0.001, 0.999);
+}
+
+// ---------- Native WebGL2 Dynamic Woodpile (100% identical PBR FBM bark, end-grain & firelight!) ----------
+// Bounding box early-out covers ~2.5% of screen pixels -> ~0ms GPU cost with zero 2D/3D visual mismatch!
+vec4 renderNativeWoodpile(
+  vec2 uv, float aspect, vec2 pileCenter, float scale, float snowAmount,
+  vec2 fireUv, float flicker, vec3 fireLightCol, bool isAurora
+) {
+  vec2 p = vec2((uv.x - pileCenter.x) * aspect, uv.y - pileCenter.y) / scale;
+  if (abs(p.x) > 0.27 || abs(p.y) > 0.21) return vec4(0.0);
+
+  int totalLogs = 3 + clamp(uWoodpileCount, 0, 4);
+  float jostle = uWoodpileAnim.x;
+  float jPhase = uWoodpileAnim.y;
+  float restockFade = clamp(uWoodpileAnim.z, 0.0, 1.0);
+
+  // Live firelight vector toward woodpile
+  vec3 toFire = vec3((fireUv.x - uv.x) * aspect, (fireUv.y + 0.06 - uv.y), 0.30);
+  float dSq = dot(toFire.xy, toFire.xy);
+  vec3 L = normalize(toFire);
+  float atten = 1.0 / (1.0 + dSq * (isAurora ? 6.8 : 4.2));
+  vec3 ambientCol = isAurora
+    ? vec3(0.065, 0.105, 0.155) + vec3(0.03, 0.12, 0.09) * uAuroraSubstorm
+    : vec3(0.072, 0.060, 0.064);
+
+  vec3 col = vec3(0.0);
+  float alpha = 0.0;
+
+  for (int i = 0; i < 7; i++) {
+    if (i >= totalLogs) break;
+    float fi = float(i);
+    vec2 c;
+    vec2 rad;
+    float tilt;
+    float splitCut;
+    if (i == 0)      { c = vec2(-0.092, -0.044); rad = vec2(0.044, 0.038); tilt =  0.14; splitCut = 0.0; }
+    else if (i == 1) { c = vec2(-0.004, -0.048); rad = vec2(0.048, 0.040); tilt = -0.08; splitCut = 1.0; }
+    else if (i == 2) { c = vec2( 0.088, -0.042); rad = vec2(0.043, 0.039); tilt =  0.22; splitCut = 0.0; }
+    else if (i == 3) { c = vec2(-0.056,  0.016); rad = vec2(0.042, 0.036); tilt = -0.18; splitCut = 1.0; }
+    else if (i == 4) { c = vec2( 0.036,  0.018); rad = vec2(0.045, 0.037); tilt =  0.12; splitCut = 0.0; }
+    else if (i == 5) { c = vec2( 0.104,  0.014); rad = vec2(0.032, 0.029); tilt = -0.25; splitCut = 0.0; }
+    else             { c = vec2(-0.008,  0.072); rad = vec2(0.040, 0.034); tilt =  0.09; splitCut = 1.0; }
+
+    bool isTopmost = (i == totalLogs - 1);
+    bool isRestocking = isTopmost && (i >= 3) && (restockFade < 0.999);
+    float logVis = isRestocking ? restockFade : 1.0;
+
+    // Physical micro-settle jostle when a log is lifted off the stack!
+    float jAmt = jostle * (i >= 3 ? (isTopmost ? 0.0055 : 0.0032) : 0.0012);
+    vec2 cAnim = c + vec2(sin(jPhase + fi * 1.7) * jAmt, abs(cos(jPhase * 0.8 + fi * 1.1)) * jAmt * 0.55);
+    if (isRestocking) cAnim.y += (1.0 - restockFade) * 0.028;
+    float tiltAnim = tilt + sin(jPhase + fi * 2.1) * jostle * (i >= 3 ? 0.045 : 0.012);
+
+    vec2 lp = p - cAnim;
+    // Fast per-log bounding reject
+    if (abs(lp.x) > rad.x * 1.65 || abs(lp.y) > rad.y * 1.65) continue;
+
+    float toneVar = 0.74 + 0.42 * hash21(vec2(fi, 2.31));
+    float rowAO = i < 3 ? 0.72 : (i < 6 ? 0.88 : 1.0);
+
+    float cs = cos(tiltAnim), sn = sin(tiltAnim);
+    vec2 rlp = vec2(cs * lp.x - sn * lp.y, sn * lp.x + cs * lp.y);
+
+    vec2 backOff = vec2(0.016, 0.014);
+    vec2 blp = rlp - backOff;
+    float barkJitter = (tNoise(vec2(atan(rlp.y, rlp.x) * 3.5 + fi * 2.7, fi * 1.9)) - 0.5) * 0.007;
+
+    // 1) Recessed dark bark depth receding up-right
+    float dBack = length(blp / rad) - 1.02 + barkJitter * 8.0;
+    if (splitCut > 0.5) dBack = max(dBack, -(blp.y / rad.y + 0.62));
+    if (dBack < 0.08) {
+      float m = invSmooth(-0.04, 0.08, dBack) * logVis;
+      float bark = fbm3(p * vec2(26.0, 48.0) + fi * 4.1);
+      vec3 barkCol = mix(vec3(0.028, 0.019, 0.014), vec3(0.092, 0.058, 0.038), bark) * toneVar * rowAO;
+      if (isAurora) barkCol *= vec3(0.55, 0.64, 0.78);
+      if (snowAmount > 0.01) {
+        float topCap = smoothstep(0.006, 0.036, lp.y) * snowAmount;
+        barkCol = mix(barkCol, vec3(0.38, 0.48, 0.58), topCap * 0.82);
+      }
+      vec2 nXY = normalize(vec2(0.35 + (bark - 0.5) * 0.35, lp.y / max(rad.y, 0.02) * 0.7)) * 0.65;
+      vec3 N = normalize(vec3(nXY, sqrt(max(1.0 - dot(nXY, nXY), 0.12))));
+      float NdotL = max(dot(N, L), 0.0);
+      vec3 lit = barkCol * (ambientCol + fireLightCol * atten * flicker * (0.28 + 1.35 * NdotL) * (isAurora ? 2.1 : 1.75));
+      col = mix(col, lit, m);
+      alpha = max(alpha, m);
+    }
+
+    // 2) Weathered cut oak end-grain face with organic growth rings, cracks & dark bark collar
+    float dFace = length(rlp / rad) - 1.0 + barkJitter * 8.0;
+    if (splitCut > 0.5) dFace = max(dFace, -(rlp.y / rad.y + 0.62));
+    if (dFace < 0.07) {
+      float m = invSmooth(-0.04, 0.07, dFace) * logVis;
+      float nd = length(rlp / rad);
+      float ang = atan(rlp.y, rlp.x);
+      float ring = sin(nd * 18.0 + tNoise(rlp * 26.0 + fi) * 2.8) * 0.5 + 0.5;
+      float grain = fbm3(rlp * 34.0 + fi * 3.7);
+      float crack = smoothstep(0.91, 0.99, sin(ang * 3.0 + fi * 2.4)) * smoothstep(0.12, 0.85, nd);
+      vec3 heartA = vec3(0.115, 0.078, 0.052);
+      vec3 heartB = vec3(0.225, 0.158, 0.104);
+      vec3 woodCol = mix(heartA, heartB, ring * 0.45 + grain * 0.55) * toneVar;
+      woodCol *= (1.0 - 0.52 * crack);
+
+      float barkCollar = smoothstep(0.74, 0.94, nd);
+      vec3 darkBark = vec3(0.036, 0.024, 0.017) * (0.75 + 0.5 * grain);
+      woodCol = mix(woodCol, darkBark, barkCollar);
+
+      float sideShade = 0.56 + 0.44 * smoothstep(-rad.x * 0.9, rad.x * 0.7, lp.x);
+      float vertShade = 0.62 + 0.38 * smoothstep(-rad.y * 0.8, rad.y * 0.6, lp.y);
+      woodCol *= sideShade * vertShade * rowAO;
+      if (isAurora) woodCol *= vec3(0.55, 0.64, 0.78);
+
+      if (snowAmount > 0.01 && (i >= 3 || totalLogs <= 3)) {
+        float topDust = smoothstep(rad.y * 0.42, rad.y * 0.92, lp.y) * snowAmount;
+        woodCol = mix(woodCol, vec3(0.32, 0.42, 0.52), topDust * 0.55);
+      }
+
+      vec2 nXY = normalize(rlp / rad + vec2(0.0001)) * (0.28 + 0.40 * barkCollar) + vec2(0.22, 0.05);
+      vec3 N = normalize(vec3(nXY, sqrt(max(1.0 - dot(nXY, nXY), 0.12))));
+      float NdotL = max(dot(N, L), 0.0);
+      float expGain = mix(0.45, 0.76, sideShade) * (isAurora ? 2.45 : 2.15);
+      vec3 lit = woodCol * (ambientCol + fireLightCol * atten * flicker * (0.26 + 1.38 * NdotL) * expGain);
+      // Subtle physical warm firelight rim kiss on topmost log when hovered!
+      if (isTopmost && uWoodpileHover > 0.01) {
+        float rimEdge = smoothstep(0.55, 0.95, nd) * smoothstep(-0.2, 0.8, lp.x / max(rad.x, 0.01));
+        lit += fireLightCol * rimEdge * uWoodpileHover * flicker * 0.22;
+      }
+      col = mix(col, lit, m);
+      alpha = max(alpha, m);
+    }
+  }
+
+  // Soft snow-drift lap over bottom edge of outdoor Arctic pile
+  if (isAurora && alpha > 0.01) {
+    float snowLap = invSmooth(0.052, 0.082, uv.y + (tNoise(vec2(uv.x * aspect * 8.0, 1.5)) - 0.5) * 0.014);
+    alpha *= (1.0 - snowLap * 0.78);
+  }
+  return vec4(col, alpha);
 }
 
 // ---------- Realistic 3D-Shaded Charred Logs & Deep Chunky Ember Bed ----------
@@ -225,6 +365,10 @@ vec3 renderFireplaceDynamic(vec2 uv, float aspect, float t, float effFire, float
   vec4 logs = renderBurningLogs(fp, t, effFire, emberBoost, flicker, fireLightCol);
   scene = mix(scene, logs.rgb, logs.a);
 
+  // Native WebGL2 Interactive Stacked Woodpile (bottom-left cradle: 3 base + 0..4 dynamic upper logs)
+  vec4 pile = renderNativeWoodpile(midUv, aspect, vec2(0.165, 0.138), 0.84, 0.0, fireUv, flicker, fireLightCol, false);
+  scene = mix(scene, pile.rgb, pile.a);
+
   // Cast-iron hearth grate silhouette with crisp fire-lit metallic rim specular
   if (abs(fp.x) < 0.24 && fp.y > -0.062 && fp.y < 0.075) {
     float barX = abs(fract((fp.x + 0.24) * 10.5) - 0.5);
@@ -365,6 +509,10 @@ vec3 renderAuroraDynamic(vec2 uv, float aspect, float t, float effFire, float em
 
   vec4 logs = renderBurningLogs(fp, t, effFire, emberBoost, flicker, fireLightCol);
   scene = mix(scene, logs.rgb, logs.a);
+
+  // Native WebGL2 Interactive Outdoor Arctic Woodpile (3 base + 0..4 dynamic upper logs with live snow/firelight)
+  vec4 pile = renderNativeWoodpile(midUv, aspect, vec2(0.22, 0.112), 0.56, 0.78, fireUv, flicker, fireLightCol, true);
+  scene = mix(scene, pile.rgb, pile.a);
 
   // Foreground semicircle of river stones rendered IN FRONT of the burning logs so the fire sits INSIDE the stone pit!
   if (length(fp) < 0.38 && fp.y < 0.04) {

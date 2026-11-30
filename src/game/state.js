@@ -90,7 +90,13 @@ export class GameState {
       fireTimer: 0.0,
       nearIgnition: 0.0,  // 0..1 pre-ignition heat glow cue
       lastTargetX: 0.65,
-      shakeAccum: 0.0
+      shakeAccum: 0.0,
+      eating: false,      // physical 2-bite pull-to-eat animation active
+      eatProgress: 0.0,   // 0..1 (0..0.24 pull up, 0.24 bite 1, 0.54 bite 2, 0.54..1.0 empty stick retracts)
+      eatBites: 0,        // 0, 1, 2
+      eatStartX: 0.65,
+      eatStartY: 0.55,
+      eatStage: 'warming'
     };
   }
 
@@ -189,10 +195,11 @@ export class GameState {
   }
 
   startRoasting(tool) {
-    if (this.roast.tool === tool) {
+    if (this.roast.tool === tool && !this.roast.eating) {
       this.roast.tool = 'none';
       this.roast.onFire = false;
       this.roast.holdRotating = false;
+      this.roast.eating = false;
       this.roast.sizzle = 0;
       this.roast.nearIgnition = 0;
       return;
@@ -219,15 +226,21 @@ export class GameState {
     this.roast.sizzle = 0;
     this.roast.lastTargetX = spawnX;
     this.roast.shakeAccum = 0;
+    this.roast.eating = false;
+    this.roast.eatProgress = 0;
+    this.roast.eatBites = 0;
   }
 
-  rotateRoast(deltaRad = Math.PI * 0.5) {
-    if (this.roast.tool === 'none') return;
-    this.roast.targetAngle += deltaRad;
-    this.roast.flipKick = Math.min(1.0, this.roast.flipKick + Math.min(0.85, Math.abs(deltaRad) * 0.55));
+  rotateRoast(deltaRad) {
+    if (this.roast.tool === 'none' || this.roast.eating) return;
+    // Steak flips 180 deg (front <-> back); Marshmallow turns 90 deg around all 4 sides!
+    const step = deltaRad !== undefined ? deltaRad : (this.roast.tool === 'steak' ? Math.PI : Math.PI * 0.5);
+    this.roast.targetAngle += step;
+    this.roast.flipKick = Math.min(1.0, this.roast.flipKick + Math.min(0.95, Math.abs(step) * 0.52));
   }
 
   setRoastTarget(nx, ny) {
+    if (this.roast.eating) return;
     this.roast.targetX = clamp(nx, 0.06, 0.94);
     this.roast.targetY = clamp(ny, 0.08, 0.88);
   }
@@ -238,21 +251,28 @@ export class GameState {
     const maxS = Math.max(s[0], s[1], s[2], s[3]);
     const minS = Math.min(s[0], s[1], s[2], s[3]);
     if (maxS >= 1.12) return { stage: 'burnt', avg, evenness: 1 - (maxS - minS) };
-    if (avg >= 0.52 && maxS < 1.08 && (maxS - minS) < 0.44) return { stage: 'perfect', avg, evenness: 1 - (maxS - minS) };
-    if (avg >= 0.20) return { stage: 'warming', avg, evenness: 1 - (maxS - minS) };
+    if (avg >= 0.50 && maxS < 1.08 && (maxS - minS) < 0.46) return { stage: 'perfect', avg, evenness: 1 - (maxS - minS) };
+    if (avg >= 0.18) return { stage: 'warming', avg, evenness: 1 - (maxS - minS) };
     return { stage: 'raw', avg, evenness: 1 };
   }
 
   enjoyRoast() {
-    if (this.roast.tool === 'none') return null;
+    if (this.roast.tool === 'none' || this.roast.eating) return null;
     const tool = this.roast.tool;
     const x = this.roast.x;
     const y = this.roast.y;
     const summary = this.getRoastSummary();
-    this.roast.tool = 'none';
+    // Trigger realistic 0.92s 2-bite pull-to-eat sequence instead of vanishing instantly!
+    this.roast.eating = true;
+    this.roast.eatProgress = 0.0;
+    this.roast.eatBites = 0;
+    this.roast.eatStartX = x;
+    this.roast.eatStartY = y;
+    this.roast.eatStage = summary.stage;
     this.roast.onFire = false;
-    this.roast.sizzle = 0;
+    this.roast.holdRotating = false;
     this.roast.nearIgnition = 0;
+    this.roast.sizzle = 0;
     return { tool, x, y, ...summary };
   }
 
@@ -353,70 +373,113 @@ export class GameState {
       wp.restockTimer = 0;
     }
 
-    // Roasting stick spring-damped motion, smooth rotation & 4-quadrant angular doneness
+    // Roasting stick spring-damped motion, smooth rotation, physical eating sequence & angular doneness
     if (this.roast.tool !== 'none') {
-      if (this.roast.holdRotating) {
-        this.roast.targetAngle += dt * 2.25;
-      }
-      // Critically-damped smooth follow filters touchscreen jitter while staying ultra-responsive!
-      const prevX = this.roast.x;
-      const prevY = this.roast.y;
-      const posDamp = 1.0 - Math.exp(-dt * 20.0);
-      this.roast.x += (this.roast.targetX - this.roast.x) * posDamp;
-      this.roast.y += (this.roast.targetY - this.roast.y) * posDamp;
-      const safeDt = Math.max(dt, 0.001);
-      this.roast.vx = (this.roast.x - prevX) / safeDt;
-      this.roast.vy = (this.roast.y - prevY) / safeDt;
-
-      // Smooth wrist-rotation easing + subtle flip kick decay
-      const angDamp = 1.0 - Math.exp(-dt * 15.0);
-      this.roast.angle += (this.roast.targetAngle - this.roast.angle) * angDamp;
-      this.roast.flipKick *= Math.exp(-dt * 11.0);
-      if (this.roast.flipKick < 0.002) this.roast.flipKick = 0;
-
-      const firePos = this.getFireScreenPos();
-      const dx = (this.roast.x - firePos.x) * 1.32;
-      const dy = (this.roast.y - (firePos.y - 0.105)) * 1.18;
-      const dist = Math.hypot(dx, dy);
-      const effFire = this.fire + this.flare * 0.4;
-
-      // Generous sweet spot above ember bed; <0.068 is direct flame ignition zone!
-      const heat = Math.exp(-dist * dist * 21.0) * (0.68 + 0.85 * effFire);
-      this.roast.heatRate = heat;
-      this.roast.sizzle += (clamp(heat * 1.20, 0, 1) - this.roast.sizzle) * (1.0 - Math.exp(-dt * 5.5));
-
-      // Detect fast horizontal shake directly on targetX so damping never blunts shake-to-extinguish!
-      const moveX = Math.abs(this.roast.targetX - this.roast.lastTargetX);
-      this.roast.lastTargetX = this.roast.targetX;
-      this.roast.shakeAccum = this.roast.shakeAccum * Math.exp(-dt * 5.0) + moveX;
-      if (this.roast.onFire && this.roast.shakeAccum > 0.17) {
-        this.roast.onFire = false;
-        this.roast.fireTimer = 0;
-        this.roast.nearIgnition = 0;
-        this.roast.shakeAccum = 0;
-      }
-
-      // Direct flame ignition check (marshmallow ignites if held deep inside core flames)
-      if (this.roast.tool === 'marshmallow' && dist < 0.068 && heat > 0.72) {
-        this.roast.fireTimer += dt;
-        this.roast.nearIgnition = clamp(this.roast.fireTimer / 1.45, 0, 1);
-        if (this.roast.fireTimer > 1.45) {
-          this.roast.onFire = true;
+      if (this.roast.eating) {
+        this.roast.eatProgress += dt / 0.92;
+        const ep = Math.min(1.0, this.roast.eatProgress);
+        if (ep < 0.25) {
+          // Pull eagerly toward center-right closer to viewer
+          const t = 1 - Math.pow(1 - ep / 0.25, 3);
+          this.roast.x = this.roast.eatStartX + (0.64 - this.roast.eatStartX) * t;
+          this.roast.y = this.roast.eatStartY + (0.48 - this.roast.eatStartY) * t;
+        } else if (ep < 0.56) {
+          // Hold poised during Bite 1 -> Bite 2 with subtle crunch recoil
+          const b1 = Math.max(0, 1 - (ep - 0.25) / 0.14);
+          this.roast.x = 0.64 + Math.sin(b1 * Math.PI) * 0.015;
+          this.roast.y = 0.48 + Math.sin(b1 * Math.PI) * 0.022;
+        } else {
+          // Empty wooden twig / gleaming steel fork glides cleanly off bottom-right
+          const t = Math.pow((ep - 0.56) / 0.44, 2);
+          this.roast.x = 0.64 + (1.06 - 0.64) * t;
+          this.roast.y = 0.48 + (1.02 - 0.48) * t;
+        }
+        if (ep >= 0.25 && this.roast.eatBites < 1) this.roast.eatBites = 1;
+        if (ep >= 0.55 && this.roast.eatBites < 2) this.roast.eatBites = 2;
+        this.roast.sizzle = 0;
+        this.roast.heatRate = 0;
+        if (ep >= 1.0) {
+          this.roast.tool = 'none';
+          this.roast.eating = false;
+          this.roast.eatProgress = 0;
+          this.roast.eatBites = 0;
         }
       } else {
-        this.roast.fireTimer = Math.max(0, this.roast.fireTimer - dt * 0.9);
-        this.roast.nearIgnition = clamp(this.roast.fireTimer / 1.45, 0, 1);
-      }
+        if (this.roast.holdRotating) {
+          this.roast.targetAngle += dt * 2.6;
+        }
+        // Critically-damped smooth follow filters touchscreen jitter while staying ultra-responsive!
+        const prevX = this.roast.x;
+        const prevY = this.roast.y;
+        const posDamp = 1.0 - Math.exp(-dt * 20.0);
+        this.roast.x += (this.roast.targetX - this.roast.x) * posDamp;
+        this.roast.y += (this.roast.targetY - this.roast.y) * posDamp;
+        const safeDt = Math.max(dt, 0.001);
+        this.roast.vx = (this.roast.x - prevX) / safeDt;
+        this.roast.vy = (this.roast.y - prevY) / safeDt;
 
-      // Heat distributes primarily to the quadrant currently facing downward toward the fire
-      const normAng = ((this.roast.angle % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
-      const cookSpeed = this.roast.tool === 'steak' ? 0.118 : 0.145;
-      for (let q = 0; q < 4; q++) {
-        const qAng = q * (Math.PI * 0.5);
-        const facing = Math.max(0.20, Math.cos(normAng - qAng) * 0.5 + 0.5);
-        let delta = heat * cookSpeed * facing * dt;
-        if (this.roast.onFire) delta += 0.30 * dt;
-        this.roast.sides[q] = Math.min(1.4, this.roast.sides[q] + delta);
+        // Snappy wrist-rotation easing + subtle flip kick decay
+        const angDamp = 1.0 - Math.exp(-dt * 14.0);
+        this.roast.angle += (this.roast.targetAngle - this.roast.angle) * angDamp;
+        this.roast.flipKick *= Math.exp(-dt * 11.0);
+        if (this.roast.flipKick < 0.002) this.roast.flipKick = 0;
+
+        const firePos = this.getFireScreenPos();
+        const dx = (this.roast.x - firePos.x) * 1.32;
+        const dy = (this.roast.y - (firePos.y - 0.105)) * 1.18;
+        const dist = Math.hypot(dx, dy);
+        const effFire = this.fire + this.flare * 0.4;
+
+        // Generous sweet spot above ember bed; <0.068 is direct flame ignition zone!
+        const heat = Math.exp(-dist * dist * 21.0) * (0.68 + 0.85 * effFire);
+        this.roast.heatRate = heat;
+        this.roast.sizzle += (clamp(heat * 1.20, 0, 1) - this.roast.sizzle) * (1.0 - Math.exp(-dt * 5.5));
+
+        // Detect fast horizontal shake directly on targetX so damping never blunts shake-to-extinguish!
+        const moveX = Math.abs(this.roast.targetX - this.roast.lastTargetX);
+        this.roast.lastTargetX = this.roast.targetX;
+        this.roast.shakeAccum = this.roast.shakeAccum * Math.exp(-dt * 5.0) + moveX;
+        if (this.roast.onFire && this.roast.shakeAccum > 0.17) {
+          this.roast.onFire = false;
+          this.roast.fireTimer = 0;
+          this.roast.nearIgnition = 0;
+          this.roast.shakeAccum = 0;
+        }
+
+        // Direct flame ignition check (marshmallow ignites if held deep inside core flames)
+        if (this.roast.tool === 'marshmallow' && dist < 0.068 && heat > 0.72) {
+          this.roast.fireTimer += dt;
+          this.roast.nearIgnition = clamp(this.roast.fireTimer / 1.45, 0, 1);
+          if (this.roast.fireTimer > 1.45) {
+            this.roast.onFire = true;
+          }
+        } else {
+          this.roast.fireTimer = Math.max(0, this.roast.fireTimer - dt * 0.9);
+          this.roast.nearIgnition = clamp(this.roast.fireTimer / 1.45, 0, 1);
+        }
+
+        const normAng = ((this.roast.angle % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
+        if (this.roast.tool === 'steak') {
+          // Realistic 2-sided ribeye cooking: Side A (sides 0,1) vs Side B (sides 2,3)
+          const cosA = Math.cos(normAng); // +1 when Side A faces down toward fire, -1 when Side B faces down
+          const faceA = Math.max(0.16, cosA * 0.5 + 0.5);
+          const faceB = Math.max(0.16, -cosA * 0.5 + 0.5);
+          const dA = heat * 0.135 * faceA * dt;
+          const dB = heat * 0.135 * faceB * dt;
+          this.roast.sides[0] = Math.min(1.4, this.roast.sides[0] + dA);
+          this.roast.sides[1] = this.roast.sides[0];
+          this.roast.sides[2] = Math.min(1.4, this.roast.sides[2] + dB);
+          this.roast.sides[3] = this.roast.sides[2];
+        } else {
+          // 4-quadrant cylindrical marshmallow cooking
+          for (let q = 0; q < 4; q++) {
+            const qAng = q * (Math.PI * 0.5);
+            const facing = Math.max(0.20, Math.cos(normAng - qAng) * 0.5 + 0.5);
+            let delta = heat * 0.148 * facing * dt;
+            if (this.roast.onFire) delta += 0.30 * dt;
+            this.roast.sides[q] = Math.min(1.4, this.roast.sides[q] + delta);
+          }
+        }
       }
     } else {
       this.roast.sizzle = 0;

@@ -100,6 +100,7 @@ export class ParticleSystem {
     this.roastSteamAccum = 0;
     this.dripAccum = 0;
     this.wasRoastOnFire = false;
+    this.lastEatBites = 0;
   }
 
   spawnSpark(x, y, vx, vy, maxLife, size, chemMix = 0) {
@@ -234,22 +235,22 @@ export class ParticleSystem {
     }
   }
 
-  spawnEnjoyBurst(x, y, isPerfect) {
-    const count = isPerfect ? 7 : 4;
+  spawnEnjoyBurst(x, y, isPerfect, biteIdx = 1) {
+    const count = isPerfect ? 8 : 5;
     for (let i = 0; i < count; i++) {
       this.spawnPuff(
-        x + (Math.random() - 0.5) * 0.025,
-        y + (Math.random() - 0.5) * 0.02,
-        (Math.random() - 0.5) * 0.045,
-        -(0.04 + Math.random() * 0.05),
-        1.0 + Math.random() * 0.7,
-        10 + Math.random() * 10,
+        x + (Math.random() - 0.5) * 0.032,
+        y + (Math.random() - 0.5) * 0.022,
+        (Math.random() - 0.5) * 0.06,
+        -(0.05 + Math.random() * 0.065),
+        1.0 + Math.random() * 0.75,
+        10 + Math.random() * 12,
         isPerfect ? 1 : 2
       );
     }
-    if (isPerfect) {
-      this.spawnSparkBurst(x, y, 8, 0.55, 0, 0);
-    }
+    // Crisp flying toasted crumbs / golden aroma sparks on each bite!
+    const sparkCount = isPerfect ? (biteIdx === 2 ? 14 : 7) : 4;
+    this.spawnSparkBurst(x, y, sparkCount, isPerfect ? 0.65 : 0.40, 0, 0);
   }
 
   spawnThrownItem(itemId, startX, startY, targetX, targetY, flickVx = 0, flickVy = 0) {
@@ -366,7 +367,14 @@ export class ParticleSystem {
       }
     }
 
-    // 3. Roasting food sizzle aroma / smoke wisps + sizzling ribeye fat drips + extinguish smoke ribbon
+    // 3. Roasting food sizzle aroma / smoke wisps + bite steam & crumbs + extinguish smoke ribbon
+    if (state.roast.eating && state.roast.eatBites > this.lastEatBites) {
+      this.lastEatBites = state.roast.eatBites;
+      this.spawnEnjoyBurst(state.roast.x, state.roast.y, state.roast.eatStage === 'perfect', this.lastEatBites);
+    } else if (!state.roast.eating) {
+      this.lastEatBites = 0;
+    }
+
     if (this.wasRoastOnFire && !state.roast.onFire && state.roast.tool !== 'none') {
       // Marshmallow flame was just shaken/blown out -> crisp curling white smoke ribbon!
       this.spawnExtinguishSmoke(state.roast.x, state.roast.y);

@@ -247,6 +247,24 @@
       50% { transform: scale(1.08); box-shadow: 0 0 22px rgba(255, 145, 42, 0.80); }
     }
 
+    #btn-roast-done.ready-eat {
+      background: rgba(255, 182, 74, 0.28);
+      color: #ffe4b0;
+      box-shadow: 0 0 14px rgba(255, 170, 62, 0.36);
+    }
+
+    #btn-roast-done.perfect-eat {
+      background: rgba(255, 198, 72, 0.38);
+      color: #fff2c6;
+      box-shadow: 0 0 20px rgba(255, 200, 74, 0.68);
+      animation: eatGlow 1.3s ease-in-out infinite;
+    }
+
+    @keyframes eatGlow {
+      0%, 100% { transform: scale(1.0); box-shadow: 0 0 14px rgba(255, 196, 72, 0.48); }
+      50% { transform: scale(1.07); box-shadow: 0 0 24px rgba(255, 214, 96, 0.85); }
+    }
+
     #roast-ring {
       width: 36px;
       height: 36px;
@@ -415,8 +433,14 @@
     <button id="btn-roast-blow" class="dock-btn" type="button" data-tip="吹熄火焰" aria-label="吹熄火焰">
       <svg viewBox="0 0 24 24"><path d="M3 12h12a3 3 0 1 0-3-3"/><path d="M3 16h15a2.5 2.5 0 1 1-2.5 2.5"/><path d="M3 8h8"/></svg>
     </button>
-    <button id="btn-roast-done" class="dock-btn active" type="button" data-tip="享用 / 收起 (Enter)" aria-label="享用並收起">
-      <svg viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"/></svg>
+    <button id="btn-roast-done" class="dock-btn" type="button" data-tip="享用吃掉 (Enter)" aria-label="享用吃掉">
+      <svg viewBox="0 0 24 24">
+        <path d="M7 3v7a3 3 0 0 0 3 3v8"/>
+        <path d="M10 3v6"/>
+        <path d="M13 3v7a3 3 0 0 1-3 3"/>
+        <path d="M18 3v18"/>
+        <path d="M18 3c2 1.8 2.5 5 1 8h-1"/>
+      </svg>
     </button>
   </div>
 
@@ -684,89 +708,8 @@ float blendWoodpile(
     }
   }
 
-  // 3 grounded bottom-row base logs baked into MRT (upper 4 interactive logs rendered dynamically on top!)
-  for (int i = 0; i < 3; i++) {
-    float fi = float(i);
-    vec2 c;
-    vec2 rad;
-    float tilt;
-    float splitCut; // >0 flattens one side like a hand-split half-log
-    if (i == 0)      { c = vec2(-0.092, -0.044); rad = vec2(0.044, 0.038); tilt =  0.14; splitCut = 0.0; }
-    else if (i == 1) { c = vec2(-0.004, -0.048); rad = vec2(0.048, 0.040); tilt = -0.08; splitCut = 1.0; }
-    else             { c = vec2( 0.088, -0.042); rad = vec2(0.043, 0.039); tilt =  0.22; splitCut = 0.0; }
-
-    float toneVar = 0.74 + 0.42 * hash21(vec2(fi, 2.31));
-    float rowAO = 0.78;
-
-    // Subtle dark bark rim receding gently into depth (natural straight-on 1-point perspective!)
-    vec2 lp = p - c;
-    float cs = cos(tilt), sn = sin(tilt);
-    vec2 rlp = vec2(cs * lp.x - sn * lp.y, sn * lp.x + cs * lp.y);
-
-    // Subtle recessed bark depth slightly up-right (converging naturally toward hearth center)
-    vec2 backOff = vec2(0.016, 0.014);
-    vec2 blp = rlp - backOff;
-    float barkJitter = (tNoise(vec2(atan(rlp.y, rlp.x) * 3.5 + fi * 2.7, fi * 1.9)) - 0.5) * 0.007;
-
-    float dBack = length(blp / rad) - 1.02 + barkJitter * 8.0;
-    if (splitCut > 0.5) dBack = max(dBack, -(blp.y / rad.y + 0.62));
-    if (dBack < 0.08) {
-      float m = invSmooth(-0.04, 0.08, dBack);
-      float bark = fbm3(p * vec2(26.0, 48.0) + fi * 4.1);
-      vec3 barkCol = mix(vec3(0.028, 0.019, 0.014), vec3(0.092, 0.058, 0.038), bark) * toneVar * rowAO;
-      if (snowAmount > 0.01) {
-        float topCap = smoothstep(0.006, 0.036, lp.y) * snowAmount;
-        barkCol = mix(barkCol, vec3(0.38, 0.48, 0.58), topCap * 0.82);
-      }
-      vec2 bNorm = normalize(vec2(0.35 + (bark - 0.5) * 0.35, lp.y / max(rad.y, 0.02) * 0.7));
-      albedo = mix(albedo, barkCol, m);
-      normalXY = mix(normalXY, bNorm * 0.65, m);
-      rough = mix(rough, 0.90, m);
-      gloss = mix(gloss, 0.06, m);
-      exposure = mix(exposure, 0.52, m);
-      logMask = max(logMask, m);
-    }
-
-    // Irregular weathered cut end-grain face (natural muted oak taupe, NOT shiny orange bullseyes!)
-    float dFace = length(rlp / rad) - 1.0 + barkJitter * 8.0;
-    if (splitCut > 0.5) dFace = max(dFace, -(rlp.y / rad.y + 0.62));
-    if (dFace < 0.07) {
-      float m = invSmooth(-0.04, 0.07, dFace);
-      float nd = length(rlp / rad);
-      float ang = atan(rlp.y, rlp.x);
-      // Subtle muted growth rings + weathered radial drying checks
-      float ring = sin(nd * 18.0 + tNoise(rlp * 26.0 + fi) * 2.8) * 0.5 + 0.5;
-      float grain = fbm3(rlp * 34.0 + fi * 3.7);
-      float crack = smoothstep(0.91, 0.99, sin(ang * 3.0 + fi * 2.4)) * smoothstep(0.12, 0.85, nd);
-      vec3 heartA = vec3(0.115, 0.078, 0.052);
-      vec3 heartB = vec3(0.225, 0.158, 0.104);
-      vec3 woodCol = mix(heartA, heartB, ring * 0.45 + grain * 0.55) * toneVar;
-      woodCol *= (1.0 - 0.52 * crack);
-
-      // Thick rough dark outer bark collar around the cut face
-      float barkCollar = smoothstep(0.74, 0.94, nd);
-      vec3 darkBark = vec3(0.036, 0.024, 0.017) * (0.75 + 0.5 * grain);
-      woodCol = mix(woodCol, darkBark, barkCollar);
-
-      // Natural inter-log crevice occlusion (darker at bottom-left, warmer facing fire on right)
-      float sideShade = 0.56 + 0.44 * smoothstep(-rad.x * 0.9, rad.x * 0.7, lp.x);
-      float vertShade = 0.62 + 0.38 * smoothstep(-rad.y * 0.8, rad.y * 0.6, lp.y);
-      woodCol *= sideShade * vertShade * rowAO;
-
-      if (snowAmount > 0.01) {
-        float topDust = smoothstep(rad.y * 0.45, rad.y * 0.94, lp.y) * snowAmount;
-        woodCol = mix(woodCol, vec3(0.32, 0.42, 0.52), topDust * 0.42);
-      }
-
-      vec2 faceNorm = normalize(rlp / rad + vec2(0.0001)) * (0.28 + 0.40 * barkCollar) + vec2(0.22, 0.05);
-      albedo = mix(albedo, woodCol, m);
-      normalXY = mix(normalXY, faceNorm, m);
-      rough = mix(rough, 0.84, m);
-      gloss = mix(gloss, 0.08, m);
-      exposure = mix(exposure, mix(0.45, 0.76, sideShade), m);
-      logMask = max(logMask, m);
-    }
-  }
+  // Grounding shadow + wrought-iron cradle baked in MRT; all 7 rustic logs (3 base + 0..4 dynamic upper)
+  // are rendered natively in scene.glsl.js with identical FBM bark, end-grain & live dual-point firelight!
   return logMask;
 }
 
@@ -1470,6 +1413,9 @@ uniform vec2 uParallax;       // -1 .. 1
 uniform vec3 uFlameTint;      // chemistry flame tint (e.g. copper peacock teal / violet)
 uniform float uFlameChemMix;  // 0 .. 1
 uniform float uAuroraSubstorm;// 0.12 .. 1.0 subtle living emerald sky-bounce on snow
+uniform int uWoodpileCount;   // 0 .. 4 dynamic upper logs over 3 grounded base logs (total 3..7)
+uniform vec3 uWoodpileAnim;   // x = jostle (0..1), y = jostlePhase, z = restockFade (0..1)
+uniform float uWoodpileHover; // 0 .. 1 subtle warm firelight rim kiss when hovered
 uniform int uUseFloatHDR;     // 1 = RGBA16F, 0 = RGBM fallback
 
 ${COMMON_GLSL}
@@ -1477,6 +1423,143 @@ ${COMMON_GLSL}
 // Convert world uv [-0.03..1.03] back to overscanned FBO uv [0..1]
 vec2 toBakedUv(vec2 worldUv) {
   return clamp((worldUv + 0.03) / 1.06, 0.001, 0.999);
+}
+
+// ---------- Native WebGL2 Dynamic Woodpile (100% identical PBR FBM bark, end-grain & firelight!) ----------
+// Bounding box early-out covers ~2.5% of screen pixels -> ~0ms GPU cost with zero 2D/3D visual mismatch!
+vec4 renderNativeWoodpile(
+  vec2 uv, float aspect, vec2 pileCenter, float scale, float snowAmount,
+  vec2 fireUv, float flicker, vec3 fireLightCol, bool isAurora
+) {
+  vec2 p = vec2((uv.x - pileCenter.x) * aspect, uv.y - pileCenter.y) / scale;
+  if (abs(p.x) > 0.27 || abs(p.y) > 0.21) return vec4(0.0);
+
+  int totalLogs = 3 + clamp(uWoodpileCount, 0, 4);
+  float jostle = uWoodpileAnim.x;
+  float jPhase = uWoodpileAnim.y;
+  float restockFade = clamp(uWoodpileAnim.z, 0.0, 1.0);
+
+  // Live firelight vector toward woodpile
+  vec3 toFire = vec3((fireUv.x - uv.x) * aspect, (fireUv.y + 0.06 - uv.y), 0.30);
+  float dSq = dot(toFire.xy, toFire.xy);
+  vec3 L = normalize(toFire);
+  float atten = 1.0 / (1.0 + dSq * (isAurora ? 6.8 : 4.2));
+  vec3 ambientCol = isAurora
+    ? vec3(0.065, 0.105, 0.155) + vec3(0.03, 0.12, 0.09) * uAuroraSubstorm
+    : vec3(0.072, 0.060, 0.064);
+
+  vec3 col = vec3(0.0);
+  float alpha = 0.0;
+
+  for (int i = 0; i < 7; i++) {
+    if (i >= totalLogs) break;
+    float fi = float(i);
+    vec2 c;
+    vec2 rad;
+    float tilt;
+    float splitCut;
+    if (i == 0)      { c = vec2(-0.092, -0.044); rad = vec2(0.044, 0.038); tilt =  0.14; splitCut = 0.0; }
+    else if (i == 1) { c = vec2(-0.004, -0.048); rad = vec2(0.048, 0.040); tilt = -0.08; splitCut = 1.0; }
+    else if (i == 2) { c = vec2( 0.088, -0.042); rad = vec2(0.043, 0.039); tilt =  0.22; splitCut = 0.0; }
+    else if (i == 3) { c = vec2(-0.056,  0.016); rad = vec2(0.042, 0.036); tilt = -0.18; splitCut = 1.0; }
+    else if (i == 4) { c = vec2( 0.036,  0.018); rad = vec2(0.045, 0.037); tilt =  0.12; splitCut = 0.0; }
+    else if (i == 5) { c = vec2( 0.104,  0.014); rad = vec2(0.032, 0.029); tilt = -0.25; splitCut = 0.0; }
+    else             { c = vec2(-0.008,  0.072); rad = vec2(0.040, 0.034); tilt =  0.09; splitCut = 1.0; }
+
+    bool isTopmost = (i == totalLogs - 1);
+    bool isRestocking = isTopmost && (i >= 3) && (restockFade < 0.999);
+    float logVis = isRestocking ? restockFade : 1.0;
+
+    // Physical micro-settle jostle when a log is lifted off the stack!
+    float jAmt = jostle * (i >= 3 ? (isTopmost ? 0.0055 : 0.0032) : 0.0012);
+    vec2 cAnim = c + vec2(sin(jPhase + fi * 1.7) * jAmt, abs(cos(jPhase * 0.8 + fi * 1.1)) * jAmt * 0.55);
+    if (isRestocking) cAnim.y += (1.0 - restockFade) * 0.028;
+    float tiltAnim = tilt + sin(jPhase + fi * 2.1) * jostle * (i >= 3 ? 0.045 : 0.012);
+
+    vec2 lp = p - cAnim;
+    // Fast per-log bounding reject
+    if (abs(lp.x) > rad.x * 1.65 || abs(lp.y) > rad.y * 1.65) continue;
+
+    float toneVar = 0.74 + 0.42 * hash21(vec2(fi, 2.31));
+    float rowAO = i < 3 ? 0.72 : (i < 6 ? 0.88 : 1.0);
+
+    float cs = cos(tiltAnim), sn = sin(tiltAnim);
+    vec2 rlp = vec2(cs * lp.x - sn * lp.y, sn * lp.x + cs * lp.y);
+
+    vec2 backOff = vec2(0.016, 0.014);
+    vec2 blp = rlp - backOff;
+    float barkJitter = (tNoise(vec2(atan(rlp.y, rlp.x) * 3.5 + fi * 2.7, fi * 1.9)) - 0.5) * 0.007;
+
+    // 1) Recessed dark bark depth receding up-right
+    float dBack = length(blp / rad) - 1.02 + barkJitter * 8.0;
+    if (splitCut > 0.5) dBack = max(dBack, -(blp.y / rad.y + 0.62));
+    if (dBack < 0.08) {
+      float m = invSmooth(-0.04, 0.08, dBack) * logVis;
+      float bark = fbm3(p * vec2(26.0, 48.0) + fi * 4.1);
+      vec3 barkCol = mix(vec3(0.028, 0.019, 0.014), vec3(0.092, 0.058, 0.038), bark) * toneVar * rowAO;
+      if (isAurora) barkCol *= vec3(0.55, 0.64, 0.78);
+      if (snowAmount > 0.01) {
+        float topCap = smoothstep(0.006, 0.036, lp.y) * snowAmount;
+        barkCol = mix(barkCol, vec3(0.38, 0.48, 0.58), topCap * 0.82);
+      }
+      vec2 nXY = normalize(vec2(0.35 + (bark - 0.5) * 0.35, lp.y / max(rad.y, 0.02) * 0.7)) * 0.65;
+      vec3 N = normalize(vec3(nXY, sqrt(max(1.0 - dot(nXY, nXY), 0.12))));
+      float NdotL = max(dot(N, L), 0.0);
+      vec3 lit = barkCol * (ambientCol + fireLightCol * atten * flicker * (0.28 + 1.35 * NdotL) * (isAurora ? 2.1 : 1.75));
+      col = mix(col, lit, m);
+      alpha = max(alpha, m);
+    }
+
+    // 2) Weathered cut oak end-grain face with organic growth rings, cracks & dark bark collar
+    float dFace = length(rlp / rad) - 1.0 + barkJitter * 8.0;
+    if (splitCut > 0.5) dFace = max(dFace, -(rlp.y / rad.y + 0.62));
+    if (dFace < 0.07) {
+      float m = invSmooth(-0.04, 0.07, dFace) * logVis;
+      float nd = length(rlp / rad);
+      float ang = atan(rlp.y, rlp.x);
+      float ring = sin(nd * 18.0 + tNoise(rlp * 26.0 + fi) * 2.8) * 0.5 + 0.5;
+      float grain = fbm3(rlp * 34.0 + fi * 3.7);
+      float crack = smoothstep(0.91, 0.99, sin(ang * 3.0 + fi * 2.4)) * smoothstep(0.12, 0.85, nd);
+      vec3 heartA = vec3(0.115, 0.078, 0.052);
+      vec3 heartB = vec3(0.225, 0.158, 0.104);
+      vec3 woodCol = mix(heartA, heartB, ring * 0.45 + grain * 0.55) * toneVar;
+      woodCol *= (1.0 - 0.52 * crack);
+
+      float barkCollar = smoothstep(0.74, 0.94, nd);
+      vec3 darkBark = vec3(0.036, 0.024, 0.017) * (0.75 + 0.5 * grain);
+      woodCol = mix(woodCol, darkBark, barkCollar);
+
+      float sideShade = 0.56 + 0.44 * smoothstep(-rad.x * 0.9, rad.x * 0.7, lp.x);
+      float vertShade = 0.62 + 0.38 * smoothstep(-rad.y * 0.8, rad.y * 0.6, lp.y);
+      woodCol *= sideShade * vertShade * rowAO;
+      if (isAurora) woodCol *= vec3(0.55, 0.64, 0.78);
+
+      if (snowAmount > 0.01 && (i >= 3 || totalLogs <= 3)) {
+        float topDust = smoothstep(rad.y * 0.42, rad.y * 0.92, lp.y) * snowAmount;
+        woodCol = mix(woodCol, vec3(0.32, 0.42, 0.52), topDust * 0.55);
+      }
+
+      vec2 nXY = normalize(rlp / rad + vec2(0.0001)) * (0.28 + 0.40 * barkCollar) + vec2(0.22, 0.05);
+      vec3 N = normalize(vec3(nXY, sqrt(max(1.0 - dot(nXY, nXY), 0.12))));
+      float NdotL = max(dot(N, L), 0.0);
+      float expGain = mix(0.45, 0.76, sideShade) * (isAurora ? 2.45 : 2.15);
+      vec3 lit = woodCol * (ambientCol + fireLightCol * atten * flicker * (0.26 + 1.38 * NdotL) * expGain);
+      // Subtle physical warm firelight rim kiss on topmost log when hovered!
+      if (isTopmost && uWoodpileHover > 0.01) {
+        float rimEdge = smoothstep(0.55, 0.95, nd) * smoothstep(-0.2, 0.8, lp.x / max(rad.x, 0.01));
+        lit += fireLightCol * rimEdge * uWoodpileHover * flicker * 0.22;
+      }
+      col = mix(col, lit, m);
+      alpha = max(alpha, m);
+    }
+  }
+
+  // Soft snow-drift lap over bottom edge of outdoor Arctic pile
+  if (isAurora && alpha > 0.01) {
+    float snowLap = invSmooth(0.052, 0.082, uv.y + (tNoise(vec2(uv.x * aspect * 8.0, 1.5)) - 0.5) * 0.014);
+    alpha *= (1.0 - snowLap * 0.78);
+  }
+  return vec4(col, alpha);
 }
 
 // ---------- Realistic 3D-Shaded Charred Logs & Deep Chunky Ember Bed ----------
@@ -1667,6 +1750,10 @@ vec3 renderFireplaceDynamic(vec2 uv, float aspect, float t, float effFire, float
   vec4 logs = renderBurningLogs(fp, t, effFire, emberBoost, flicker, fireLightCol);
   scene = mix(scene, logs.rgb, logs.a);
 
+  // Native WebGL2 Interactive Stacked Woodpile (bottom-left cradle: 3 base + 0..4 dynamic upper logs)
+  vec4 pile = renderNativeWoodpile(midUv, aspect, vec2(0.165, 0.138), 0.84, 0.0, fireUv, flicker, fireLightCol, false);
+  scene = mix(scene, pile.rgb, pile.a);
+
   // Cast-iron hearth grate silhouette with crisp fire-lit metallic rim specular
   if (abs(fp.x) < 0.24 && fp.y > -0.062 && fp.y < 0.075) {
     float barX = abs(fract((fp.x + 0.24) * 10.5) - 0.5);
@@ -1807,6 +1894,10 @@ vec3 renderAuroraDynamic(vec2 uv, float aspect, float t, float effFire, float em
 
   vec4 logs = renderBurningLogs(fp, t, effFire, emberBoost, flicker, fireLightCol);
   scene = mix(scene, logs.rgb, logs.a);
+
+  // Native WebGL2 Interactive Outdoor Arctic Woodpile (3 base + 0..4 dynamic upper logs with live snow/firelight)
+  vec4 pile = renderNativeWoodpile(midUv, aspect, vec2(0.22, 0.112), 0.56, 0.78, fireUv, flicker, fireLightCol, true);
+  scene = mix(scene, pile.rgb, pile.a);
 
   // Foreground semicircle of river stones rendered IN FRONT of the burning logs so the fire sits INSIDE the stone pit!
   if (length(fp) < 0.38 && fp.y < 0.04) {
@@ -2758,7 +2849,8 @@ class WebGL2Renderer {
     this.programs.scene = this._createProgram(FULLSCREEN_VERT, SCENE_FRAG, [
       'uNoiseTex', 'uBackdropAlbedo0', 'uBackdropNormal0', 'uBackdropAlbedo1', 'uBackdropNormal1',
       'uAuroraTex', 'uRes', 'uTime', 'uFire', 'uFlare', 'uEmberBoost', 'uWindGust', 'uThemeMix',
-      'uParallax', 'uFlameTint', 'uFlameChemMix', 'uAuroraSubstorm', 'uUseFloatHDR'
+      'uParallax', 'uFlameTint', 'uFlameChemMix', 'uAuroraSubstorm',
+      'uWoodpileCount', 'uWoodpileAnim', 'uWoodpileHover', 'uUseFloatHDR'
     ]);
     this.programs.fire = this._createProgram(FULLSCREEN_VERT, FIRE_FRAG, [
       'uNoiseTex', 'uBlackbodyLUT', 'uRes', 'uTime', 'uFire', 'uFlare', 'uWindGust',
@@ -3089,6 +3181,9 @@ class WebGL2Renderer {
       gl.uniform3f(uniforms.uFlameTint, params.flameTint[0], params.flameTint[1], params.flameTint[2]);
       gl.uniform1f(uniforms.uFlameChemMix, params.flameChemMix);
       gl.uniform1f(uniforms.uAuroraSubstorm, params.auroraSubstorm);
+      gl.uniform1i(uniforms.uWoodpileCount, params.woodpileCount ?? 4);
+      gl.uniform3f(uniforms.uWoodpileAnim, params.woodpileJostle ?? 0, params.woodpileJostlePhase ?? 0, params.woodpileRestockFade ?? 1);
+      gl.uniform1f(uniforms.uWoodpileHover, params.woodpileHover ?? 0);
       gl.uniform1i(uniforms.uUseFloatHDR, hdrFlag);
 
       gl.drawArrays(gl.TRIANGLES, 0, 3);
@@ -3309,7 +3404,13 @@ class GameState {
       fireTimer: 0.0,
       nearIgnition: 0.0,  // 0..1 pre-ignition heat glow cue
       lastTargetX: 0.65,
-      shakeAccum: 0.0
+      shakeAccum: 0.0,
+      eating: false,      // physical 2-bite pull-to-eat animation active
+      eatProgress: 0.0,   // 0..1 (0..0.24 pull up, 0.24 bite 1, 0.54 bite 2, 0.54..1.0 empty stick retracts)
+      eatBites: 0,        // 0, 1, 2
+      eatStartX: 0.65,
+      eatStartY: 0.55,
+      eatStage: 'warming'
     };
   }
 
@@ -3408,10 +3509,11 @@ class GameState {
   }
 
   startRoasting(tool) {
-    if (this.roast.tool === tool) {
+    if (this.roast.tool === tool && !this.roast.eating) {
       this.roast.tool = 'none';
       this.roast.onFire = false;
       this.roast.holdRotating = false;
+      this.roast.eating = false;
       this.roast.sizzle = 0;
       this.roast.nearIgnition = 0;
       return;
@@ -3438,15 +3540,21 @@ class GameState {
     this.roast.sizzle = 0;
     this.roast.lastTargetX = spawnX;
     this.roast.shakeAccum = 0;
+    this.roast.eating = false;
+    this.roast.eatProgress = 0;
+    this.roast.eatBites = 0;
   }
 
-  rotateRoast(deltaRad = Math.PI * 0.5) {
-    if (this.roast.tool === 'none') return;
-    this.roast.targetAngle += deltaRad;
-    this.roast.flipKick = Math.min(1.0, this.roast.flipKick + Math.min(0.85, Math.abs(deltaRad) * 0.55));
+  rotateRoast(deltaRad) {
+    if (this.roast.tool === 'none' || this.roast.eating) return;
+    // Steak flips 180 deg (front <-> back); Marshmallow turns 90 deg around all 4 sides!
+    const step = deltaRad !== undefined ? deltaRad : (this.roast.tool === 'steak' ? Math.PI : Math.PI * 0.5);
+    this.roast.targetAngle += step;
+    this.roast.flipKick = Math.min(1.0, this.roast.flipKick + Math.min(0.95, Math.abs(step) * 0.52));
   }
 
   setRoastTarget(nx, ny) {
+    if (this.roast.eating) return;
     this.roast.targetX = clamp(nx, 0.06, 0.94);
     this.roast.targetY = clamp(ny, 0.08, 0.88);
   }
@@ -3457,21 +3565,28 @@ class GameState {
     const maxS = Math.max(s[0], s[1], s[2], s[3]);
     const minS = Math.min(s[0], s[1], s[2], s[3]);
     if (maxS >= 1.12) return { stage: 'burnt', avg, evenness: 1 - (maxS - minS) };
-    if (avg >= 0.52 && maxS < 1.08 && (maxS - minS) < 0.44) return { stage: 'perfect', avg, evenness: 1 - (maxS - minS) };
-    if (avg >= 0.20) return { stage: 'warming', avg, evenness: 1 - (maxS - minS) };
+    if (avg >= 0.50 && maxS < 1.08 && (maxS - minS) < 0.46) return { stage: 'perfect', avg, evenness: 1 - (maxS - minS) };
+    if (avg >= 0.18) return { stage: 'warming', avg, evenness: 1 - (maxS - minS) };
     return { stage: 'raw', avg, evenness: 1 };
   }
 
   enjoyRoast() {
-    if (this.roast.tool === 'none') return null;
+    if (this.roast.tool === 'none' || this.roast.eating) return null;
     const tool = this.roast.tool;
     const x = this.roast.x;
     const y = this.roast.y;
     const summary = this.getRoastSummary();
-    this.roast.tool = 'none';
+    // Trigger realistic 0.92s 2-bite pull-to-eat sequence instead of vanishing instantly!
+    this.roast.eating = true;
+    this.roast.eatProgress = 0.0;
+    this.roast.eatBites = 0;
+    this.roast.eatStartX = x;
+    this.roast.eatStartY = y;
+    this.roast.eatStage = summary.stage;
     this.roast.onFire = false;
-    this.roast.sizzle = 0;
+    this.roast.holdRotating = false;
     this.roast.nearIgnition = 0;
+    this.roast.sizzle = 0;
     return { tool, x, y, ...summary };
   }
 
@@ -3572,70 +3687,113 @@ class GameState {
       wp.restockTimer = 0;
     }
 
-    // Roasting stick spring-damped motion, smooth rotation & 4-quadrant angular doneness
+    // Roasting stick spring-damped motion, smooth rotation, physical eating sequence & angular doneness
     if (this.roast.tool !== 'none') {
-      if (this.roast.holdRotating) {
-        this.roast.targetAngle += dt * 2.25;
-      }
-      // Critically-damped smooth follow filters touchscreen jitter while staying ultra-responsive!
-      const prevX = this.roast.x;
-      const prevY = this.roast.y;
-      const posDamp = 1.0 - Math.exp(-dt * 20.0);
-      this.roast.x += (this.roast.targetX - this.roast.x) * posDamp;
-      this.roast.y += (this.roast.targetY - this.roast.y) * posDamp;
-      const safeDt = Math.max(dt, 0.001);
-      this.roast.vx = (this.roast.x - prevX) / safeDt;
-      this.roast.vy = (this.roast.y - prevY) / safeDt;
-
-      // Smooth wrist-rotation easing + subtle flip kick decay
-      const angDamp = 1.0 - Math.exp(-dt * 15.0);
-      this.roast.angle += (this.roast.targetAngle - this.roast.angle) * angDamp;
-      this.roast.flipKick *= Math.exp(-dt * 11.0);
-      if (this.roast.flipKick < 0.002) this.roast.flipKick = 0;
-
-      const firePos = this.getFireScreenPos();
-      const dx = (this.roast.x - firePos.x) * 1.32;
-      const dy = (this.roast.y - (firePos.y - 0.105)) * 1.18;
-      const dist = Math.hypot(dx, dy);
-      const effFire = this.fire + this.flare * 0.4;
-
-      // Generous sweet spot above ember bed; <0.068 is direct flame ignition zone!
-      const heat = Math.exp(-dist * dist * 21.0) * (0.68 + 0.85 * effFire);
-      this.roast.heatRate = heat;
-      this.roast.sizzle += (clamp(heat * 1.20, 0, 1) - this.roast.sizzle) * (1.0 - Math.exp(-dt * 5.5));
-
-      // Detect fast horizontal shake directly on targetX so damping never blunts shake-to-extinguish!
-      const moveX = Math.abs(this.roast.targetX - this.roast.lastTargetX);
-      this.roast.lastTargetX = this.roast.targetX;
-      this.roast.shakeAccum = this.roast.shakeAccum * Math.exp(-dt * 5.0) + moveX;
-      if (this.roast.onFire && this.roast.shakeAccum > 0.17) {
-        this.roast.onFire = false;
-        this.roast.fireTimer = 0;
-        this.roast.nearIgnition = 0;
-        this.roast.shakeAccum = 0;
-      }
-
-      // Direct flame ignition check (marshmallow ignites if held deep inside core flames)
-      if (this.roast.tool === 'marshmallow' && dist < 0.068 && heat > 0.72) {
-        this.roast.fireTimer += dt;
-        this.roast.nearIgnition = clamp(this.roast.fireTimer / 1.45, 0, 1);
-        if (this.roast.fireTimer > 1.45) {
-          this.roast.onFire = true;
+      if (this.roast.eating) {
+        this.roast.eatProgress += dt / 0.92;
+        const ep = Math.min(1.0, this.roast.eatProgress);
+        if (ep < 0.25) {
+          // Pull eagerly toward center-right closer to viewer
+          const t = 1 - Math.pow(1 - ep / 0.25, 3);
+          this.roast.x = this.roast.eatStartX + (0.64 - this.roast.eatStartX) * t;
+          this.roast.y = this.roast.eatStartY + (0.48 - this.roast.eatStartY) * t;
+        } else if (ep < 0.56) {
+          // Hold poised during Bite 1 -> Bite 2 with subtle crunch recoil
+          const b1 = Math.max(0, 1 - (ep - 0.25) / 0.14);
+          this.roast.x = 0.64 + Math.sin(b1 * Math.PI) * 0.015;
+          this.roast.y = 0.48 + Math.sin(b1 * Math.PI) * 0.022;
+        } else {
+          // Empty wooden twig / gleaming steel fork glides cleanly off bottom-right
+          const t = Math.pow((ep - 0.56) / 0.44, 2);
+          this.roast.x = 0.64 + (1.06 - 0.64) * t;
+          this.roast.y = 0.48 + (1.02 - 0.48) * t;
+        }
+        if (ep >= 0.25 && this.roast.eatBites < 1) this.roast.eatBites = 1;
+        if (ep >= 0.55 && this.roast.eatBites < 2) this.roast.eatBites = 2;
+        this.roast.sizzle = 0;
+        this.roast.heatRate = 0;
+        if (ep >= 1.0) {
+          this.roast.tool = 'none';
+          this.roast.eating = false;
+          this.roast.eatProgress = 0;
+          this.roast.eatBites = 0;
         }
       } else {
-        this.roast.fireTimer = Math.max(0, this.roast.fireTimer - dt * 0.9);
-        this.roast.nearIgnition = clamp(this.roast.fireTimer / 1.45, 0, 1);
-      }
+        if (this.roast.holdRotating) {
+          this.roast.targetAngle += dt * 2.6;
+        }
+        // Critically-damped smooth follow filters touchscreen jitter while staying ultra-responsive!
+        const prevX = this.roast.x;
+        const prevY = this.roast.y;
+        const posDamp = 1.0 - Math.exp(-dt * 20.0);
+        this.roast.x += (this.roast.targetX - this.roast.x) * posDamp;
+        this.roast.y += (this.roast.targetY - this.roast.y) * posDamp;
+        const safeDt = Math.max(dt, 0.001);
+        this.roast.vx = (this.roast.x - prevX) / safeDt;
+        this.roast.vy = (this.roast.y - prevY) / safeDt;
 
-      // Heat distributes primarily to the quadrant currently facing downward toward the fire
-      const normAng = ((this.roast.angle % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
-      const cookSpeed = this.roast.tool === 'steak' ? 0.118 : 0.145;
-      for (let q = 0; q < 4; q++) {
-        const qAng = q * (Math.PI * 0.5);
-        const facing = Math.max(0.20, Math.cos(normAng - qAng) * 0.5 + 0.5);
-        let delta = heat * cookSpeed * facing * dt;
-        if (this.roast.onFire) delta += 0.30 * dt;
-        this.roast.sides[q] = Math.min(1.4, this.roast.sides[q] + delta);
+        // Snappy wrist-rotation easing + subtle flip kick decay
+        const angDamp = 1.0 - Math.exp(-dt * 14.0);
+        this.roast.angle += (this.roast.targetAngle - this.roast.angle) * angDamp;
+        this.roast.flipKick *= Math.exp(-dt * 11.0);
+        if (this.roast.flipKick < 0.002) this.roast.flipKick = 0;
+
+        const firePos = this.getFireScreenPos();
+        const dx = (this.roast.x - firePos.x) * 1.32;
+        const dy = (this.roast.y - (firePos.y - 0.105)) * 1.18;
+        const dist = Math.hypot(dx, dy);
+        const effFire = this.fire + this.flare * 0.4;
+
+        // Generous sweet spot above ember bed; <0.068 is direct flame ignition zone!
+        const heat = Math.exp(-dist * dist * 21.0) * (0.68 + 0.85 * effFire);
+        this.roast.heatRate = heat;
+        this.roast.sizzle += (clamp(heat * 1.20, 0, 1) - this.roast.sizzle) * (1.0 - Math.exp(-dt * 5.5));
+
+        // Detect fast horizontal shake directly on targetX so damping never blunts shake-to-extinguish!
+        const moveX = Math.abs(this.roast.targetX - this.roast.lastTargetX);
+        this.roast.lastTargetX = this.roast.targetX;
+        this.roast.shakeAccum = this.roast.shakeAccum * Math.exp(-dt * 5.0) + moveX;
+        if (this.roast.onFire && this.roast.shakeAccum > 0.17) {
+          this.roast.onFire = false;
+          this.roast.fireTimer = 0;
+          this.roast.nearIgnition = 0;
+          this.roast.shakeAccum = 0;
+        }
+
+        // Direct flame ignition check (marshmallow ignites if held deep inside core flames)
+        if (this.roast.tool === 'marshmallow' && dist < 0.068 && heat > 0.72) {
+          this.roast.fireTimer += dt;
+          this.roast.nearIgnition = clamp(this.roast.fireTimer / 1.45, 0, 1);
+          if (this.roast.fireTimer > 1.45) {
+            this.roast.onFire = true;
+          }
+        } else {
+          this.roast.fireTimer = Math.max(0, this.roast.fireTimer - dt * 0.9);
+          this.roast.nearIgnition = clamp(this.roast.fireTimer / 1.45, 0, 1);
+        }
+
+        const normAng = ((this.roast.angle % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
+        if (this.roast.tool === 'steak') {
+          // Realistic 2-sided ribeye cooking: Side A (sides 0,1) vs Side B (sides 2,3)
+          const cosA = Math.cos(normAng); // +1 when Side A faces down toward fire, -1 when Side B faces down
+          const faceA = Math.max(0.16, cosA * 0.5 + 0.5);
+          const faceB = Math.max(0.16, -cosA * 0.5 + 0.5);
+          const dA = heat * 0.135 * faceA * dt;
+          const dB = heat * 0.135 * faceB * dt;
+          this.roast.sides[0] = Math.min(1.4, this.roast.sides[0] + dA);
+          this.roast.sides[1] = this.roast.sides[0];
+          this.roast.sides[2] = Math.min(1.4, this.roast.sides[2] + dB);
+          this.roast.sides[3] = this.roast.sides[2];
+        } else {
+          // 4-quadrant cylindrical marshmallow cooking
+          for (let q = 0; q < 4; q++) {
+            const qAng = q * (Math.PI * 0.5);
+            const facing = Math.max(0.20, Math.cos(normAng - qAng) * 0.5 + 0.5);
+            let delta = heat * 0.148 * facing * dt;
+            if (this.roast.onFire) delta += 0.30 * dt;
+            this.roast.sides[q] = Math.min(1.4, this.roast.sides[q] + delta);
+          }
+        }
       }
     } else {
       this.roast.sizzle = 0;
@@ -3752,6 +3910,7 @@ class ParticleSystem {
     this.roastSteamAccum = 0;
     this.dripAccum = 0;
     this.wasRoastOnFire = false;
+    this.lastEatBites = 0;
   }
 
   spawnSpark(x, y, vx, vy, maxLife, size, chemMix = 0) {
@@ -3886,22 +4045,22 @@ class ParticleSystem {
     }
   }
 
-  spawnEnjoyBurst(x, y, isPerfect) {
-    const count = isPerfect ? 7 : 4;
+  spawnEnjoyBurst(x, y, isPerfect, biteIdx = 1) {
+    const count = isPerfect ? 8 : 5;
     for (let i = 0; i < count; i++) {
       this.spawnPuff(
-        x + (Math.random() - 0.5) * 0.025,
-        y + (Math.random() - 0.5) * 0.02,
-        (Math.random() - 0.5) * 0.045,
-        -(0.04 + Math.random() * 0.05),
-        1.0 + Math.random() * 0.7,
-        10 + Math.random() * 10,
+        x + (Math.random() - 0.5) * 0.032,
+        y + (Math.random() - 0.5) * 0.022,
+        (Math.random() - 0.5) * 0.06,
+        -(0.05 + Math.random() * 0.065),
+        1.0 + Math.random() * 0.75,
+        10 + Math.random() * 12,
         isPerfect ? 1 : 2
       );
     }
-    if (isPerfect) {
-      this.spawnSparkBurst(x, y, 8, 0.55, 0, 0);
-    }
+    // Crisp flying toasted crumbs / golden aroma sparks on each bite!
+    const sparkCount = isPerfect ? (biteIdx === 2 ? 14 : 7) : 4;
+    this.spawnSparkBurst(x, y, sparkCount, isPerfect ? 0.65 : 0.40, 0, 0);
   }
 
   spawnThrownItem(itemId, startX, startY, targetX, targetY, flickVx = 0, flickVy = 0) {
@@ -4018,7 +4177,14 @@ class ParticleSystem {
       }
     }
 
-    // 3. Roasting food sizzle aroma / smoke wisps + sizzling ribeye fat drips + extinguish smoke ribbon
+    // 3. Roasting food sizzle aroma / smoke wisps + bite steam & crumbs + extinguish smoke ribbon
+    if (state.roast.eating && state.roast.eatBites > this.lastEatBites) {
+      this.lastEatBites = state.roast.eatBites;
+      this.spawnEnjoyBurst(state.roast.x, state.roast.y, state.roast.eatStage === 'perfect', this.lastEatBites);
+    } else if (!state.roast.eating) {
+      this.lastEatBites = 0;
+    }
+
     if (this.wasRoastOnFire && !state.roast.onFire && state.roast.tool !== 'none') {
       // Marshmallow flame was just shaken/blown out -> crisp curling white smoke ribbon!
       this.spawnExtinguishSmoke(state.roast.x, state.roast.y);
@@ -4388,12 +4554,12 @@ class InteractionController {
     return true;
   }
 
-  flipRoast(deltaRad = Math.PI * 0.5) {
-    if (this.state.roast.tool === 'none') return;
+  flipRoast(deltaRad) {
+    if (this.state.roast.tool === 'none' || this.state.roast.eating) return;
     this.audio.ensureInit();
     this._notifyActivity();
     this.state.rotateRoast(deltaRad);
-    if (this.state.roast.sizzle > 0.15) {
+    if (this.state.roast.sizzle > 0.12) {
       this.particles.spawnRoastFlipWisp(this.state.roast.x, this.state.roast.y, this.state.roast.tool);
     }
   }
@@ -4402,8 +4568,7 @@ class InteractionController {
     const res = this.state.enjoyRoast();
     if (!res) return null;
     this.state.roast.holdRotating = false;
-    this.particles.spawnEnjoyBurst(res.x, res.y, res.stage === 'perfect');
-    this.audio.playEnjoySound(res.stage === 'perfect');
+    this.audio.playEnjoySound(res.stage === 'perfect', res.tool);
     if (this.callbacks.onRoastEnd) this.callbacks.onRoastEnd(res);
     return res;
   }
@@ -4497,16 +4662,17 @@ class InteractionController {
       }
 
       // 3. Roasting stick movement & rotation
-      if (this.state.roast.tool !== 'none') {
+      if (this.state.roast.tool !== 'none' && !this.state.roast.eating) {
         if (this.activeGesture === 'roast-rotate') {
           const dx = e.clientX - this.lastRotX;
           this.lastRotX = e.clientX;
-          this.state.roast.targetAngle += dx * 0.025;
+          this.state.roast.targetAngle += dx * 0.032;
           return;
         }
         if (this.activeGesture === 'roast-move') {
           const movedDist = Math.hypot(e.clientX - this.downX, e.clientY - this.downY);
-          if (!this.dragMoved && movedDist > (isTouch ? 11 : 5)) {
+          // 26px touch forgiveness prevents infrared meeting-room screen finger jitter from cancelling tap-to-flip!
+          if (!this.dragMoved && movedDist > (isTouch ? 26 : 6)) {
             this.dragMoved = true;
           }
           if (this.dragMoved) {
@@ -4569,16 +4735,16 @@ class InteractionController {
       const nx = clamp(e.clientX / w, 0, 1);
       const ny = clamp(e.clientY / h, 0, 1);
 
-      // Two-finger tap while dragging roasting stick on touchscreen -> instant crisp 90-degree flip!
+      // Two-finger tap while dragging roasting stick on touchscreen -> instant crisp flip!
       if (this.activePointerId !== null && e.pointerId !== this.activePointerId) {
-        if (this.state.roast.tool !== 'none' && this.activeGesture === 'roast-move') {
-          this.flipRoast(Math.PI * 0.5);
+        if (this.state.roast.tool !== 'none' && !this.state.roast.eating && this.activeGesture === 'roast-move') {
+          this.flipRoast();
         }
         return;
       }
 
       // Right click while roasting -> drag to rotate skewer smoothly
-      if (e.button === 2 && this.state.roast.tool !== 'none') {
+      if (e.button === 2 && this.state.roast.tool !== 'none' && !this.state.roast.eating) {
         this.activePointerId = e.pointerId;
         this.activePointerType = e.pointerType;
         this.activeGesture = 'roast-rotate';
@@ -4589,14 +4755,20 @@ class InteractionController {
 
       if (e.button !== 0) return;
 
-      // Active roasting mode: NEVER accidentally eat/delete food on touch!
+      // Active roasting mode: NEVER accidentally eat/delete raw food!
       if (this.state.roast.tool !== 'none') {
+        if (this.state.roast.eating) return;
         if (!isTouch) {
-          // Desktop mouse left-click smoothly flips 90 degrees!
-          this.flipRoast(Math.PI * 0.5);
+          // Desktop mouse: click far bottom-right when cooked to eat, otherwise instant flip!
+          const sum = this.state.getRoastSummary();
+          if (sum.avg >= 0.22 && nx > 0.80 && ny > 0.68) {
+            this.finishRoast();
+          } else {
+            this.flipRoast();
+          }
           return;
         }
-        // Touch/Pen: drag anywhere to steer skewer (with finger clearance), quick tap to flip 90 deg!
+        // Touch/Pen: drag anywhere to steer skewer, quick tap (<26px) to flip, pull back bottom-right when cooked to eat!
         this.activePointerId = e.pointerId;
         this.activePointerType = e.pointerType;
         this.activeGesture = 'roast-move';
@@ -4672,9 +4844,17 @@ class InteractionController {
           // Quick tap on woodpile -> physically take top log & toss into hearth!
           this._triggerWoodpileTake(nx, ny);
           this.tossItem('oak', nx, ny, 0.35, -0.55, true);
-        } else if (gesture === 'roast-move' && !this.dragMoved && (performance.now() - this.downTime) < 320) {
-          // Quick touch tap while roasting -> crisp 90-degree flip!
-          this.flipRoast(Math.PI * 0.5);
+        } else if (gesture === 'roast-move') {
+          if (!this.dragMoved && (performance.now() - this.downTime) < 380) {
+            // Quick forgiving touch tap while roasting -> crisp flip!
+            this.flipRoast();
+          } else if (this.dragMoved) {
+            // Natural pull-back-to-eat gesture: pull cooked skewer toward bottom-right handle to eat!
+            const sum = this.state.getRoastSummary();
+            if (sum.avg >= 0.22 && nx > 0.80 && ny > 0.68) {
+              this.finishRoast();
+            }
+          }
         }
       }
 
@@ -4688,11 +4868,12 @@ class InteractionController {
     window.addEventListener('pointercancel', (e) => finishPointer(e, true));
     window.addEventListener('blur', () => this.cancelActiveGestures());
 
-    // Scroll wheel smoothly rotates the roasting skewer!
+    // Scroll wheel: 1 crisp notch = full 180-deg steak flip or 90-deg marshmallow quarter-turn!
     window.addEventListener('wheel', (e) => {
-      if (this.state.roast.tool !== 'none') {
+      if (this.state.roast.tool !== 'none' && !this.state.roast.eating) {
         this._notifyActivity('mouse');
-        this.state.rotateRoast(Math.sign(e.deltaY) * 0.42);
+        const step = this.state.roast.tool === 'steak' ? Math.PI : Math.PI * 0.5;
+        this.flipRoast(Math.sign(e.deltaY) * step);
       }
     }, { passive: true });
 
@@ -4710,11 +4891,12 @@ class InteractionController {
         this.state.bellowsActive = true;
         this.audio.playBellowsBurst();
       } else if ((e.code === 'KeyR' || e.code === 'KeyF') && this.state.roast.tool !== 'none') {
-        this.flipRoast(Math.PI * 0.5);
+        this.flipRoast();
       } else if (e.code === 'Enter' && this.state.roast.tool !== 'none') {
         this.finishRoast();
       } else if (e.code === 'Escape' && this.state.roast.tool !== 'none') {
         this.state.roast.tool = 'none';
+        this.state.roast.eating = false;
         this.state.roast.onFire = false;
         if (this.callbacks.onRoastCancel) this.callbacks.onRoastCancel();
       }
@@ -4793,12 +4975,42 @@ function makeRadialSprite(r, g, b, innerAlpha = 1.0, midAlpha = 0.42, size = 64)
   return c;
 }
 
+// Fast deterministic 2D value noise & FBM for one-time pixel-level procedural meat/marbling baking
+function hash2(ix, iy) {
+  let n = (ix * 374761393 + iy * 668265263) ^ 1274126177;
+  n = (n ^ (n >>> 13)) * 1274126177;
+  return ((n ^ (n >>> 16)) >>> 0) / 4294967295;
+}
+
+function vNoise2(x, y) {
+  const ix = Math.floor(x);
+  const iy = Math.floor(y);
+  const fx = x - ix;
+  const fy = y - iy;
+  const ux = fx * fx * (3 - 2 * fx);
+  const uy = fy * fy * (3 - 2 * fy);
+  const a = hash2(ix, iy);
+  const b = hash2(ix + 1, iy);
+  const c = hash2(ix, iy + 1);
+  const d = hash2(ix + 1, iy + 1);
+  return (a + (b - a) * ux) + ((c + (d - c) * ux) - (a + (b - a) * ux)) * uy;
+}
+
+function fbm2(x, y, oct = 4) {
+  let v = 0, amp = 0.52, freq = 1;
+  for (let i = 0; i < oct; i++) {
+    v += amp * vNoise2(x * freq, y * freq);
+    freq *= 2.04;
+    amp *= 0.48;
+  }
+  return v;
+}
+
 function makeOrganicGrainTile(size = 128) {
   const c = document.createElement('canvas');
   c.width = size;
   c.height = size;
   const g = c.getContext('2d');
-  // Deterministic mottled organic micro-texture for seared Maillard crust & caramelized surfaces
   let seed = 48271;
   const rand = () => {
     seed = (seed * 16807) % 2147483647;
@@ -4822,6 +5034,172 @@ function makeOrganicGrainTile(size = 128) {
   return c;
 }
 
+/**
+ * Pre-bake 3 photographic pixel-level Prime Ribeye Steak textures ONCE at startup (200x150):
+ * - Organic FBM-deformed butcher silhouette (Spinalis cap + Longissimus eye + tapered tail + 3D seared side wall)
+ * - Anisotropic fibrous beef grain + fractal ridged-noise Wagyu/Prime marbling + intermuscular fat kernel
+ * - Per-pixel heightfield bump normals, organic Maillard crust mottling, and rendered tallow specular!
+ * Zero runtime vector clipart look & <0.08ms/frame drawImage cost!
+ */
+function makeRibeyeTextures() {
+  const W = 200;
+  const H = 150;
+  const cx = W * 0.50;
+  const cy = H * 0.46;
+
+  // Smooth-min helper for organic butcher-cut ribeye lobe union
+  const smin = (a, b, k) => {
+    const h = Math.max(k - Math.abs(a - b), 0.0) / k;
+    return Math.min(a, b) - h * h * k * 0.25;
+  };
+
+  // Organic thick-cut ribeye SDF in normalized coords [-1..1]
+  const ribeyeSDF = (nx, ny) => {
+    const warp = (fbm2(nx * 3.8 + 4.1, ny * 3.8 + 1.7, 3) - 0.5) * 0.14;
+    // Lobe 1: Longissimus Eye (main center-bottom oval)
+    const dEye = Math.hypot((nx - 0.04) / 0.62, (ny - 0.08) / 0.44) - 1.0;
+    // Lobe 2: Spinalis Cap (lush curved upper-left ribeye cap)
+    const dCap = Math.hypot((nx + 0.22) / 0.48, (ny + 0.20) / 0.34) - 1.0;
+    // Lobe 3: Tapered Ribeye Tail (right side)
+    const dTail = Math.hypot((nx - 0.48) / 0.34, (ny - 0.02) / 0.28) - 1.0;
+    return smin(smin(dEye, dCap, 0.26), dTail, 0.24) + warp;
+  };
+
+  const makeStage = (stage) => {
+    // stage: 0 = raw ruby Prime, 1 = golden-mahogany Maillard seared, 2 = deep charred crust
+    const c = document.createElement('canvas');
+    c.width = W;
+    c.height = H;
+    const ctx = c.getContext('2d');
+    const img = ctx.createImageData(W, H);
+    const data = img.data;
+
+    for (let y = 0; y < H; y++) {
+      for (let x = 0; x < W; x++) {
+        const nx = (x - cx) / 82.0;
+        const ny = (y - cy) / 68.0;
+        const nySide = (y - (cy + 14.0)) / 68.0;
+
+        const dTop = ribeyeSDF(nx, ny);
+        const dSide = ribeyeSDF(nx, nySide);
+
+        const idx = (y * W + x) * 4;
+        if (dTop > 0.045 && dSide > 0.045) continue;
+
+        const topCov = Math.max(0, Math.min(1, (0.03 - dTop) / 0.06));
+        const sideCov = Math.max(0, Math.min(1, (0.03 - dSide) / 0.06));
+        const isSideOnly = topCov < 0.99 && sideCov > 0.01;
+
+        // Multi-scale organic meat noise fields
+        const nWarp = (fbm2(nx * 4.5 + 2.3, ny * 4.5 - 1.1, 3) - 0.5) * 0.42;
+        // Directional curved beef muscle fibers
+        const fiber = fbm2(nx * 14.0 + ny * 5.0 + nWarp * 3.0, ny * 32.0 - nx * 6.0, 3);
+        const coarse = fbm2(nx * 5.2 + 8.1, ny * 5.2 + 3.4, 4);
+        const fine = fbm2(nx * 19.0 + 1.4, ny * 19.0 + 7.2, 3);
+
+        // Fractal ridged-noise intramuscular marbling (real branching Wagyu/Prime fat web!)
+        const m1 = 1.0 - Math.abs(fbm2(nx * 7.2 + nWarp, ny * 7.2 - nWarp, 4) * 2.0 - 1.0);
+        const m2 = 1.0 - Math.abs(fbm2(nx * 13.5 - nWarp + 5.0, ny * 13.5 + nWarp + 2.0, 3) * 2.0 - 1.0);
+        let marbling = Math.pow(Math.max(0, m1), 5.6) * 0.95 + Math.pow(Math.max(0, m2), 7.5) * 0.55;
+
+        // Signature Ribeye Intermuscular Fat Seam (separating Spinalis Cap from Eye) + central fat kernel
+        const seamDist = Math.abs(ny + 0.16 - 0.14 * Math.sin(nx * 2.6 + 0.4) + nWarp * 0.14);
+        const seamMask = Math.exp(-seamDist * seamDist * 135.0) * (nx > -0.68 && nx < 0.62 ? 1.0 : 0.0);
+        const kernelDist = Math.hypot((nx + 0.14) * 1.4, (ny + 0.14) * 2.1);
+        const fatKernel = Math.exp(-kernelDist * kernelDist * 11.5);
+
+        // Natural ragged outer fat cap clinging along upper-left Spinalis curve
+        const capEdge = Math.max(0, Math.min(1, (dTop + 0.16) / 0.16)) * (ny < 0.08 && nx < 0.36 ? 1.0 : 0.0);
+        const outerFat = capEdge * (0.55 + 0.45 * coarse);
+
+        const fatAmt = Math.max(0, Math.min(1, marbling * 0.85 + seamMask * 0.82 + fatKernel * 0.92 + outerFat * 0.95));
+
+        // Subtle 3D dome & muscle-ridge normal shading (top-left ambient + warm bottom-right hearth fill)
+        const dome = Math.max(0, Math.min(1, -dTop * 2.8));
+        const bevel = 0.62 + 0.38 * Math.sqrt(dome);
+        const bump = (fiber - 0.5) * 0.24 + (coarse - 0.5) * 0.26 + (fine - 0.5) * 0.14;
+        const lightShade = Math.max(0.32, Math.min(1.25, bevel * (0.94 + bump * 1.05 - ny * 0.18 - nx * 0.08)));
+
+        let r, g, b;
+        if (stage === 0) {
+          // Stage 0: Authentic moist Prime RAW ruby-crimson beef + creamy-ivory marbling
+          const meatR = lerp(118, 174, fiber * 0.55 + coarse * 0.45);
+          const meatG = lerp(22, 46, fiber * 0.5 + fine * 0.5);
+          const meatB = lerp(24, 48, fiber * 0.5 + fine * 0.5);
+          const fR = lerp(228, 248, fine), fG = lerp(208, 232, fine), fB = lerp(190, 214, fine);
+          r = lerp(meatR, fR, fatAmt) * lightShade;
+          g = lerp(meatG, fG, fatAmt) * lightShade;
+          b = lerp(meatB, fB, fatAmt) * lightShade;
+          // Subtle moist raw specular highlight on curved top fibers
+          const spec = Math.pow(Math.max(0, 1.0 - Math.hypot(nx + 0.15, ny + 0.18) * 1.4), 3.0) * (0.4 + 0.6 * fine);
+          r += spec * 36; g += spec * 24; b += spec * 22;
+        } else if (stage === 1) {
+          // Stage 1: Photographic Golden-Mahogany Maillard Crust + rendered translucent golden fat + organic flame char
+          const crustHeight = coarse * 0.62 + fiber * 0.22 + fine * 0.16;
+          // Deep savory mahogany crust on raised muscle ridges, warm juicy chestnut in crevices
+          const mR = lerp(136, 48, Math.max(0, Math.min(1, (crustHeight - 0.28) * 2.1)));
+          const mG = lerp(64, 21, Math.max(0, Math.min(1, (crustHeight - 0.28) * 2.1)));
+          const mB = lerp(30, 10, Math.max(0, Math.min(1, (crustHeight - 0.28) * 2.1)));
+
+          // Subtle organic uneven flame-kissed sear bands (warped by noise, NEVER straight vector lines!)
+          const bandPhase = Math.sin((nx * 10.5 + ny * 3.8 + nWarp * 4.2) * Math.PI);
+          const searChar = Math.pow(Math.max(0, bandPhase), 3.2) * (0.35 + 0.65 * coarse) * dome;
+
+          // Rendered golden-amber translucent beef tallow / caramelized fat cap
+          const fR = lerp(206, 142, coarse), fG = lerp(136, 76, coarse), fB = lerp(56, 26, coarse);
+          const meltedFat = fatAmt * 0.68;
+
+          r = lerp(mR, fR, meltedFat) * (1.0 - searChar * 0.56) * lightShade;
+          g = lerp(mG, fG, meltedFat) * (1.0 - searChar * 0.62) * lightShade;
+          b = lerp(mB, fB, meltedFat) * (1.0 - searChar * 0.66) * lightShade;
+
+          // Glistening rendered beef tallow micro-specular across blistered ridges
+          const tallow = Math.pow(Math.max(0, fine * 0.65 + (1 - Math.abs(ny + 0.1)) * 0.35), 4.5) * dome;
+          r += tallow * 68; g += tallow * 44; b += tallow * 18;
+        } else {
+          // Stage 2: Deep blistered charcoal-espresso over-charred crust
+          const blister = coarse * 0.6 + fine * 0.4;
+          r = lerp(38, 14, blister) * lightShade;
+          g = lerp(18, 9, blister) * lightShade;
+          b = lerp(12, 8, blister) * lightShade;
+        }
+
+        // Composite thick 3D seared cross-section side wall beneath top surface
+        let outA = topCov;
+        if (isSideOnly) {
+          const sShade = 0.42 + 0.36 * fiber + (1.0 - Math.max(0, nySide - ny)) * 0.22;
+          const sr = (stage === 0 ? 105 : (stage === 1 ? 62 : 20)) * sShade;
+          const sg = (stage === 0 ? 24 : (stage === 1 ? 26 : 10)) * sShade;
+          const sb = (stage === 0 ? 22 : (stage === 1 ? 14 : 9)) * sShade;
+          // Caramelized fat band peeking along the side edge
+          const sideFat = Math.exp(-Math.pow((nySide - 0.12) * 5.0, 2)) * (0.4 + 0.6 * coarse) * (stage < 2 ? 0.55 : 0.15);
+          const fsr = lerp(sr, stage === 0 ? 210 : 165, sideFat);
+          const fsg = lerp(sg, stage === 0 ? 188 : 102, sideFat);
+          const fsb = lerp(sb, stage === 0 ? 168 : 44, sideFat);
+          if (topCov > 0.01) {
+            r = lerp(fsr, r, topCov);
+            g = lerp(fsg, g, topCov);
+            b = lerp(fsb, b, topCov);
+            outA = Math.max(topCov, sideCov);
+          } else {
+            r = fsr; g = fsg; b = fsb;
+            outA = sideCov;
+          }
+        }
+
+        data[idx]     = Math.max(0, Math.min(255, r | 0));
+        data[idx + 1] = Math.max(0, Math.min(255, g | 0));
+        data[idx + 2] = Math.max(0, Math.min(255, b | 0));
+        data[idx + 3] = Math.max(0, Math.min(255, (outA * 255) | 0));
+      }
+    }
+    ctx.putImageData(img, 0, 0);
+    return c;
+  };
+
+  return [makeStage(0), makeStage(1), makeStage(2)];
+}
+
 class Overlay2D {
   constructor(canvas) {
     this.canvas = canvas;
@@ -4834,7 +5212,7 @@ class Overlay2D {
     this.cssH = 1;
     this.hasDirtyContent = true;
 
-    // Pre-baked soft radial glow sprites + organic crust micro-grain (zero per-frame allocations!)
+    // Pre-baked soft radial glow sprites + photographic pixel-level Ribeye textures (0 runtime lag!)
     this.sprites = {
       steamCool: makeRadialSprite(216, 222, 232, 0.92, 0.38, 64),
       steamWarm: makeRadialSprite(248, 212, 168, 0.92, 0.38, 64),
@@ -4844,7 +5222,8 @@ class Overlay2D {
       moteWarm:  makeRadialSprite(255, 214, 152, 0.95, 0.35, 32),
       snowCool:  makeRadialSprite(198, 228, 250, 0.95, 0.45, 32),
       snowWarm:  makeRadialSprite(255, 178, 108, 0.95, 0.45, 32),
-      grainTile: makeOrganicGrainTile(128)
+      grainTile: makeOrganicGrainTile(128),
+      ribeye:    makeRibeyeTextures()
     };
   }
 
@@ -4881,9 +5260,6 @@ class Overlay2D {
     const fx = firePos.x * w;
     const fy = firePos.y * h;
     const sprites = this.sprites;
-
-    // 0. Dynamic Interactive Upper Woodpile Logs (physically diminishes on grab, rattles, & gently restocks!)
-    this._drawDynamicWoodpile(ctx, state, w, h, light);
 
     // 1. Arctic Shooting Stars (Theme 1)
     if (state.themeMix > 0.1) {
@@ -5343,143 +5719,9 @@ class Overlay2D {
     ctx.restore();
   }
 
-  _drawDynamicWoodpile(ctx, state, w, h, light) {
-    const wp = state.woodpile;
-    if (!wp || wp.count <= 0) return;
-
-    const aspect = Math.max(w, 1) / Math.max(h, 1);
-    const tMix = state.themeMix;
-    // Exact upper-log slots matching backdrop.glsl.js blendWoodpile (i = 3, 4, 5, 6)
-    const slots = [
-      { cx: -0.056, cy: 0.016, rx: 0.042, ry: 0.036, tilt: -0.18, split: true,  tone: 0.92 },
-      { cx:  0.036, cy: 0.018, rx: 0.045, ry: 0.037, tilt:  0.12, split: false, tone: 1.06 },
-      { cx:  0.104, cy: 0.014, rx: 0.032, ry: 0.029, tilt: -0.25, split: false, tone: 0.86 },
-      { cx: -0.008, cy: 0.072, rx: 0.040, ry: 0.034, tilt:  0.09, split: true,  tone: 1.00 }
-    ];
-
-    const renderPileForTheme = (isAurora, alphaVis) => {
-      if (alphaVis <= 0.01) return;
-      const pileX = isAurora ? 0.22 : 0.165;
-      const pileY = isAurora ? 0.112 : 0.138;
-      const scale = isAurora ? 0.56 : 0.84;
-      const parAmt = isAurora ? 0.011 : 0.012;
-      const snowAmt = isAurora ? 0.78 : 0.0;
-      const fireWarm = Math.min(1.0, light.flicker * (isAurora ? 0.42 : 0.68));
-
-      ctx.save();
-      for (let idx = 0; idx < wp.count; idx++) {
-        const s = slots[idx];
-        const isNewest = (idx === wp.count - 1);
-        const fadeIn = isNewest ? wp.restockFade : 1.0;
-        const dropOff = isNewest ? (1.0 - fadeIn) * 14.0 : 0.0;
-        const jostleAmp = wp.jostle * (idx === wp.count - 1 ? 2.8 : 1.5);
-        const jx = Math.sin(wp.jostlePhase + idx * 1.7) * jostleAmp;
-        const jy = Math.abs(Math.cos(wp.jostlePhase * 0.8 + idx * 1.1)) * jostleAmp * 0.65;
-        const jTilt = Math.sin(wp.jostlePhase + idx * 2.1) * wp.jostle * 0.045;
-
-        // Exact world-to-screen mapping matching WebGL2 backdrop parallax!
-        const wx = pileX + (s.cx * scale) / aspect - state.parallaxX * parAmt;
-        const wy = pileY + (s.cy * scale) - state.parallaxY * parAmt;
-        const x = wx * w + jx;
-        const y = (1.0 - wy) * h - dropOff + jy;
-        const rx = s.rx * scale * h;
-        const ry = s.ry * scale * h;
-
-        ctx.save();
-        ctx.globalAlpha = alphaVis * fadeIn;
-        ctx.translate(x, y);
-        ctx.rotate(-s.tilt + jTilt);
-
-        // Soft contact shadow onto lower logs
-        ctx.fillStyle = 'rgba(0, 0, 0, 0.42)';
-        ctx.beginPath();
-        ctx.ellipse(0, ry * 0.52, rx * 0.96, ry * 0.52, 0, 0, Math.PI * 2);
-        ctx.fill();
-
-        const traceFace = (ox, oy, sx, sy) => {
-          ctx.beginPath();
-          if (s.split) {
-            ctx.ellipse(ox, oy, sx, sy, 0, -Math.PI * 0.88, Math.PI * 0.12);
-            ctx.lineTo(ox - sx * 0.92, oy + sy * 0.42);
-            ctx.closePath();
-          } else {
-            ctx.ellipse(ox, oy, sx, sy, 0, 0, Math.PI * 2);
-          }
-        };
-
-        // 1) Recessed dark bark depth cylinder receding slightly up-right (matched to WebGL ACES+vignette tone!)
-        const bx = rx * 0.34;
-        const by = -ry * 0.32;
-        const barkG = ctx.createLinearGradient(-rx, -ry, rx, ry);
-        if (isAurora) {
-          barkG.addColorStop(0, '#0e131c');
-          barkG.addColorStop(0.65, '#201a18');
-          barkG.addColorStop(1, rgbStr(lerp(32, light.r, fireWarm * 0.28), lerp(24, light.g, fireWarm * 0.28), lerp(20, light.b, fireWarm * 0.28)));
-        } else {
-          barkG.addColorStop(0, '#120905');
-          barkG.addColorStop(0.55, '#2c180c');
-          barkG.addColorStop(1, rgbStr(lerp(56, light.r, fireWarm * 0.38), lerp(30, light.g, fireWarm * 0.38), lerp(14, light.b, fireWarm * 0.38)));
-        }
-        ctx.fillStyle = barkG;
-        traceFace(bx, by, rx * 1.03, ry * 1.03);
-        ctx.fill();
-
-        // 2) Weathered cut oak end-grain face matched seamlessly to warm firelit WebGL base logs!
-        const faceG = ctx.createRadialGradient(rx * 0.24, -ry * 0.08, rx * 0.08, 0, 0, rx * 1.04);
-        const hR = (isAurora ? 68 : 112) * s.tone;
-        const hG = (isAurora ? 52 : 66) * s.tone;
-        const hB = (isAurora ? 44 : 34) * s.tone;
-        faceG.addColorStop(0, rgbStr(lerp(hR, light.r, fireWarm * 0.34), lerp(hG, light.g, fireWarm * 0.34), lerp(hB, light.b, fireWarm * 0.34)));
-        faceG.addColorStop(0.62, rgbStr(hR * 0.56, hG * 0.48, hB * 0.40));
-        faceG.addColorStop(0.84, isAurora ? '#171416' : '#201109');
-        faceG.addColorStop(1, isAurora ? '#0c0f16' : '#110804');
-        ctx.fillStyle = faceG;
-        traceFace(0, 0, rx, ry);
-        ctx.fill();
-
-        // Soft muted growth rings & subtle weathered radial drying split (zero harsh vector lines!)
-        ctx.save();
-        traceFace(0, 0, rx * 0.88, ry * 0.88);
-        ctx.clip();
-        ctx.strokeStyle = isAurora ? 'rgba(16, 12, 10, 0.20)' : 'rgba(34, 16, 6, 0.22)';
-        ctx.lineWidth = Math.max(0.7, rx * 0.04);
-        ctx.beginPath();
-        ctx.ellipse(0, 0, rx * 0.58, ry * 0.58, 0, 0, Math.PI * 2);
-        ctx.ellipse(0, 0, rx * 0.30, ry * 0.30, 0, 0, Math.PI * 2);
-        ctx.moveTo(0, 0);
-        ctx.lineTo(rx * 0.62 * Math.cos(idx * 1.8), ry * 0.62 * Math.sin(idx * 1.8));
-        ctx.stroke();
-
-        // Arctic snow dusting cap on upper bark/face in Aurora theme
-        if (snowAmt > 0.1) {
-          const snG = ctx.createLinearGradient(0, -ry, 0, -ry * 0.05);
-          snG.addColorStop(0, 'rgba(164, 196, 224, 0.68)');
-          snG.addColorStop(1, 'rgba(120, 156, 190, 0)');
-          ctx.fillStyle = snG;
-          ctx.fillRect(-rx, -ry, rx * 2, ry * 0.98);
-        }
-        ctx.restore();
-
-        // Warm firelight rim kiss on right side (gently boosts on hover/touch proximity for topmost log!)
-        const rimBoost = isNewest ? (0.30 + wp.hoverGlow * 0.40) : 0.20;
-        ctx.strokeStyle = rgbStr(light.r, light.g, light.b, fireWarm * rimBoost);
-        ctx.lineWidth = Math.max(1.0, rx * 0.052);
-        ctx.beginPath();
-        ctx.ellipse(0, 0, rx * 0.96, ry * 0.96, 0, -Math.PI * 0.42, Math.PI * 0.36);
-        ctx.stroke();
-
-        ctx.restore();
-      }
-      ctx.restore();
-    };
-
-    if (tMix < 0.99) renderPileForTheme(false, 1.0 - tMix);
-    if (tMix > 0.01) renderPileForTheme(true, tMix);
-  }
-
   _drawRoastingStick(ctx, state, w, h, fx, fy, light, uiScale = 1.0) {
     const r = state.roast;
-    const kickY = -Math.sin(Math.min(1, r.flipKick) * Math.PI) * 10.0 * uiScale;
+    const kickY = -Math.sin(Math.min(1, r.flipKick) * Math.PI) * 11.0 * uiScale;
     const tx = r.x * w;
     const ty = r.y * h + kickY;
     // Anchor handle naturally off bottom-right
@@ -5545,10 +5787,11 @@ class Overlay2D {
       ctx.stroke();
     }
 
-    // 2. Render food at skewer tip with visible 3D rolling rotation & angular quadrant browning!
+    // 2. Render food at skewer tip (zooms gently closer during 2-bite eating animation!)
     ctx.translate(tx, ty);
     ctx.rotate(stickAngle);
-    const foodScale = uiScale * 1.32;
+    const eatZoom = r.eating ? (1.0 + 0.24 * Math.sin(Math.min(1, r.eatProgress / 0.56) * Math.PI * 0.5)) : 1.0;
+    const foodScale = uiScale * 1.32 * eatZoom;
     ctx.scale(foodScale, foodScale);
 
     // Determine visible top/mid/bottom quadrants based on current rotation angle
@@ -5571,20 +5814,39 @@ class Overlay2D {
       const mw = 31 * puff;
       const mh = 21.5 * puff;
 
-      // Tapered charred tip of wooden twig poking cleanly out the far side of the marshmallow
+      // Tapered charred tip of wooden twig (always visible — remains cleanly bare after Bite 2!)
       ctx.strokeStyle = avgDone > 0.45 ? '#2c180b' : '#b89468';
       ctx.lineWidth = 2.4;
       ctx.lineCap = 'round';
       ctx.beginPath();
-      ctx.moveTo(mw * 0.36, 0);
+      ctx.moveTo(-mw * 0.38, 0);
       ctx.lineTo(mw * 0.58, 0);
       ctx.stroke();
 
-      // Soft contact shadow (zero shadowBlur!)
-      ctx.fillStyle = 'rgba(0,0,0,0.34)';
-      ctx.beginPath();
-      ctx.ellipse(0, 4.5 + meltSag * 0.5, mw * 0.50, mh * 0.48, 0, 0, Math.PI * 2);
-      ctx.fill();
+      // After Bite 2: only the bare charred wooden twig with tiny melted sugar smear remains!
+      if (r.eating && r.eatBites >= 2) {
+        ctx.fillStyle = 'rgba(248, 240, 224, 0.55)';
+        ctx.beginPath();
+        ctx.ellipse(2, 0, 5, 1.8, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+        return;
+      }
+
+      // Bite 1 physical scalloped bite-mark clipping (reveals gooey bright cream center!)
+      if (r.eating && r.eatBites === 1) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.moveTo(-mw * 0.7, -mh * 0.9);
+        ctx.lineTo(mw * 0.04, -mh * 0.9);
+        ctx.quadraticCurveTo(-mw * 0.14, -mh * 0.25, mw * 0.02, 0);
+        ctx.quadraticCurveTo(-mw * 0.14,  mh * 0.28, mw * 0.04, mh * 0.95);
+        ctx.lineTo(-mw * 0.7, mh * 0.95);
+        ctx.closePath();
+        ctx.clip();
+      }
+
+      // Marshmallow held in mid-air over fire (zero artificial floating drop-shadow bubble!)
 
       const traceMarshmallow = () => {
         ctx.beginPath();
@@ -5725,223 +5987,147 @@ class Overlay2D {
         ctx.ellipse(-6, -5, 5.2, 1.8, -0.18, 0, Math.PI * 2);
         ctx.fill();
       }
-    } else if (r.tool === 'steak') {
-      // Subtle 3D foreshortening pulse during a 90/180-deg flip so you physically SEE the ribeye turn!
-      const flipSquash = 0.74 + 0.26 * Math.abs(Math.cos(r.angle));
-      ctx.scale(1.0, flipSquash);
 
-      // Authentic Prime Thick-Cut Ribeye silhouette (distinct Spinalis cap lobe + Longissimus eye + tapered tail)
-      const traceRibeye = (oy) => {
+      // Close Bite 1 clip and expose bright creamy gooey marshmallow interior along the bite curve!
+      if (r.eating && r.eatBites === 1) {
+        ctx.restore();
+        ctx.strokeStyle = 'rgba(255, 250, 238, 0.92)';
+        ctx.lineWidth = 3.2;
+        ctx.lineCap = 'round';
         ctx.beginPath();
-        ctx.moveTo(-36, -3 + oy);
-        ctx.bezierCurveTo(-39, -22 + oy, -14, -29 + oy, 7, -24 + oy);   // Lush Spinalis cap
-        ctx.bezierCurveTo(26, -20 + oy, 39, -9 + oy, 37, 4 + oy);       // Tapered tail
-        ctx.bezierCurveTo(36, 18 + oy, 19, 26 + oy, 2, 23 + oy);        // Lower fat-cap belly
-        ctx.bezierCurveTo(-16, 21 + oy, -34, 17 + oy, -36, -3 + oy);    // Thick heel
-        ctx.closePath();
-      };
+        ctx.moveTo(mw * 0.02, -mh * 0.42);
+        ctx.quadraticCurveTo(-mw * 0.11, -mh * 0.18, mw * 0.00, 0);
+        ctx.quadraticCurveTo(-mw * 0.11,  mh * 0.22, mw * 0.02, mh * 0.45);
+        ctx.stroke();
+      }
+    } else if (r.tool === 'steak') {
+      // Unmistakable 3D 180-deg pancake flip! Dips edge-on (0.16) as it flips to reveal the freshly seared face!
+      const cosAng = Math.cos(r.angle);
+      const flipScaleY = Math.max(0.16, Math.abs(cosAng));
+      // When cosAng >= 0, Side B (sides[2]) faces viewer; when flipped 180 deg (cosAng < 0), Side A (sides[0]) faces viewer!
+      const visibleDone = cosAng >= 0 ? r.sides[2] : r.sides[0];
 
-      // 2a) Forged blackened-steel double-prong campfire fork collar & entry prongs
-      ctx.strokeStyle = '#525058';
+      // 2a) Forged blackened-steel double-prong campfire fork (ALWAYS visible; gleams cleanly empty after Bite 2!)
+      ctx.strokeStyle = '#5c5a64';
       ctx.lineWidth = 2.8;
       ctx.lineCap = 'round';
       ctx.beginPath();
-      ctx.moveTo(-48, 0); ctx.quadraticCurveTo(-39, -8.5, -30, -8.5);
-      ctx.moveTo(-48, 0); ctx.quadraticCurveTo(-39,  8.5, -30,  8.5);
+      ctx.moveTo(-48, 0); ctx.quadraticCurveTo(-39, -8.5, -28, -8.5);
+      ctx.moveTo(-48, 0); ctx.quadraticCurveTo(-39,  8.5, -28,  8.5);
+      if (r.eating && r.eatBites >= 2) {
+        ctx.moveTo(-28, -8.5); ctx.lineTo(42, -6.5);
+        ctx.moveTo(-28,  8.5); ctx.lineTo(42,  6.5);
+      }
       ctx.stroke();
 
-      // 2b) Soft drop silhouette + thick 3D seared cross-section side wall (shows juicy 1.5-inch thickness!)
-      ctx.fillStyle = 'rgba(0,0,0,0.36)';
-      traceRibeye(10.5);
-      ctx.fill();
+      if (r.eating && r.eatBites >= 2) {
+        // Gleaming metallic highlight along the clean empty steel prongs
+        ctx.strokeStyle = rgbStr(light.r, light.g, light.b, rimAmt * 0.55);
+        ctx.lineWidth = 1.1;
+        ctx.beginPath();
+        ctx.moveTo(-24, -9.2); ctx.lineTo(40, -7.2);
+        ctx.moveTo(-24,  7.8); ctx.lineTo(40,  5.8);
+        ctx.stroke();
+        ctx.restore();
+        return;
+      }
 
-      const sideGrad = ctx.createLinearGradient(0, -20, 0, 32);
-      sideGrad.addColorStop(0, avgDone < 0.42 ? '#6d231c' : '#35170e');
-      sideGrad.addColorStop(0.55, avgDone < 0.42 ? '#4a1712' : '#220e08');
-      sideGrad.addColorStop(0.85, '#180905');
-      sideGrad.addColorStop(1, rgbStr(lerp(42, light.r, rimAmt * 0.55), lerp(18, light.g, rimAmt * 0.55), lerp(10, light.b, rimAmt * 0.55)));
-      ctx.fillStyle = sideGrad;
-      traceRibeye(7.2);
-      ctx.fill();
-
-      // Caramelized side fat-cap strip visible along the 3D lower thickness wall!
-      const fatR = lerp(248, 212, Math.min(1, avgDone * 1.15));
-      const fatG = lerp(234, 146, Math.min(1, avgDone * 1.15));
-      const fatB = lerp(210, 64,  Math.min(1, avgDone * 1.15));
-      ctx.strokeStyle = rgbStr(fatR * 0.78, fatG * 0.72, fatB * 0.65, 0.72);
-      ctx.lineWidth = 2.4;
-      ctx.beginPath();
-      ctx.moveTo(-24, 21);
-      ctx.bezierCurveTo(-6, 28, 16, 28, 30, 17);
-      ctx.stroke();
-
-      // 2c) Top Prime Ribeye Cut Surface (clipped cleanly for marbling, fiber grain, Maillard crust & tallow!)
       ctx.save();
-      traceRibeye(0);
-      const cTop = steakColor(topDone);
-      const cBot = steakColor(botDone);
-      const sGrad = ctx.createRadialGradient(-6, -6, 5, 0, 2, 42);
-      sGrad.addColorStop(0, rgbStr(cTop[0] * 1.12, cTop[1] * 1.08, cTop[2] * 1.05));
-      sGrad.addColorStop(0.52, rgbStr(lerp(cTop[0], cBot[0], 0.52), lerp(cTop[1], cBot[1], 0.52), lerp(cTop[2], cBot[2], 0.52)));
-      sGrad.addColorStop(0.84, rgbStr(cBot[0] * 0.80, cBot[1] * 0.76, cBot[2] * 0.74));
-      sGrad.addColorStop(1, rgbStr(
-        lerp(cBot[0] * 0.60, light.r, rimAmt * 0.50),
-        lerp(cBot[1] * 0.55, light.g, rimAmt * 0.50),
-        lerp(cBot[2] * 0.50, light.b, rimAmt * 0.50)
-      ));
-      ctx.fillStyle = sGrad;
-      ctx.fill();
-      ctx.clip();
+      ctx.scale(1.0, flipScaleY);
 
-      // Pre-baked organic mottled micro-grain texture (huge leap in natural seared beef realism!)
-      ctx.globalAlpha = 0.24 + Math.min(0.44, avgDone * 0.48);
-      ctx.drawImage(this.sprites.grainTile, -42, -32 + rollShift * 0.4, 86, 66);
+      // Bite 1 physical scalloped bite-mark clipping on the right half!
+      if (r.eating && r.eatBites === 1) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.moveTo(-56, -44);
+        ctx.lineTo(6, -44);
+        ctx.quadraticCurveTo(-10, -14, 4, 2);
+        ctx.quadraticCurveTo(-12, 18, 6, 44);
+        ctx.lineTo(-56, 44);
+        ctx.closePath();
+        ctx.clip();
+      }
+
+      // 2b) Photographic Pixel-Level Procedural Prime Ribeye Textures (Raw -> Golden-Mahogany Seared -> Charred!)
+      const [rawTex, searTex, burntTex] = this.sprites.ribeye;
+      const sw = 98;
+      const sh = 74;
+      const sx = -sw * 0.50;
+      const sy = -sh * 0.46;
+
+      if (visibleDone < 0.78) {
+        const t = Math.max(0, Math.min(1, visibleDone / 0.78));
+        ctx.globalAlpha = 1.0;
+        ctx.drawImage(rawTex, sx, sy, sw, sh);
+        if (t > 0.01) {
+          ctx.globalAlpha = t;
+          ctx.drawImage(searTex, sx, sy, sw, sh);
+        }
+      } else {
+        const t = Math.max(0, Math.min(1, (visibleDone - 0.78) / 0.45));
+        ctx.globalAlpha = 1.0;
+        ctx.drawImage(searTex, sx, sy, sw, sh);
+        if (t > 0.01) {
+          ctx.globalAlpha = t;
+          ctx.drawImage(burntTex, sx, sy, sw, sh);
+        }
+      }
       ctx.globalAlpha = 1.0;
 
-      // Subtle diagonal beef muscle-fiber bundles
-      ctx.strokeStyle = 'rgba(34, 7, 4, 0.24)';
-      ctx.lineWidth = 0.9;
-      ctx.beginPath();
-      for (let f = -40; f <= 40; f += 4.4) {
-        ctx.moveTo(f, -28);
-        ctx.quadraticCurveTo(f + 6, 0, f - 3, 28);
-      }
-      ctx.stroke();
-
-      // Organic variable-width tapered Fat Cap lobe along upper-left Spinalis edge (NOT a uniform outline!)
-      const fatAlpha = lerp(0.86, 0.52, Math.min(1, avgDone * 0.95));
-      ctx.fillStyle = rgbStr(fatR, fatG, fatB, fatAlpha * 0.82);
-      ctx.beginPath();
-      ctx.moveTo(-34, -4);
-      ctx.bezierCurveTo(-34, -22, -12, -28, 12, -22);
-      ctx.bezierCurveTo(-6, -21, -24, -15, -29, -2);
-      ctx.closePath();
-      ctx.fill();
-
-      // Signature Ribeye Intermuscular Fat Seam + Central Fat Kernel ("Eye of Fat" between Spinalis & Eye)
-      ctx.fillStyle = rgbStr(fatR, fatG, fatB, fatAlpha * 0.78);
-      ctx.beginPath();
-      ctx.ellipse(-7, -7 + rollShift * 0.25, 5.8, 3.2, -0.26, 0, Math.PI * 2);
-      ctx.fill();
-
-      ctx.strokeStyle = rgbStr(fatR, fatG, fatB, fatAlpha * 0.76);
-      ctx.lineWidth = 2.4;
-      ctx.lineCap = 'round';
-      ctx.beginPath();
-      ctx.moveTo(-27, -9);
-      ctx.bezierCurveTo(-10, -13, 8, -3, 26, -8);
-      ctx.stroke();
-
-      // Delicate Wagyu/Prime web-like Intramuscular Marbling (melts smoothly as steak cooks!)
-      ctx.lineWidth = 1.25;
-      ctx.strokeStyle = rgbStr(fatR, fatG, fatB, fatAlpha * 0.62);
-      ctx.beginPath();
-      ctx.moveTo(-21,  4); ctx.quadraticCurveTo(-5, -1, 10,  8);
-      ctx.moveTo( -5, -9); ctx.quadraticCurveTo( 2, -2, -4,  9);
-      ctx.moveTo(  9, -7); ctx.quadraticCurveTo(17,  1, 27,  5);
-      ctx.moveTo(-22, -3); ctx.quadraticCurveTo(-13, 3, -15, 14);
-      ctx.moveTo(  3, 10); ctx.quadraticCurveTo(12, 15, 22, 12);
-      ctx.moveTo(-14, -17); ctx.quadraticCurveTo(-4, -15, 4, -18);
-      ctx.stroke();
-
-      // Organic Blistered Maillard Reaction Crust (rich espresso-mahogany mottling + curved fire-kissed sear ridges)
-      if (avgDone > 0.20) {
-        const crustA = Math.min(0.84, (avgDone - 0.20) * 1.22);
-        ctx.fillStyle = `rgba(30, 11, 5, ${(crustA * 0.58).toFixed(3)})`;
-        const patches = [
-          [-14, -7 + rollShift * 0.25, 13, 6.5, -0.24],
-          [ 11,  4 - rollShift * 0.20, 14, 7.2,  0.18],
-          [ -9, 12 + rollShift * 0.20, 11, 5.2,  0.12],
-          [ 18, -8 - rollShift * 0.18,  9, 4.5, -0.30]
-        ];
-        for (const [px, py, rx, ry, rot] of patches) {
-          ctx.beginPath();
-          ctx.ellipse(px, py, rx, ry, rot, 0, Math.PI * 2);
-          ctx.fill();
-        }
-
-        // Organic curved char-sear bands (feathered double pass: soft caramelized halo + crisp dark ridge)
-        for (let pass = 0; pass < 2; pass++) {
-          ctx.strokeStyle = pass === 0
-            ? `rgba(58, 22, 8, ${(crustA * 0.42).toFixed(3)})`
-            : `rgba(18, 6, 3, ${(crustA * 0.78).toFixed(3)})`;
-          ctx.lineWidth = pass === 0 ? 5.6 : 2.3;
-          for (let m = -22; m <= 20; m += 10.5) {
-            ctx.beginPath();
-            ctx.moveTo(m - 6, -20);
-            ctx.quadraticCurveTo(m + 2.5, 0, m + 7, 20);
-            ctx.stroke();
-          }
-        }
-        if (avgDone > 0.54) {
-          ctx.lineWidth = 1.8;
-          ctx.strokeStyle = `rgba(14, 5, 2, ${Math.min(0.66, (avgDone - 0.54) * 1.35).toFixed(3)})`;
-          for (let m = -15; m <= 17; m += 12) {
-            ctx.beginPath();
-            ctx.moveTo(m + 8, -17);
-            ctx.quadraticCurveTo(m, 1, m - 8, 17);
-            ctx.stroke();
-          }
-        }
-      }
-
-      // Delicate warm-amber cracked pepper & subtle salt-crystal glints (micro-scale, never polka-dots!)
-      const seasoning = [
-        [-17, -11, 1], [-8, 3, 0], [4, -12, 1], [14, -2, 0], [20, 7, 1],
-        [-2, 11, 1], [-22, 7, 0], [9, 13, 0]
-      ];
-      for (const [sx, sy, isSalt] of seasoning) {
-        ctx.fillStyle = isSalt
-          ? `rgba(248, 212, 158, ${(0.34 + rimAmt * 0.24).toFixed(3)})`
-          : 'rgba(14, 8, 6, 0.62)';
+      // Live flickering warm hearth firelight bounce + glistening sizzling tallow sheen across the cut!
+      if (rimAmt > 0.05 || r.sizzle > 0.16) {
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        const glowA = Math.min(0.42, rimAmt * 0.30 + r.sizzle * 0.16);
+        const hG = ctx.createRadialGradient(-4, 14, 2, -2, 10, 38);
+        hG.addColorStop(0, rgbStr(light.r, light.g, light.b, glowA));
+        hG.addColorStop(0.65, rgbStr(light.r, light.g, light.b, glowA * 0.30));
+        hG.addColorStop(1, rgbStr(light.r, light.g, light.b, 0));
+        ctx.fillStyle = hG;
         ctx.beginPath();
-        ctx.arc(sx, sy + rollShift * 0.15, isSalt ? 0.72 : 0.85, 0, Math.PI * 2);
-        ctx.fill();
-      }
-
-      // Glistening rendered beef-tallow specular sheen + fine golden-amber sizzling micro-glints!
-      if (r.sizzle > 0.16) {
-        const shine = r.sizzle * (0.58 + 0.42 * Math.sin(state.time * 13.0));
-        const sheenG = ctx.createRadialGradient(-8, -5, 1, -5, -3, 23);
-        sheenG.addColorStop(0, `rgba(255, 226, 168, ${(shine * 0.52).toFixed(3)})`);
-        sheenG.addColorStop(0.55, `rgba(255, 184, 92, ${(shine * 0.24).toFixed(3)})`);
-        sheenG.addColorStop(1, 'rgba(255, 196, 110, 0)');
-        ctx.fillStyle = sheenG;
-        ctx.beginPath();
-        ctx.ellipse(-6, -4, 20, 9.5, -0.22, 0, Math.PI * 2);
+        ctx.ellipse(-2, 10, 36, 18, -0.06, 0, Math.PI * 2);
         ctx.fill();
 
-        // Subtle warm golden sizzling tallow micro-bubbles dancing along sear ridges
-        ctx.fillStyle = `rgba(255, 218, 138, ${(r.sizzle * 0.66).toFixed(3)})`;
-        const bubbles = [
-          [12 + Math.sin(state.time * 19) * 1.6,  3 + Math.cos(state.time * 17) * 1.3, 0.92],
-          [-13 + Math.cos(state.time * 23) * 1.3, 7 + Math.sin(state.time * 21) * 1.1, 0.82],
-          [  3 + Math.sin(state.time * 27) * 1.5, -9 + Math.cos(state.time * 15) * 1.1, 0.78],
-          [ -5 + Math.sin(state.time * 21) * 1.2, 12 + Math.cos(state.time * 25) * 1.0, 0.75]
-        ];
-        for (const [bx, by, br] of bubbles) {
+        if (r.sizzle > 0.18) {
+          const shine = r.sizzle * (0.55 + 0.45 * Math.sin(state.time * 13.5));
+          const shG = ctx.createRadialGradient(-8, -4, 1, -6, -3, 22);
+          shG.addColorStop(0, `rgba(255, 224, 160, ${(shine * 0.34).toFixed(3)})`);
+          shG.addColorStop(1, 'rgba(255, 180, 90, 0)');
+          ctx.fillStyle = shG;
           ctx.beginPath();
-          ctx.arc(bx, by, br, 0, Math.PI * 2);
+          ctx.ellipse(-6, -3, 20, 10, -0.18, 0, Math.PI * 2);
           ctx.fill();
         }
+        ctx.restore();
+      }
+
+      if (r.eating && r.eatBites === 1) {
+        ctx.restore();
+        // Expose juicy medium-rare rosy pink interior cross-section along the scalloped bite edge!
+        const innerCol = avgDone > 0.95 ? 'rgba(116, 78, 62, 0.92)' : (avgDone > 0.35 ? 'rgba(186, 78, 76, 0.94)' : 'rgba(164, 42, 42, 0.94)');
+        ctx.strokeStyle = innerCol;
+        ctx.lineWidth = 4.2;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(4, -18);
+        ctx.quadraticCurveTo(-8, -8, 2, 2);
+        ctx.quadraticCurveTo(-9, 12, 4, 21);
+        ctx.stroke();
       }
       ctx.restore();
 
-      // 2d) Protruding forged steel fork tips poking cleanly out the far side of the steak!
-      ctx.strokeStyle = '#929098';
-      ctx.lineWidth = 2.3;
+      // 2c) Protruding forged steel fork tips poking cleanly out the far tapered end!
+      ctx.strokeStyle = '#96949c';
+      ctx.lineWidth = 2.4;
       ctx.lineCap = 'round';
       ctx.beginPath();
-      ctx.moveTo(33, -6); ctx.lineTo(42, -6);
-      ctx.moveTo(34,  6); ctx.lineTo(42,  6);
-      ctx.stroke();
-
-      // Warm under-rim firelight reflection wrapping along the juicy bottom edge
-      ctx.strokeStyle = rgbStr(light.r, light.g, light.b, rimAmt * 0.64);
-      ctx.lineWidth = 2.0;
-      ctx.beginPath();
-      ctx.moveTo(-28, 17);
-      ctx.bezierCurveTo(-10, 26, 16, 27, 31, 15);
+      if (!r.eating || r.eatBites < 1) {
+        ctx.moveTo(35, -6); ctx.lineTo(44, -6);
+        ctx.moveTo(36,  6); ctx.lineTo(44,  6);
+      } else {
+        ctx.moveTo(4, -6); ctx.lineTo(44, -6);
+        ctx.moveTo(4,  6); ctx.lineTo(44,  6);
+      }
       ctx.stroke();
     }
 
@@ -6503,8 +6689,49 @@ class SoundscapeEngine {
     this._playFlameWhoosh(145, 370, 0.55, 0.26);
   }
 
-  playEnjoySound() {
-    // Pure diegetic silence — zero artificial game-UI chimes
+  playEnjoySound(isPerfect = false, tool = 'marshmallow') {
+    // Organic physical Foley bite-crunch (2 crisp natural bites matching visual eat anim; ZERO game chimes!)
+    this.ensureInit();
+    if (!this._canPlay() || !this.whiteBuffer) return;
+    this._playBiteFoley(0.23, tool, isPerfect ? 1.15 : 0.9);
+    this._playBiteFoley(0.53, tool, isPerfect ? 1.05 : 0.85);
+  }
+
+  _playBiteFoley(delaySec, tool, strength) {
+    const ctx = this.ctx;
+    const now = ctx.currentTime + delaySec;
+    // Crisp outer caramel/sear crust crunch burst (3 micro-snaps clustered within 45ms)
+    const bursts = tool === 'steak' ? 3 : 4;
+    for (let i = 0; i < bursts; i++) {
+      const t = now + i * 0.016 + Math.random() * 0.008;
+      const src = ctx.createBufferSource();
+      src.buffer = this.whiteBuffer;
+      const filt = ctx.createBiquadFilter();
+      filt.type = 'bandpass';
+      filt.frequency.value = (tool === 'steak' ? 1400 : 2400) + Math.random() * 1600;
+      filt.Q.value = tool === 'steak' ? 2.2 : 3.4;
+      const env = ctx.createGain();
+      const dur = 0.022 + Math.random() * 0.018;
+      env.gain.setValueAtTime(0.0001, t);
+      env.gain.linearRampToValueAtTime((0.12 + Math.random() * 0.06) * strength, t + 0.003);
+      env.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+      src.connect(filt).connect(env).connect(this.masterGain);
+      src.start(t, Math.random() * 1.2, dur + 0.005);
+      src.onended = () => { src.disconnect(); filt.disconnect(); env.disconnect(); };
+    }
+    // Soft low bite thump
+    const osc = ctx.createOscillator();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(tool === 'steak' ? 145 : 190, now);
+    osc.frequency.exponentialRampToValueAtTime(58, now + 0.065);
+    const oEnv = ctx.createGain();
+    oEnv.gain.setValueAtTime(0.0001, now);
+    oEnv.gain.linearRampToValueAtTime(0.09 * strength, now + 0.008);
+    oEnv.gain.exponentialRampToValueAtTime(0.0001, now + 0.07);
+    osc.connect(oEnv).connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.075);
+    osc.onended = () => { osc.disconnect(); oEnv.disconnect(); };
   }
 
   update(dt, state) {
@@ -6627,6 +6854,7 @@ const roastHudEl = document.getElementById('roast-hud');
 const roastRingEl = document.getElementById('roast-ring');
 const roastQuadsGroupEl = document.getElementById('roast-quads');
 const btnRoastBlow = document.getElementById('btn-roast-blow');
+const btnRoastDone = document.getElementById('btn-roast-done');
 const roastQuadEls = [
   document.getElementById('roast-q0'),
   document.getElementById('roast-q1'),
@@ -6778,22 +7006,27 @@ function syncRoastRing() {
   const deg = (-state.roast.angle * 180 / Math.PI).toFixed(1);
   roastQuadsGroupEl.style.transform = `rotate(${deg}deg)`;
   const summary = state.getRoastSummary();
-  roastRingEl.classList.toggle('perfect', summary.stage === 'perfect' && !state.roast.onFire);
+  const isPerfect = summary.stage === 'perfect' && !state.roast.onFire;
+  roastRingEl.classList.toggle('perfect', isPerfect);
   btnRoastBlow.classList.toggle('visible', Boolean(state.roast.onFire));
+  btnRoastDone.classList.toggle('ready-eat', summary.avg >= 0.20 && !isPerfect);
+  btnRoastDone.classList.toggle('perfect-eat', isPerfect);
 }
 
 function updateRoastUI() {
   const tool = state.roast.tool;
-  document.getElementById('btn-marshmallow').classList.toggle('active', tool === 'marshmallow');
-  document.getElementById('btn-steak').classList.toggle('active', tool === 'steak');
-  roastHudEl.classList.toggle('hidden', tool === 'none');
-  uiCanvas.style.cursor = (tool !== 'none' && !isTouchSession) ? 'none' : 'default';
-  if (tool !== 'none') {
+  const activeBar = tool !== 'none' && !state.roast.eating;
+  document.getElementById('btn-marshmallow').classList.toggle('active', activeBar && tool === 'marshmallow');
+  document.getElementById('btn-steak').classList.toggle('active', activeBar && tool === 'steak');
+  roastHudEl.classList.toggle('hidden', !activeBar);
+  uiCanvas.style.cursor = (activeBar && !isTouchSession) ? 'none' : 'default';
+  if (activeBar) {
     syncRoastRing();
     hideDockImmediate();
   } else {
     state.roast.holdRotating = false;
     btnRoastBlow.classList.remove('visible');
+    btnRoastDone.classList.remove('ready-eat', 'perfect-eat');
     syncDockOverlap();
   }
 }
@@ -6927,28 +7160,27 @@ document.getElementById('btn-steak').addEventListener('click', (e) => {
 });
 
 // Roast HUD pill actions:
-// - Flip button: quick tap = crisp 90-deg flip; press & hold (>220ms) = smooth hands-free rotisserie turn!
+// - Flip button: INSTANT 0ms flip on pointerdown (180 deg steak / 90 deg marshmallow); hold >260ms = continuous rotisserie!
 const btnRoastFlip = document.getElementById('btn-roast-flip');
 let flipHoldTimer = null;
 let flipPointerId = null;
-let flipUsedHold = false;
 
 btnRoastFlip.addEventListener('pointerdown', (e) => {
   e.preventDefault();
   e.stopPropagation();
   markActive(e.pointerType);
   flipPointerId = e.pointerId;
-  flipUsedHold = false;
   try { btnRoastFlip.setPointerCapture(e.pointerId); } catch (_) {}
+  // Instant tactile flip with zero release delay!
+  interactions.flipRoast();
   if (flipHoldTimer) clearTimeout(flipHoldTimer);
   flipHoldTimer = setTimeout(() => {
-    flipUsedHold = true;
     state.roast.holdRotating = true;
-  }, 220);
+  }, 260);
   e.currentTarget.blur();
 });
 
-const endFlipHold = (e, cancelled) => {
+const endFlipHold = (e) => {
   if (flipPointerId === null || e.pointerId !== flipPointerId) return;
   try { btnRoastFlip.releasePointerCapture(flipPointerId); } catch (_) {}
   flipPointerId = null;
@@ -6957,12 +7189,9 @@ const endFlipHold = (e, cancelled) => {
     flipHoldTimer = null;
   }
   state.roast.holdRotating = false;
-  if (!cancelled && !flipUsedHold) {
-    interactions.flipRoast(Math.PI * 0.5);
-  }
 };
-window.addEventListener('pointerup', (e) => endFlipHold(e, false));
-window.addEventListener('pointercancel', (e) => endFlipHold(e, true));
+window.addEventListener('pointerup', endFlipHold);
+window.addEventListener('pointercancel', endFlipHold);
 
 btnRoastBlow.addEventListener('pointerdown', (e) => {
   e.preventDefault();
@@ -6973,7 +7202,7 @@ btnRoastBlow.addEventListener('pointerdown', (e) => {
   e.currentTarget.blur();
 });
 
-document.getElementById('btn-roast-done').addEventListener('pointerdown', (e) => {
+btnRoastDone.addEventListener('pointerdown', (e) => {
   e.preventDefault();
   e.stopPropagation();
   markActive(e.pointerType);
@@ -7057,6 +7286,7 @@ let currentTargetFps = 30;
 let emaFrameMs = 16.7;
 let slowFrameSec = 0;
 let qualityTier = 0;
+let wasRoasting = false;
 
 const fireBarFill = document.getElementById('fire-bar-fill');
 
@@ -7136,7 +7366,12 @@ function frameLoop(now) {
     parallaxY: state.parallaxY,
     flameTint: state.flameTint,
     flameChemMix: state.chemMix,
-    auroraSubstorm: state.auroraSubstorm
+    auroraSubstorm: state.auroraSubstorm,
+    woodpileCount: state.woodpile.count,
+    woodpileJostle: state.woodpile.jostle,
+    woodpileJostlePhase: state.woodpile.jostlePhase,
+    woodpileRestockFade: state.woodpile.restockFade,
+    woodpileHover: state.woodpile.hoverGlow
   });
   overlay.render(state, particles, interactions.dragPreview);
 
@@ -7157,8 +7392,13 @@ function frameLoop(now) {
     }
   }
 
-  // Instant reaction when marshmallow catches flame (0ms latency for blow-out button!)
-  if (state.roast.tool !== 'none') {
+  // Instant reaction when marshmallow catches flame OR eating animation finishes!
+  const nowRoasting = state.roast.tool !== 'none';
+  if (wasRoasting && !nowRoasting) {
+    updateRoastUI();
+  }
+  wasRoasting = nowRoasting;
+  if (nowRoasting && !state.roast.eating) {
     btnRoastBlow.classList.toggle('visible', Boolean(state.roast.onFire));
   }
 

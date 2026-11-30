@@ -114,12 +114,12 @@ export class InteractionController {
     return true;
   }
 
-  flipRoast(deltaRad = Math.PI * 0.5) {
-    if (this.state.roast.tool === 'none') return;
+  flipRoast(deltaRad) {
+    if (this.state.roast.tool === 'none' || this.state.roast.eating) return;
     this.audio.ensureInit();
     this._notifyActivity();
     this.state.rotateRoast(deltaRad);
-    if (this.state.roast.sizzle > 0.15) {
+    if (this.state.roast.sizzle > 0.12) {
       this.particles.spawnRoastFlipWisp(this.state.roast.x, this.state.roast.y, this.state.roast.tool);
     }
   }
@@ -128,8 +128,7 @@ export class InteractionController {
     const res = this.state.enjoyRoast();
     if (!res) return null;
     this.state.roast.holdRotating = false;
-    this.particles.spawnEnjoyBurst(res.x, res.y, res.stage === 'perfect');
-    this.audio.playEnjoySound(res.stage === 'perfect');
+    this.audio.playEnjoySound(res.stage === 'perfect', res.tool);
     if (this.callbacks.onRoastEnd) this.callbacks.onRoastEnd(res);
     return res;
   }
@@ -223,16 +222,17 @@ export class InteractionController {
       }
 
       // 3. Roasting stick movement & rotation
-      if (this.state.roast.tool !== 'none') {
+      if (this.state.roast.tool !== 'none' && !this.state.roast.eating) {
         if (this.activeGesture === 'roast-rotate') {
           const dx = e.clientX - this.lastRotX;
           this.lastRotX = e.clientX;
-          this.state.roast.targetAngle += dx * 0.025;
+          this.state.roast.targetAngle += dx * 0.032;
           return;
         }
         if (this.activeGesture === 'roast-move') {
           const movedDist = Math.hypot(e.clientX - this.downX, e.clientY - this.downY);
-          if (!this.dragMoved && movedDist > (isTouch ? 11 : 5)) {
+          // 26px touch forgiveness prevents infrared meeting-room screen finger jitter from cancelling tap-to-flip!
+          if (!this.dragMoved && movedDist > (isTouch ? 26 : 6)) {
             this.dragMoved = true;
           }
           if (this.dragMoved) {
@@ -295,16 +295,16 @@ export class InteractionController {
       const nx = clamp(e.clientX / w, 0, 1);
       const ny = clamp(e.clientY / h, 0, 1);
 
-      // Two-finger tap while dragging roasting stick on touchscreen -> instant crisp 90-degree flip!
+      // Two-finger tap while dragging roasting stick on touchscreen -> instant crisp flip!
       if (this.activePointerId !== null && e.pointerId !== this.activePointerId) {
-        if (this.state.roast.tool !== 'none' && this.activeGesture === 'roast-move') {
-          this.flipRoast(Math.PI * 0.5);
+        if (this.state.roast.tool !== 'none' && !this.state.roast.eating && this.activeGesture === 'roast-move') {
+          this.flipRoast();
         }
         return;
       }
 
       // Right click while roasting -> drag to rotate skewer smoothly
-      if (e.button === 2 && this.state.roast.tool !== 'none') {
+      if (e.button === 2 && this.state.roast.tool !== 'none' && !this.state.roast.eating) {
         this.activePointerId = e.pointerId;
         this.activePointerType = e.pointerType;
         this.activeGesture = 'roast-rotate';
@@ -315,14 +315,20 @@ export class InteractionController {
 
       if (e.button !== 0) return;
 
-      // Active roasting mode: NEVER accidentally eat/delete food on touch!
+      // Active roasting mode: NEVER accidentally eat/delete raw food!
       if (this.state.roast.tool !== 'none') {
+        if (this.state.roast.eating) return;
         if (!isTouch) {
-          // Desktop mouse left-click smoothly flips 90 degrees!
-          this.flipRoast(Math.PI * 0.5);
+          // Desktop mouse: click far bottom-right when cooked to eat, otherwise instant flip!
+          const sum = this.state.getRoastSummary();
+          if (sum.avg >= 0.22 && nx > 0.80 && ny > 0.68) {
+            this.finishRoast();
+          } else {
+            this.flipRoast();
+          }
           return;
         }
-        // Touch/Pen: drag anywhere to steer skewer (with finger clearance), quick tap to flip 90 deg!
+        // Touch/Pen: drag anywhere to steer skewer, quick tap (<26px) to flip, pull back bottom-right when cooked to eat!
         this.activePointerId = e.pointerId;
         this.activePointerType = e.pointerType;
         this.activeGesture = 'roast-move';
@@ -398,9 +404,17 @@ export class InteractionController {
           // Quick tap on woodpile -> physically take top log & toss into hearth!
           this._triggerWoodpileTake(nx, ny);
           this.tossItem('oak', nx, ny, 0.35, -0.55, true);
-        } else if (gesture === 'roast-move' && !this.dragMoved && (performance.now() - this.downTime) < 320) {
-          // Quick touch tap while roasting -> crisp 90-degree flip!
-          this.flipRoast(Math.PI * 0.5);
+        } else if (gesture === 'roast-move') {
+          if (!this.dragMoved && (performance.now() - this.downTime) < 380) {
+            // Quick forgiving touch tap while roasting -> crisp flip!
+            this.flipRoast();
+          } else if (this.dragMoved) {
+            // Natural pull-back-to-eat gesture: pull cooked skewer toward bottom-right handle to eat!
+            const sum = this.state.getRoastSummary();
+            if (sum.avg >= 0.22 && nx > 0.80 && ny > 0.68) {
+              this.finishRoast();
+            }
+          }
         }
       }
 
@@ -414,11 +428,12 @@ export class InteractionController {
     window.addEventListener('pointercancel', (e) => finishPointer(e, true));
     window.addEventListener('blur', () => this.cancelActiveGestures());
 
-    // Scroll wheel smoothly rotates the roasting skewer!
+    // Scroll wheel: 1 crisp notch = full 180-deg steak flip or 90-deg marshmallow quarter-turn!
     window.addEventListener('wheel', (e) => {
-      if (this.state.roast.tool !== 'none') {
+      if (this.state.roast.tool !== 'none' && !this.state.roast.eating) {
         this._notifyActivity('mouse');
-        this.state.rotateRoast(Math.sign(e.deltaY) * 0.42);
+        const step = this.state.roast.tool === 'steak' ? Math.PI : Math.PI * 0.5;
+        this.flipRoast(Math.sign(e.deltaY) * step);
       }
     }, { passive: true });
 
@@ -436,11 +451,12 @@ export class InteractionController {
         this.state.bellowsActive = true;
         this.audio.playBellowsBurst();
       } else if ((e.code === 'KeyR' || e.code === 'KeyF') && this.state.roast.tool !== 'none') {
-        this.flipRoast(Math.PI * 0.5);
+        this.flipRoast();
       } else if (e.code === 'Enter' && this.state.roast.tool !== 'none') {
         this.finishRoast();
       } else if (e.code === 'Escape' && this.state.roast.tool !== 'none') {
         this.state.roast.tool = 'none';
+        this.state.roast.eating = false;
         this.state.roast.onFire = false;
         if (this.callbacks.onRoastCancel) this.callbacks.onRoastCancel();
       }

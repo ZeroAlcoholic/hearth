@@ -54,6 +54,7 @@ const roastHudEl = document.getElementById('roast-hud');
 const roastRingEl = document.getElementById('roast-ring');
 const roastQuadsGroupEl = document.getElementById('roast-quads');
 const btnRoastBlow = document.getElementById('btn-roast-blow');
+const btnRoastDone = document.getElementById('btn-roast-done');
 const roastQuadEls = [
   document.getElementById('roast-q0'),
   document.getElementById('roast-q1'),
@@ -205,22 +206,27 @@ function syncRoastRing() {
   const deg = (-state.roast.angle * 180 / Math.PI).toFixed(1);
   roastQuadsGroupEl.style.transform = `rotate(${deg}deg)`;
   const summary = state.getRoastSummary();
-  roastRingEl.classList.toggle('perfect', summary.stage === 'perfect' && !state.roast.onFire);
+  const isPerfect = summary.stage === 'perfect' && !state.roast.onFire;
+  roastRingEl.classList.toggle('perfect', isPerfect);
   btnRoastBlow.classList.toggle('visible', Boolean(state.roast.onFire));
+  btnRoastDone.classList.toggle('ready-eat', summary.avg >= 0.20 && !isPerfect);
+  btnRoastDone.classList.toggle('perfect-eat', isPerfect);
 }
 
 function updateRoastUI() {
   const tool = state.roast.tool;
-  document.getElementById('btn-marshmallow').classList.toggle('active', tool === 'marshmallow');
-  document.getElementById('btn-steak').classList.toggle('active', tool === 'steak');
-  roastHudEl.classList.toggle('hidden', tool === 'none');
-  uiCanvas.style.cursor = (tool !== 'none' && !isTouchSession) ? 'none' : 'default';
-  if (tool !== 'none') {
+  const activeBar = tool !== 'none' && !state.roast.eating;
+  document.getElementById('btn-marshmallow').classList.toggle('active', activeBar && tool === 'marshmallow');
+  document.getElementById('btn-steak').classList.toggle('active', activeBar && tool === 'steak');
+  roastHudEl.classList.toggle('hidden', !activeBar);
+  uiCanvas.style.cursor = (activeBar && !isTouchSession) ? 'none' : 'default';
+  if (activeBar) {
     syncRoastRing();
     hideDockImmediate();
   } else {
     state.roast.holdRotating = false;
     btnRoastBlow.classList.remove('visible');
+    btnRoastDone.classList.remove('ready-eat', 'perfect-eat');
     syncDockOverlap();
   }
 }
@@ -354,28 +360,27 @@ document.getElementById('btn-steak').addEventListener('click', (e) => {
 });
 
 // Roast HUD pill actions:
-// - Flip button: quick tap = crisp 90-deg flip; press & hold (>220ms) = smooth hands-free rotisserie turn!
+// - Flip button: INSTANT 0ms flip on pointerdown (180 deg steak / 90 deg marshmallow); hold >260ms = continuous rotisserie!
 const btnRoastFlip = document.getElementById('btn-roast-flip');
 let flipHoldTimer = null;
 let flipPointerId = null;
-let flipUsedHold = false;
 
 btnRoastFlip.addEventListener('pointerdown', (e) => {
   e.preventDefault();
   e.stopPropagation();
   markActive(e.pointerType);
   flipPointerId = e.pointerId;
-  flipUsedHold = false;
   try { btnRoastFlip.setPointerCapture(e.pointerId); } catch (_) {}
+  // Instant tactile flip with zero release delay!
+  interactions.flipRoast();
   if (flipHoldTimer) clearTimeout(flipHoldTimer);
   flipHoldTimer = setTimeout(() => {
-    flipUsedHold = true;
     state.roast.holdRotating = true;
-  }, 220);
+  }, 260);
   e.currentTarget.blur();
 });
 
-const endFlipHold = (e, cancelled) => {
+const endFlipHold = (e) => {
   if (flipPointerId === null || e.pointerId !== flipPointerId) return;
   try { btnRoastFlip.releasePointerCapture(flipPointerId); } catch (_) {}
   flipPointerId = null;
@@ -384,12 +389,9 @@ const endFlipHold = (e, cancelled) => {
     flipHoldTimer = null;
   }
   state.roast.holdRotating = false;
-  if (!cancelled && !flipUsedHold) {
-    interactions.flipRoast(Math.PI * 0.5);
-  }
 };
-window.addEventListener('pointerup', (e) => endFlipHold(e, false));
-window.addEventListener('pointercancel', (e) => endFlipHold(e, true));
+window.addEventListener('pointerup', endFlipHold);
+window.addEventListener('pointercancel', endFlipHold);
 
 btnRoastBlow.addEventListener('pointerdown', (e) => {
   e.preventDefault();
@@ -400,7 +402,7 @@ btnRoastBlow.addEventListener('pointerdown', (e) => {
   e.currentTarget.blur();
 });
 
-document.getElementById('btn-roast-done').addEventListener('pointerdown', (e) => {
+btnRoastDone.addEventListener('pointerdown', (e) => {
   e.preventDefault();
   e.stopPropagation();
   markActive(e.pointerType);
@@ -484,6 +486,7 @@ let currentTargetFps = 30;
 let emaFrameMs = 16.7;
 let slowFrameSec = 0;
 let qualityTier = 0;
+let wasRoasting = false;
 
 const fireBarFill = document.getElementById('fire-bar-fill');
 
@@ -563,7 +566,12 @@ function frameLoop(now) {
     parallaxY: state.parallaxY,
     flameTint: state.flameTint,
     flameChemMix: state.chemMix,
-    auroraSubstorm: state.auroraSubstorm
+    auroraSubstorm: state.auroraSubstorm,
+    woodpileCount: state.woodpile.count,
+    woodpileJostle: state.woodpile.jostle,
+    woodpileJostlePhase: state.woodpile.jostlePhase,
+    woodpileRestockFade: state.woodpile.restockFade,
+    woodpileHover: state.woodpile.hoverGlow
   });
   overlay.render(state, particles, interactions.dragPreview);
 
@@ -584,8 +592,13 @@ function frameLoop(now) {
     }
   }
 
-  // Instant reaction when marshmallow catches flame (0ms latency for blow-out button!)
-  if (state.roast.tool !== 'none') {
+  // Instant reaction when marshmallow catches flame OR eating animation finishes!
+  const nowRoasting = state.roast.tool !== 'none';
+  if (wasRoasting && !nowRoasting) {
+    updateRoastUI();
+  }
+  wasRoasting = nowRoasting;
+  if (nowRoasting && !state.roast.eating) {
     btnRoastBlow.classList.toggle('visible', Boolean(state.roast.onFire));
   }
 

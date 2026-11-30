@@ -482,8 +482,49 @@ export class SoundscapeEngine {
     this._playFlameWhoosh(145, 370, 0.55, 0.26);
   }
 
-  playEnjoySound() {
-    // Pure diegetic silence — zero artificial game-UI chimes
+  playEnjoySound(isPerfect = false, tool = 'marshmallow') {
+    // Organic physical Foley bite-crunch (2 crisp natural bites matching visual eat anim; ZERO game chimes!)
+    this.ensureInit();
+    if (!this._canPlay() || !this.whiteBuffer) return;
+    this._playBiteFoley(0.23, tool, isPerfect ? 1.15 : 0.9);
+    this._playBiteFoley(0.53, tool, isPerfect ? 1.05 : 0.85);
+  }
+
+  _playBiteFoley(delaySec, tool, strength) {
+    const ctx = this.ctx;
+    const now = ctx.currentTime + delaySec;
+    // Crisp outer caramel/sear crust crunch burst (3 micro-snaps clustered within 45ms)
+    const bursts = tool === 'steak' ? 3 : 4;
+    for (let i = 0; i < bursts; i++) {
+      const t = now + i * 0.016 + Math.random() * 0.008;
+      const src = ctx.createBufferSource();
+      src.buffer = this.whiteBuffer;
+      const filt = ctx.createBiquadFilter();
+      filt.type = 'bandpass';
+      filt.frequency.value = (tool === 'steak' ? 1400 : 2400) + Math.random() * 1600;
+      filt.Q.value = tool === 'steak' ? 2.2 : 3.4;
+      const env = ctx.createGain();
+      const dur = 0.022 + Math.random() * 0.018;
+      env.gain.setValueAtTime(0.0001, t);
+      env.gain.linearRampToValueAtTime((0.12 + Math.random() * 0.06) * strength, t + 0.003);
+      env.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+      src.connect(filt).connect(env).connect(this.masterGain);
+      src.start(t, Math.random() * 1.2, dur + 0.005);
+      src.onended = () => { src.disconnect(); filt.disconnect(); env.disconnect(); };
+    }
+    // Soft low bite thump
+    const osc = ctx.createOscillator();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(tool === 'steak' ? 145 : 190, now);
+    osc.frequency.exponentialRampToValueAtTime(58, now + 0.065);
+    const oEnv = ctx.createGain();
+    oEnv.gain.setValueAtTime(0.0001, now);
+    oEnv.gain.linearRampToValueAtTime(0.09 * strength, now + 0.008);
+    oEnv.gain.exponentialRampToValueAtTime(0.0001, now + 0.07);
+    osc.connect(oEnv).connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.075);
+    osc.onended = () => { osc.disconnect(); oEnv.disconnect(); };
   }
 
   update(dt, state) {

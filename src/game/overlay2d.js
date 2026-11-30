@@ -57,12 +57,42 @@ function makeRadialSprite(r, g, b, innerAlpha = 1.0, midAlpha = 0.42, size = 64)
   return c;
 }
 
+// Fast deterministic 2D value noise & FBM for one-time pixel-level procedural meat/marbling baking
+function hash2(ix, iy) {
+  let n = (ix * 374761393 + iy * 668265263) ^ 1274126177;
+  n = (n ^ (n >>> 13)) * 1274126177;
+  return ((n ^ (n >>> 16)) >>> 0) / 4294967295;
+}
+
+function vNoise2(x, y) {
+  const ix = Math.floor(x);
+  const iy = Math.floor(y);
+  const fx = x - ix;
+  const fy = y - iy;
+  const ux = fx * fx * (3 - 2 * fx);
+  const uy = fy * fy * (3 - 2 * fy);
+  const a = hash2(ix, iy);
+  const b = hash2(ix + 1, iy);
+  const c = hash2(ix, iy + 1);
+  const d = hash2(ix + 1, iy + 1);
+  return (a + (b - a) * ux) + ((c + (d - c) * ux) - (a + (b - a) * ux)) * uy;
+}
+
+function fbm2(x, y, oct = 4) {
+  let v = 0, amp = 0.52, freq = 1;
+  for (let i = 0; i < oct; i++) {
+    v += amp * vNoise2(x * freq, y * freq);
+    freq *= 2.04;
+    amp *= 0.48;
+  }
+  return v;
+}
+
 function makeOrganicGrainTile(size = 128) {
   const c = document.createElement('canvas');
   c.width = size;
   c.height = size;
   const g = c.getContext('2d');
-  // Deterministic mottled organic micro-texture for seared Maillard crust & caramelized surfaces
   let seed = 48271;
   const rand = () => {
     seed = (seed * 16807) % 2147483647;
@@ -86,6 +116,172 @@ function makeOrganicGrainTile(size = 128) {
   return c;
 }
 
+/**
+ * Pre-bake 3 photographic pixel-level Prime Ribeye Steak textures ONCE at startup (200x150):
+ * - Organic FBM-deformed butcher silhouette (Spinalis cap + Longissimus eye + tapered tail + 3D seared side wall)
+ * - Anisotropic fibrous beef grain + fractal ridged-noise Wagyu/Prime marbling + intermuscular fat kernel
+ * - Per-pixel heightfield bump normals, organic Maillard crust mottling, and rendered tallow specular!
+ * Zero runtime vector clipart look & <0.08ms/frame drawImage cost!
+ */
+function makeRibeyeTextures() {
+  const W = 200;
+  const H = 150;
+  const cx = W * 0.50;
+  const cy = H * 0.46;
+
+  // Smooth-min helper for organic butcher-cut ribeye lobe union
+  const smin = (a, b, k) => {
+    const h = Math.max(k - Math.abs(a - b), 0.0) / k;
+    return Math.min(a, b) - h * h * k * 0.25;
+  };
+
+  // Organic thick-cut ribeye SDF in normalized coords [-1..1]
+  const ribeyeSDF = (nx, ny) => {
+    const warp = (fbm2(nx * 3.8 + 4.1, ny * 3.8 + 1.7, 3) - 0.5) * 0.14;
+    // Lobe 1: Longissimus Eye (main center-bottom oval)
+    const dEye = Math.hypot((nx - 0.04) / 0.62, (ny - 0.08) / 0.44) - 1.0;
+    // Lobe 2: Spinalis Cap (lush curved upper-left ribeye cap)
+    const dCap = Math.hypot((nx + 0.22) / 0.48, (ny + 0.20) / 0.34) - 1.0;
+    // Lobe 3: Tapered Ribeye Tail (right side)
+    const dTail = Math.hypot((nx - 0.48) / 0.34, (ny - 0.02) / 0.28) - 1.0;
+    return smin(smin(dEye, dCap, 0.26), dTail, 0.24) + warp;
+  };
+
+  const makeStage = (stage) => {
+    // stage: 0 = raw ruby Prime, 1 = golden-mahogany Maillard seared, 2 = deep charred crust
+    const c = document.createElement('canvas');
+    c.width = W;
+    c.height = H;
+    const ctx = c.getContext('2d');
+    const img = ctx.createImageData(W, H);
+    const data = img.data;
+
+    for (let y = 0; y < H; y++) {
+      for (let x = 0; x < W; x++) {
+        const nx = (x - cx) / 82.0;
+        const ny = (y - cy) / 68.0;
+        const nySide = (y - (cy + 14.0)) / 68.0;
+
+        const dTop = ribeyeSDF(nx, ny);
+        const dSide = ribeyeSDF(nx, nySide);
+
+        const idx = (y * W + x) * 4;
+        if (dTop > 0.045 && dSide > 0.045) continue;
+
+        const topCov = Math.max(0, Math.min(1, (0.03 - dTop) / 0.06));
+        const sideCov = Math.max(0, Math.min(1, (0.03 - dSide) / 0.06));
+        const isSideOnly = topCov < 0.99 && sideCov > 0.01;
+
+        // Multi-scale organic meat noise fields
+        const nWarp = (fbm2(nx * 4.5 + 2.3, ny * 4.5 - 1.1, 3) - 0.5) * 0.42;
+        // Directional curved beef muscle fibers
+        const fiber = fbm2(nx * 14.0 + ny * 5.0 + nWarp * 3.0, ny * 32.0 - nx * 6.0, 3);
+        const coarse = fbm2(nx * 5.2 + 8.1, ny * 5.2 + 3.4, 4);
+        const fine = fbm2(nx * 19.0 + 1.4, ny * 19.0 + 7.2, 3);
+
+        // Fractal ridged-noise intramuscular marbling (real branching Wagyu/Prime fat web!)
+        const m1 = 1.0 - Math.abs(fbm2(nx * 7.2 + nWarp, ny * 7.2 - nWarp, 4) * 2.0 - 1.0);
+        const m2 = 1.0 - Math.abs(fbm2(nx * 13.5 - nWarp + 5.0, ny * 13.5 + nWarp + 2.0, 3) * 2.0 - 1.0);
+        let marbling = Math.pow(Math.max(0, m1), 5.6) * 0.95 + Math.pow(Math.max(0, m2), 7.5) * 0.55;
+
+        // Signature Ribeye Intermuscular Fat Seam (separating Spinalis Cap from Eye) + central fat kernel
+        const seamDist = Math.abs(ny + 0.16 - 0.14 * Math.sin(nx * 2.6 + 0.4) + nWarp * 0.14);
+        const seamMask = Math.exp(-seamDist * seamDist * 135.0) * (nx > -0.68 && nx < 0.62 ? 1.0 : 0.0);
+        const kernelDist = Math.hypot((nx + 0.14) * 1.4, (ny + 0.14) * 2.1);
+        const fatKernel = Math.exp(-kernelDist * kernelDist * 11.5);
+
+        // Natural ragged outer fat cap clinging along upper-left Spinalis curve
+        const capEdge = Math.max(0, Math.min(1, (dTop + 0.16) / 0.16)) * (ny < 0.08 && nx < 0.36 ? 1.0 : 0.0);
+        const outerFat = capEdge * (0.55 + 0.45 * coarse);
+
+        const fatAmt = Math.max(0, Math.min(1, marbling * 0.85 + seamMask * 0.82 + fatKernel * 0.92 + outerFat * 0.95));
+
+        // Subtle 3D dome & muscle-ridge normal shading (top-left ambient + warm bottom-right hearth fill)
+        const dome = Math.max(0, Math.min(1, -dTop * 2.8));
+        const bevel = 0.62 + 0.38 * Math.sqrt(dome);
+        const bump = (fiber - 0.5) * 0.24 + (coarse - 0.5) * 0.26 + (fine - 0.5) * 0.14;
+        const lightShade = Math.max(0.32, Math.min(1.25, bevel * (0.94 + bump * 1.05 - ny * 0.18 - nx * 0.08)));
+
+        let r, g, b;
+        if (stage === 0) {
+          // Stage 0: Authentic moist Prime RAW ruby-crimson beef + creamy-ivory marbling
+          const meatR = lerp(118, 174, fiber * 0.55 + coarse * 0.45);
+          const meatG = lerp(22, 46, fiber * 0.5 + fine * 0.5);
+          const meatB = lerp(24, 48, fiber * 0.5 + fine * 0.5);
+          const fR = lerp(228, 248, fine), fG = lerp(208, 232, fine), fB = lerp(190, 214, fine);
+          r = lerp(meatR, fR, fatAmt) * lightShade;
+          g = lerp(meatG, fG, fatAmt) * lightShade;
+          b = lerp(meatB, fB, fatAmt) * lightShade;
+          // Subtle moist raw specular highlight on curved top fibers
+          const spec = Math.pow(Math.max(0, 1.0 - Math.hypot(nx + 0.15, ny + 0.18) * 1.4), 3.0) * (0.4 + 0.6 * fine);
+          r += spec * 36; g += spec * 24; b += spec * 22;
+        } else if (stage === 1) {
+          // Stage 1: Photographic Golden-Mahogany Maillard Crust + rendered translucent golden fat + organic flame char
+          const crustHeight = coarse * 0.62 + fiber * 0.22 + fine * 0.16;
+          // Deep savory mahogany crust on raised muscle ridges, warm juicy chestnut in crevices
+          const mR = lerp(136, 48, Math.max(0, Math.min(1, (crustHeight - 0.28) * 2.1)));
+          const mG = lerp(64, 21, Math.max(0, Math.min(1, (crustHeight - 0.28) * 2.1)));
+          const mB = lerp(30, 10, Math.max(0, Math.min(1, (crustHeight - 0.28) * 2.1)));
+
+          // Subtle organic uneven flame-kissed sear bands (warped by noise, NEVER straight vector lines!)
+          const bandPhase = Math.sin((nx * 10.5 + ny * 3.8 + nWarp * 4.2) * Math.PI);
+          const searChar = Math.pow(Math.max(0, bandPhase), 3.2) * (0.35 + 0.65 * coarse) * dome;
+
+          // Rendered golden-amber translucent beef tallow / caramelized fat cap
+          const fR = lerp(206, 142, coarse), fG = lerp(136, 76, coarse), fB = lerp(56, 26, coarse);
+          const meltedFat = fatAmt * 0.68;
+
+          r = lerp(mR, fR, meltedFat) * (1.0 - searChar * 0.56) * lightShade;
+          g = lerp(mG, fG, meltedFat) * (1.0 - searChar * 0.62) * lightShade;
+          b = lerp(mB, fB, meltedFat) * (1.0 - searChar * 0.66) * lightShade;
+
+          // Glistening rendered beef tallow micro-specular across blistered ridges
+          const tallow = Math.pow(Math.max(0, fine * 0.65 + (1 - Math.abs(ny + 0.1)) * 0.35), 4.5) * dome;
+          r += tallow * 68; g += tallow * 44; b += tallow * 18;
+        } else {
+          // Stage 2: Deep blistered charcoal-espresso over-charred crust
+          const blister = coarse * 0.6 + fine * 0.4;
+          r = lerp(38, 14, blister) * lightShade;
+          g = lerp(18, 9, blister) * lightShade;
+          b = lerp(12, 8, blister) * lightShade;
+        }
+
+        // Composite thick 3D seared cross-section side wall beneath top surface
+        let outA = topCov;
+        if (isSideOnly) {
+          const sShade = 0.42 + 0.36 * fiber + (1.0 - Math.max(0, nySide - ny)) * 0.22;
+          const sr = (stage === 0 ? 105 : (stage === 1 ? 62 : 20)) * sShade;
+          const sg = (stage === 0 ? 24 : (stage === 1 ? 26 : 10)) * sShade;
+          const sb = (stage === 0 ? 22 : (stage === 1 ? 14 : 9)) * sShade;
+          // Caramelized fat band peeking along the side edge
+          const sideFat = Math.exp(-Math.pow((nySide - 0.12) * 5.0, 2)) * (0.4 + 0.6 * coarse) * (stage < 2 ? 0.55 : 0.15);
+          const fsr = lerp(sr, stage === 0 ? 210 : 165, sideFat);
+          const fsg = lerp(sg, stage === 0 ? 188 : 102, sideFat);
+          const fsb = lerp(sb, stage === 0 ? 168 : 44, sideFat);
+          if (topCov > 0.01) {
+            r = lerp(fsr, r, topCov);
+            g = lerp(fsg, g, topCov);
+            b = lerp(fsb, b, topCov);
+            outA = Math.max(topCov, sideCov);
+          } else {
+            r = fsr; g = fsg; b = fsb;
+            outA = sideCov;
+          }
+        }
+
+        data[idx]     = Math.max(0, Math.min(255, r | 0));
+        data[idx + 1] = Math.max(0, Math.min(255, g | 0));
+        data[idx + 2] = Math.max(0, Math.min(255, b | 0));
+        data[idx + 3] = Math.max(0, Math.min(255, (outA * 255) | 0));
+      }
+    }
+    ctx.putImageData(img, 0, 0);
+    return c;
+  };
+
+  return [makeStage(0), makeStage(1), makeStage(2)];
+}
+
 export class Overlay2D {
   constructor(canvas) {
     this.canvas = canvas;
@@ -98,7 +294,7 @@ export class Overlay2D {
     this.cssH = 1;
     this.hasDirtyContent = true;
 
-    // Pre-baked soft radial glow sprites + organic crust micro-grain (zero per-frame allocations!)
+    // Pre-baked soft radial glow sprites + photographic pixel-level Ribeye textures (0 runtime lag!)
     this.sprites = {
       steamCool: makeRadialSprite(216, 222, 232, 0.92, 0.38, 64),
       steamWarm: makeRadialSprite(248, 212, 168, 0.92, 0.38, 64),
@@ -108,7 +304,8 @@ export class Overlay2D {
       moteWarm:  makeRadialSprite(255, 214, 152, 0.95, 0.35, 32),
       snowCool:  makeRadialSprite(198, 228, 250, 0.95, 0.45, 32),
       snowWarm:  makeRadialSprite(255, 178, 108, 0.95, 0.45, 32),
-      grainTile: makeOrganicGrainTile(128)
+      grainTile: makeOrganicGrainTile(128),
+      ribeye:    makeRibeyeTextures()
     };
   }
 
@@ -145,9 +342,6 @@ export class Overlay2D {
     const fx = firePos.x * w;
     const fy = firePos.y * h;
     const sprites = this.sprites;
-
-    // 0. Dynamic Interactive Upper Woodpile Logs (physically diminishes on grab, rattles, & gently restocks!)
-    this._drawDynamicWoodpile(ctx, state, w, h, light);
 
     // 1. Arctic Shooting Stars (Theme 1)
     if (state.themeMix > 0.1) {
@@ -607,143 +801,9 @@ export class Overlay2D {
     ctx.restore();
   }
 
-  _drawDynamicWoodpile(ctx, state, w, h, light) {
-    const wp = state.woodpile;
-    if (!wp || wp.count <= 0) return;
-
-    const aspect = Math.max(w, 1) / Math.max(h, 1);
-    const tMix = state.themeMix;
-    // Exact upper-log slots matching backdrop.glsl.js blendWoodpile (i = 3, 4, 5, 6)
-    const slots = [
-      { cx: -0.056, cy: 0.016, rx: 0.042, ry: 0.036, tilt: -0.18, split: true,  tone: 0.92 },
-      { cx:  0.036, cy: 0.018, rx: 0.045, ry: 0.037, tilt:  0.12, split: false, tone: 1.06 },
-      { cx:  0.104, cy: 0.014, rx: 0.032, ry: 0.029, tilt: -0.25, split: false, tone: 0.86 },
-      { cx: -0.008, cy: 0.072, rx: 0.040, ry: 0.034, tilt:  0.09, split: true,  tone: 1.00 }
-    ];
-
-    const renderPileForTheme = (isAurora, alphaVis) => {
-      if (alphaVis <= 0.01) return;
-      const pileX = isAurora ? 0.22 : 0.165;
-      const pileY = isAurora ? 0.112 : 0.138;
-      const scale = isAurora ? 0.56 : 0.84;
-      const parAmt = isAurora ? 0.011 : 0.012;
-      const snowAmt = isAurora ? 0.78 : 0.0;
-      const fireWarm = Math.min(1.0, light.flicker * (isAurora ? 0.42 : 0.68));
-
-      ctx.save();
-      for (let idx = 0; idx < wp.count; idx++) {
-        const s = slots[idx];
-        const isNewest = (idx === wp.count - 1);
-        const fadeIn = isNewest ? wp.restockFade : 1.0;
-        const dropOff = isNewest ? (1.0 - fadeIn) * 14.0 : 0.0;
-        const jostleAmp = wp.jostle * (idx === wp.count - 1 ? 2.8 : 1.5);
-        const jx = Math.sin(wp.jostlePhase + idx * 1.7) * jostleAmp;
-        const jy = Math.abs(Math.cos(wp.jostlePhase * 0.8 + idx * 1.1)) * jostleAmp * 0.65;
-        const jTilt = Math.sin(wp.jostlePhase + idx * 2.1) * wp.jostle * 0.045;
-
-        // Exact world-to-screen mapping matching WebGL2 backdrop parallax!
-        const wx = pileX + (s.cx * scale) / aspect - state.parallaxX * parAmt;
-        const wy = pileY + (s.cy * scale) - state.parallaxY * parAmt;
-        const x = wx * w + jx;
-        const y = (1.0 - wy) * h - dropOff + jy;
-        const rx = s.rx * scale * h;
-        const ry = s.ry * scale * h;
-
-        ctx.save();
-        ctx.globalAlpha = alphaVis * fadeIn;
-        ctx.translate(x, y);
-        ctx.rotate(-s.tilt + jTilt);
-
-        // Soft contact shadow onto lower logs
-        ctx.fillStyle = 'rgba(0, 0, 0, 0.42)';
-        ctx.beginPath();
-        ctx.ellipse(0, ry * 0.52, rx * 0.96, ry * 0.52, 0, 0, Math.PI * 2);
-        ctx.fill();
-
-        const traceFace = (ox, oy, sx, sy) => {
-          ctx.beginPath();
-          if (s.split) {
-            ctx.ellipse(ox, oy, sx, sy, 0, -Math.PI * 0.88, Math.PI * 0.12);
-            ctx.lineTo(ox - sx * 0.92, oy + sy * 0.42);
-            ctx.closePath();
-          } else {
-            ctx.ellipse(ox, oy, sx, sy, 0, 0, Math.PI * 2);
-          }
-        };
-
-        // 1) Recessed dark bark depth cylinder receding slightly up-right (matched to WebGL ACES+vignette tone!)
-        const bx = rx * 0.34;
-        const by = -ry * 0.32;
-        const barkG = ctx.createLinearGradient(-rx, -ry, rx, ry);
-        if (isAurora) {
-          barkG.addColorStop(0, '#0e131c');
-          barkG.addColorStop(0.65, '#201a18');
-          barkG.addColorStop(1, rgbStr(lerp(32, light.r, fireWarm * 0.28), lerp(24, light.g, fireWarm * 0.28), lerp(20, light.b, fireWarm * 0.28)));
-        } else {
-          barkG.addColorStop(0, '#120905');
-          barkG.addColorStop(0.55, '#2c180c');
-          barkG.addColorStop(1, rgbStr(lerp(56, light.r, fireWarm * 0.38), lerp(30, light.g, fireWarm * 0.38), lerp(14, light.b, fireWarm * 0.38)));
-        }
-        ctx.fillStyle = barkG;
-        traceFace(bx, by, rx * 1.03, ry * 1.03);
-        ctx.fill();
-
-        // 2) Weathered cut oak end-grain face matched seamlessly to warm firelit WebGL base logs!
-        const faceG = ctx.createRadialGradient(rx * 0.24, -ry * 0.08, rx * 0.08, 0, 0, rx * 1.04);
-        const hR = (isAurora ? 68 : 112) * s.tone;
-        const hG = (isAurora ? 52 : 66) * s.tone;
-        const hB = (isAurora ? 44 : 34) * s.tone;
-        faceG.addColorStop(0, rgbStr(lerp(hR, light.r, fireWarm * 0.34), lerp(hG, light.g, fireWarm * 0.34), lerp(hB, light.b, fireWarm * 0.34)));
-        faceG.addColorStop(0.62, rgbStr(hR * 0.56, hG * 0.48, hB * 0.40));
-        faceG.addColorStop(0.84, isAurora ? '#171416' : '#201109');
-        faceG.addColorStop(1, isAurora ? '#0c0f16' : '#110804');
-        ctx.fillStyle = faceG;
-        traceFace(0, 0, rx, ry);
-        ctx.fill();
-
-        // Soft muted growth rings & subtle weathered radial drying split (zero harsh vector lines!)
-        ctx.save();
-        traceFace(0, 0, rx * 0.88, ry * 0.88);
-        ctx.clip();
-        ctx.strokeStyle = isAurora ? 'rgba(16, 12, 10, 0.20)' : 'rgba(34, 16, 6, 0.22)';
-        ctx.lineWidth = Math.max(0.7, rx * 0.04);
-        ctx.beginPath();
-        ctx.ellipse(0, 0, rx * 0.58, ry * 0.58, 0, 0, Math.PI * 2);
-        ctx.ellipse(0, 0, rx * 0.30, ry * 0.30, 0, 0, Math.PI * 2);
-        ctx.moveTo(0, 0);
-        ctx.lineTo(rx * 0.62 * Math.cos(idx * 1.8), ry * 0.62 * Math.sin(idx * 1.8));
-        ctx.stroke();
-
-        // Arctic snow dusting cap on upper bark/face in Aurora theme
-        if (snowAmt > 0.1) {
-          const snG = ctx.createLinearGradient(0, -ry, 0, -ry * 0.05);
-          snG.addColorStop(0, 'rgba(164, 196, 224, 0.68)');
-          snG.addColorStop(1, 'rgba(120, 156, 190, 0)');
-          ctx.fillStyle = snG;
-          ctx.fillRect(-rx, -ry, rx * 2, ry * 0.98);
-        }
-        ctx.restore();
-
-        // Warm firelight rim kiss on right side (gently boosts on hover/touch proximity for topmost log!)
-        const rimBoost = isNewest ? (0.30 + wp.hoverGlow * 0.40) : 0.20;
-        ctx.strokeStyle = rgbStr(light.r, light.g, light.b, fireWarm * rimBoost);
-        ctx.lineWidth = Math.max(1.0, rx * 0.052);
-        ctx.beginPath();
-        ctx.ellipse(0, 0, rx * 0.96, ry * 0.96, 0, -Math.PI * 0.42, Math.PI * 0.36);
-        ctx.stroke();
-
-        ctx.restore();
-      }
-      ctx.restore();
-    };
-
-    if (tMix < 0.99) renderPileForTheme(false, 1.0 - tMix);
-    if (tMix > 0.01) renderPileForTheme(true, tMix);
-  }
-
   _drawRoastingStick(ctx, state, w, h, fx, fy, light, uiScale = 1.0) {
     const r = state.roast;
-    const kickY = -Math.sin(Math.min(1, r.flipKick) * Math.PI) * 10.0 * uiScale;
+    const kickY = -Math.sin(Math.min(1, r.flipKick) * Math.PI) * 11.0 * uiScale;
     const tx = r.x * w;
     const ty = r.y * h + kickY;
     // Anchor handle naturally off bottom-right
@@ -809,10 +869,11 @@ export class Overlay2D {
       ctx.stroke();
     }
 
-    // 2. Render food at skewer tip with visible 3D rolling rotation & angular quadrant browning!
+    // 2. Render food at skewer tip (zooms gently closer during 2-bite eating animation!)
     ctx.translate(tx, ty);
     ctx.rotate(stickAngle);
-    const foodScale = uiScale * 1.32;
+    const eatZoom = r.eating ? (1.0 + 0.24 * Math.sin(Math.min(1, r.eatProgress / 0.56) * Math.PI * 0.5)) : 1.0;
+    const foodScale = uiScale * 1.32 * eatZoom;
     ctx.scale(foodScale, foodScale);
 
     // Determine visible top/mid/bottom quadrants based on current rotation angle
@@ -835,20 +896,39 @@ export class Overlay2D {
       const mw = 31 * puff;
       const mh = 21.5 * puff;
 
-      // Tapered charred tip of wooden twig poking cleanly out the far side of the marshmallow
+      // Tapered charred tip of wooden twig (always visible — remains cleanly bare after Bite 2!)
       ctx.strokeStyle = avgDone > 0.45 ? '#2c180b' : '#b89468';
       ctx.lineWidth = 2.4;
       ctx.lineCap = 'round';
       ctx.beginPath();
-      ctx.moveTo(mw * 0.36, 0);
+      ctx.moveTo(-mw * 0.38, 0);
       ctx.lineTo(mw * 0.58, 0);
       ctx.stroke();
 
-      // Soft contact shadow (zero shadowBlur!)
-      ctx.fillStyle = 'rgba(0,0,0,0.34)';
-      ctx.beginPath();
-      ctx.ellipse(0, 4.5 + meltSag * 0.5, mw * 0.50, mh * 0.48, 0, 0, Math.PI * 2);
-      ctx.fill();
+      // After Bite 2: only the bare charred wooden twig with tiny melted sugar smear remains!
+      if (r.eating && r.eatBites >= 2) {
+        ctx.fillStyle = 'rgba(248, 240, 224, 0.55)';
+        ctx.beginPath();
+        ctx.ellipse(2, 0, 5, 1.8, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+        return;
+      }
+
+      // Bite 1 physical scalloped bite-mark clipping (reveals gooey bright cream center!)
+      if (r.eating && r.eatBites === 1) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.moveTo(-mw * 0.7, -mh * 0.9);
+        ctx.lineTo(mw * 0.04, -mh * 0.9);
+        ctx.quadraticCurveTo(-mw * 0.14, -mh * 0.25, mw * 0.02, 0);
+        ctx.quadraticCurveTo(-mw * 0.14,  mh * 0.28, mw * 0.04, mh * 0.95);
+        ctx.lineTo(-mw * 0.7, mh * 0.95);
+        ctx.closePath();
+        ctx.clip();
+      }
+
+      // Marshmallow held in mid-air over fire (zero artificial floating drop-shadow bubble!)
 
       const traceMarshmallow = () => {
         ctx.beginPath();
@@ -989,223 +1069,147 @@ export class Overlay2D {
         ctx.ellipse(-6, -5, 5.2, 1.8, -0.18, 0, Math.PI * 2);
         ctx.fill();
       }
-    } else if (r.tool === 'steak') {
-      // Subtle 3D foreshortening pulse during a 90/180-deg flip so you physically SEE the ribeye turn!
-      const flipSquash = 0.74 + 0.26 * Math.abs(Math.cos(r.angle));
-      ctx.scale(1.0, flipSquash);
 
-      // Authentic Prime Thick-Cut Ribeye silhouette (distinct Spinalis cap lobe + Longissimus eye + tapered tail)
-      const traceRibeye = (oy) => {
+      // Close Bite 1 clip and expose bright creamy gooey marshmallow interior along the bite curve!
+      if (r.eating && r.eatBites === 1) {
+        ctx.restore();
+        ctx.strokeStyle = 'rgba(255, 250, 238, 0.92)';
+        ctx.lineWidth = 3.2;
+        ctx.lineCap = 'round';
         ctx.beginPath();
-        ctx.moveTo(-36, -3 + oy);
-        ctx.bezierCurveTo(-39, -22 + oy, -14, -29 + oy, 7, -24 + oy);   // Lush Spinalis cap
-        ctx.bezierCurveTo(26, -20 + oy, 39, -9 + oy, 37, 4 + oy);       // Tapered tail
-        ctx.bezierCurveTo(36, 18 + oy, 19, 26 + oy, 2, 23 + oy);        // Lower fat-cap belly
-        ctx.bezierCurveTo(-16, 21 + oy, -34, 17 + oy, -36, -3 + oy);    // Thick heel
-        ctx.closePath();
-      };
+        ctx.moveTo(mw * 0.02, -mh * 0.42);
+        ctx.quadraticCurveTo(-mw * 0.11, -mh * 0.18, mw * 0.00, 0);
+        ctx.quadraticCurveTo(-mw * 0.11,  mh * 0.22, mw * 0.02, mh * 0.45);
+        ctx.stroke();
+      }
+    } else if (r.tool === 'steak') {
+      // Unmistakable 3D 180-deg pancake flip! Dips edge-on (0.16) as it flips to reveal the freshly seared face!
+      const cosAng = Math.cos(r.angle);
+      const flipScaleY = Math.max(0.16, Math.abs(cosAng));
+      // When cosAng >= 0, Side B (sides[2]) faces viewer; when flipped 180 deg (cosAng < 0), Side A (sides[0]) faces viewer!
+      const visibleDone = cosAng >= 0 ? r.sides[2] : r.sides[0];
 
-      // 2a) Forged blackened-steel double-prong campfire fork collar & entry prongs
-      ctx.strokeStyle = '#525058';
+      // 2a) Forged blackened-steel double-prong campfire fork (ALWAYS visible; gleams cleanly empty after Bite 2!)
+      ctx.strokeStyle = '#5c5a64';
       ctx.lineWidth = 2.8;
       ctx.lineCap = 'round';
       ctx.beginPath();
-      ctx.moveTo(-48, 0); ctx.quadraticCurveTo(-39, -8.5, -30, -8.5);
-      ctx.moveTo(-48, 0); ctx.quadraticCurveTo(-39,  8.5, -30,  8.5);
+      ctx.moveTo(-48, 0); ctx.quadraticCurveTo(-39, -8.5, -28, -8.5);
+      ctx.moveTo(-48, 0); ctx.quadraticCurveTo(-39,  8.5, -28,  8.5);
+      if (r.eating && r.eatBites >= 2) {
+        ctx.moveTo(-28, -8.5); ctx.lineTo(42, -6.5);
+        ctx.moveTo(-28,  8.5); ctx.lineTo(42,  6.5);
+      }
       ctx.stroke();
 
-      // 2b) Soft drop silhouette + thick 3D seared cross-section side wall (shows juicy 1.5-inch thickness!)
-      ctx.fillStyle = 'rgba(0,0,0,0.36)';
-      traceRibeye(10.5);
-      ctx.fill();
+      if (r.eating && r.eatBites >= 2) {
+        // Gleaming metallic highlight along the clean empty steel prongs
+        ctx.strokeStyle = rgbStr(light.r, light.g, light.b, rimAmt * 0.55);
+        ctx.lineWidth = 1.1;
+        ctx.beginPath();
+        ctx.moveTo(-24, -9.2); ctx.lineTo(40, -7.2);
+        ctx.moveTo(-24,  7.8); ctx.lineTo(40,  5.8);
+        ctx.stroke();
+        ctx.restore();
+        return;
+      }
 
-      const sideGrad = ctx.createLinearGradient(0, -20, 0, 32);
-      sideGrad.addColorStop(0, avgDone < 0.42 ? '#6d231c' : '#35170e');
-      sideGrad.addColorStop(0.55, avgDone < 0.42 ? '#4a1712' : '#220e08');
-      sideGrad.addColorStop(0.85, '#180905');
-      sideGrad.addColorStop(1, rgbStr(lerp(42, light.r, rimAmt * 0.55), lerp(18, light.g, rimAmt * 0.55), lerp(10, light.b, rimAmt * 0.55)));
-      ctx.fillStyle = sideGrad;
-      traceRibeye(7.2);
-      ctx.fill();
-
-      // Caramelized side fat-cap strip visible along the 3D lower thickness wall!
-      const fatR = lerp(248, 212, Math.min(1, avgDone * 1.15));
-      const fatG = lerp(234, 146, Math.min(1, avgDone * 1.15));
-      const fatB = lerp(210, 64,  Math.min(1, avgDone * 1.15));
-      ctx.strokeStyle = rgbStr(fatR * 0.78, fatG * 0.72, fatB * 0.65, 0.72);
-      ctx.lineWidth = 2.4;
-      ctx.beginPath();
-      ctx.moveTo(-24, 21);
-      ctx.bezierCurveTo(-6, 28, 16, 28, 30, 17);
-      ctx.stroke();
-
-      // 2c) Top Prime Ribeye Cut Surface (clipped cleanly for marbling, fiber grain, Maillard crust & tallow!)
       ctx.save();
-      traceRibeye(0);
-      const cTop = steakColor(topDone);
-      const cBot = steakColor(botDone);
-      const sGrad = ctx.createRadialGradient(-6, -6, 5, 0, 2, 42);
-      sGrad.addColorStop(0, rgbStr(cTop[0] * 1.12, cTop[1] * 1.08, cTop[2] * 1.05));
-      sGrad.addColorStop(0.52, rgbStr(lerp(cTop[0], cBot[0], 0.52), lerp(cTop[1], cBot[1], 0.52), lerp(cTop[2], cBot[2], 0.52)));
-      sGrad.addColorStop(0.84, rgbStr(cBot[0] * 0.80, cBot[1] * 0.76, cBot[2] * 0.74));
-      sGrad.addColorStop(1, rgbStr(
-        lerp(cBot[0] * 0.60, light.r, rimAmt * 0.50),
-        lerp(cBot[1] * 0.55, light.g, rimAmt * 0.50),
-        lerp(cBot[2] * 0.50, light.b, rimAmt * 0.50)
-      ));
-      ctx.fillStyle = sGrad;
-      ctx.fill();
-      ctx.clip();
+      ctx.scale(1.0, flipScaleY);
 
-      // Pre-baked organic mottled micro-grain texture (huge leap in natural seared beef realism!)
-      ctx.globalAlpha = 0.24 + Math.min(0.44, avgDone * 0.48);
-      ctx.drawImage(this.sprites.grainTile, -42, -32 + rollShift * 0.4, 86, 66);
+      // Bite 1 physical scalloped bite-mark clipping on the right half!
+      if (r.eating && r.eatBites === 1) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.moveTo(-56, -44);
+        ctx.lineTo(6, -44);
+        ctx.quadraticCurveTo(-10, -14, 4, 2);
+        ctx.quadraticCurveTo(-12, 18, 6, 44);
+        ctx.lineTo(-56, 44);
+        ctx.closePath();
+        ctx.clip();
+      }
+
+      // 2b) Photographic Pixel-Level Procedural Prime Ribeye Textures (Raw -> Golden-Mahogany Seared -> Charred!)
+      const [rawTex, searTex, burntTex] = this.sprites.ribeye;
+      const sw = 98;
+      const sh = 74;
+      const sx = -sw * 0.50;
+      const sy = -sh * 0.46;
+
+      if (visibleDone < 0.78) {
+        const t = Math.max(0, Math.min(1, visibleDone / 0.78));
+        ctx.globalAlpha = 1.0;
+        ctx.drawImage(rawTex, sx, sy, sw, sh);
+        if (t > 0.01) {
+          ctx.globalAlpha = t;
+          ctx.drawImage(searTex, sx, sy, sw, sh);
+        }
+      } else {
+        const t = Math.max(0, Math.min(1, (visibleDone - 0.78) / 0.45));
+        ctx.globalAlpha = 1.0;
+        ctx.drawImage(searTex, sx, sy, sw, sh);
+        if (t > 0.01) {
+          ctx.globalAlpha = t;
+          ctx.drawImage(burntTex, sx, sy, sw, sh);
+        }
+      }
       ctx.globalAlpha = 1.0;
 
-      // Subtle diagonal beef muscle-fiber bundles
-      ctx.strokeStyle = 'rgba(34, 7, 4, 0.24)';
-      ctx.lineWidth = 0.9;
-      ctx.beginPath();
-      for (let f = -40; f <= 40; f += 4.4) {
-        ctx.moveTo(f, -28);
-        ctx.quadraticCurveTo(f + 6, 0, f - 3, 28);
-      }
-      ctx.stroke();
-
-      // Organic variable-width tapered Fat Cap lobe along upper-left Spinalis edge (NOT a uniform outline!)
-      const fatAlpha = lerp(0.86, 0.52, Math.min(1, avgDone * 0.95));
-      ctx.fillStyle = rgbStr(fatR, fatG, fatB, fatAlpha * 0.82);
-      ctx.beginPath();
-      ctx.moveTo(-34, -4);
-      ctx.bezierCurveTo(-34, -22, -12, -28, 12, -22);
-      ctx.bezierCurveTo(-6, -21, -24, -15, -29, -2);
-      ctx.closePath();
-      ctx.fill();
-
-      // Signature Ribeye Intermuscular Fat Seam + Central Fat Kernel ("Eye of Fat" between Spinalis & Eye)
-      ctx.fillStyle = rgbStr(fatR, fatG, fatB, fatAlpha * 0.78);
-      ctx.beginPath();
-      ctx.ellipse(-7, -7 + rollShift * 0.25, 5.8, 3.2, -0.26, 0, Math.PI * 2);
-      ctx.fill();
-
-      ctx.strokeStyle = rgbStr(fatR, fatG, fatB, fatAlpha * 0.76);
-      ctx.lineWidth = 2.4;
-      ctx.lineCap = 'round';
-      ctx.beginPath();
-      ctx.moveTo(-27, -9);
-      ctx.bezierCurveTo(-10, -13, 8, -3, 26, -8);
-      ctx.stroke();
-
-      // Delicate Wagyu/Prime web-like Intramuscular Marbling (melts smoothly as steak cooks!)
-      ctx.lineWidth = 1.25;
-      ctx.strokeStyle = rgbStr(fatR, fatG, fatB, fatAlpha * 0.62);
-      ctx.beginPath();
-      ctx.moveTo(-21,  4); ctx.quadraticCurveTo(-5, -1, 10,  8);
-      ctx.moveTo( -5, -9); ctx.quadraticCurveTo( 2, -2, -4,  9);
-      ctx.moveTo(  9, -7); ctx.quadraticCurveTo(17,  1, 27,  5);
-      ctx.moveTo(-22, -3); ctx.quadraticCurveTo(-13, 3, -15, 14);
-      ctx.moveTo(  3, 10); ctx.quadraticCurveTo(12, 15, 22, 12);
-      ctx.moveTo(-14, -17); ctx.quadraticCurveTo(-4, -15, 4, -18);
-      ctx.stroke();
-
-      // Organic Blistered Maillard Reaction Crust (rich espresso-mahogany mottling + curved fire-kissed sear ridges)
-      if (avgDone > 0.20) {
-        const crustA = Math.min(0.84, (avgDone - 0.20) * 1.22);
-        ctx.fillStyle = `rgba(30, 11, 5, ${(crustA * 0.58).toFixed(3)})`;
-        const patches = [
-          [-14, -7 + rollShift * 0.25, 13, 6.5, -0.24],
-          [ 11,  4 - rollShift * 0.20, 14, 7.2,  0.18],
-          [ -9, 12 + rollShift * 0.20, 11, 5.2,  0.12],
-          [ 18, -8 - rollShift * 0.18,  9, 4.5, -0.30]
-        ];
-        for (const [px, py, rx, ry, rot] of patches) {
-          ctx.beginPath();
-          ctx.ellipse(px, py, rx, ry, rot, 0, Math.PI * 2);
-          ctx.fill();
-        }
-
-        // Organic curved char-sear bands (feathered double pass: soft caramelized halo + crisp dark ridge)
-        for (let pass = 0; pass < 2; pass++) {
-          ctx.strokeStyle = pass === 0
-            ? `rgba(58, 22, 8, ${(crustA * 0.42).toFixed(3)})`
-            : `rgba(18, 6, 3, ${(crustA * 0.78).toFixed(3)})`;
-          ctx.lineWidth = pass === 0 ? 5.6 : 2.3;
-          for (let m = -22; m <= 20; m += 10.5) {
-            ctx.beginPath();
-            ctx.moveTo(m - 6, -20);
-            ctx.quadraticCurveTo(m + 2.5, 0, m + 7, 20);
-            ctx.stroke();
-          }
-        }
-        if (avgDone > 0.54) {
-          ctx.lineWidth = 1.8;
-          ctx.strokeStyle = `rgba(14, 5, 2, ${Math.min(0.66, (avgDone - 0.54) * 1.35).toFixed(3)})`;
-          for (let m = -15; m <= 17; m += 12) {
-            ctx.beginPath();
-            ctx.moveTo(m + 8, -17);
-            ctx.quadraticCurveTo(m, 1, m - 8, 17);
-            ctx.stroke();
-          }
-        }
-      }
-
-      // Delicate warm-amber cracked pepper & subtle salt-crystal glints (micro-scale, never polka-dots!)
-      const seasoning = [
-        [-17, -11, 1], [-8, 3, 0], [4, -12, 1], [14, -2, 0], [20, 7, 1],
-        [-2, 11, 1], [-22, 7, 0], [9, 13, 0]
-      ];
-      for (const [sx, sy, isSalt] of seasoning) {
-        ctx.fillStyle = isSalt
-          ? `rgba(248, 212, 158, ${(0.34 + rimAmt * 0.24).toFixed(3)})`
-          : 'rgba(14, 8, 6, 0.62)';
+      // Live flickering warm hearth firelight bounce + glistening sizzling tallow sheen across the cut!
+      if (rimAmt > 0.05 || r.sizzle > 0.16) {
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        const glowA = Math.min(0.42, rimAmt * 0.30 + r.sizzle * 0.16);
+        const hG = ctx.createRadialGradient(-4, 14, 2, -2, 10, 38);
+        hG.addColorStop(0, rgbStr(light.r, light.g, light.b, glowA));
+        hG.addColorStop(0.65, rgbStr(light.r, light.g, light.b, glowA * 0.30));
+        hG.addColorStop(1, rgbStr(light.r, light.g, light.b, 0));
+        ctx.fillStyle = hG;
         ctx.beginPath();
-        ctx.arc(sx, sy + rollShift * 0.15, isSalt ? 0.72 : 0.85, 0, Math.PI * 2);
-        ctx.fill();
-      }
-
-      // Glistening rendered beef-tallow specular sheen + fine golden-amber sizzling micro-glints!
-      if (r.sizzle > 0.16) {
-        const shine = r.sizzle * (0.58 + 0.42 * Math.sin(state.time * 13.0));
-        const sheenG = ctx.createRadialGradient(-8, -5, 1, -5, -3, 23);
-        sheenG.addColorStop(0, `rgba(255, 226, 168, ${(shine * 0.52).toFixed(3)})`);
-        sheenG.addColorStop(0.55, `rgba(255, 184, 92, ${(shine * 0.24).toFixed(3)})`);
-        sheenG.addColorStop(1, 'rgba(255, 196, 110, 0)');
-        ctx.fillStyle = sheenG;
-        ctx.beginPath();
-        ctx.ellipse(-6, -4, 20, 9.5, -0.22, 0, Math.PI * 2);
+        ctx.ellipse(-2, 10, 36, 18, -0.06, 0, Math.PI * 2);
         ctx.fill();
 
-        // Subtle warm golden sizzling tallow micro-bubbles dancing along sear ridges
-        ctx.fillStyle = `rgba(255, 218, 138, ${(r.sizzle * 0.66).toFixed(3)})`;
-        const bubbles = [
-          [12 + Math.sin(state.time * 19) * 1.6,  3 + Math.cos(state.time * 17) * 1.3, 0.92],
-          [-13 + Math.cos(state.time * 23) * 1.3, 7 + Math.sin(state.time * 21) * 1.1, 0.82],
-          [  3 + Math.sin(state.time * 27) * 1.5, -9 + Math.cos(state.time * 15) * 1.1, 0.78],
-          [ -5 + Math.sin(state.time * 21) * 1.2, 12 + Math.cos(state.time * 25) * 1.0, 0.75]
-        ];
-        for (const [bx, by, br] of bubbles) {
+        if (r.sizzle > 0.18) {
+          const shine = r.sizzle * (0.55 + 0.45 * Math.sin(state.time * 13.5));
+          const shG = ctx.createRadialGradient(-8, -4, 1, -6, -3, 22);
+          shG.addColorStop(0, `rgba(255, 224, 160, ${(shine * 0.34).toFixed(3)})`);
+          shG.addColorStop(1, 'rgba(255, 180, 90, 0)');
+          ctx.fillStyle = shG;
           ctx.beginPath();
-          ctx.arc(bx, by, br, 0, Math.PI * 2);
+          ctx.ellipse(-6, -3, 20, 10, -0.18, 0, Math.PI * 2);
           ctx.fill();
         }
+        ctx.restore();
+      }
+
+      if (r.eating && r.eatBites === 1) {
+        ctx.restore();
+        // Expose juicy medium-rare rosy pink interior cross-section along the scalloped bite edge!
+        const innerCol = avgDone > 0.95 ? 'rgba(116, 78, 62, 0.92)' : (avgDone > 0.35 ? 'rgba(186, 78, 76, 0.94)' : 'rgba(164, 42, 42, 0.94)');
+        ctx.strokeStyle = innerCol;
+        ctx.lineWidth = 4.2;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(4, -18);
+        ctx.quadraticCurveTo(-8, -8, 2, 2);
+        ctx.quadraticCurveTo(-9, 12, 4, 21);
+        ctx.stroke();
       }
       ctx.restore();
 
-      // 2d) Protruding forged steel fork tips poking cleanly out the far side of the steak!
-      ctx.strokeStyle = '#929098';
-      ctx.lineWidth = 2.3;
+      // 2c) Protruding forged steel fork tips poking cleanly out the far tapered end!
+      ctx.strokeStyle = '#96949c';
+      ctx.lineWidth = 2.4;
       ctx.lineCap = 'round';
       ctx.beginPath();
-      ctx.moveTo(33, -6); ctx.lineTo(42, -6);
-      ctx.moveTo(34,  6); ctx.lineTo(42,  6);
-      ctx.stroke();
-
-      // Warm under-rim firelight reflection wrapping along the juicy bottom edge
-      ctx.strokeStyle = rgbStr(light.r, light.g, light.b, rimAmt * 0.64);
-      ctx.lineWidth = 2.0;
-      ctx.beginPath();
-      ctx.moveTo(-28, 17);
-      ctx.bezierCurveTo(-10, 26, 16, 27, 31, 15);
+      if (!r.eating || r.eatBites < 1) {
+        ctx.moveTo(35, -6); ctx.lineTo(44, -6);
+        ctx.moveTo(36,  6); ctx.lineTo(44,  6);
+      } else {
+        ctx.moveTo(4, -6); ctx.lineTo(44, -6);
+        ctx.moveTo(4,  6); ctx.lineTo(44,  6);
+      }
       ctx.stroke();
     }
 
