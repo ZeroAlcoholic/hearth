@@ -240,7 +240,9 @@ export class WebGL2Renderer {
 
   _createMRTFBO(w, h) {
     const gl = this.gl;
-    const albedoTex = this._createColorTexture(w, h, false);
+    // Use RGBA16F linear float for Albedo when EXT_color_buffer_float is available!
+    // Eliminates 8-bit linear quantization banding in dark night skies (0.002..0.02 linear -> 2048+ smooth steps!)
+    const albedoTex = this._createColorTexture(w, h, true);
     const normalTex = this._createColorTexture(w, h, false);
     const fbo = gl.createFramebuffer();
     gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);

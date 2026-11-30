@@ -19,7 +19,7 @@
 
 import { clamp, FIRE_MIN, FIRE_MAX } from '../game/state.js';
 
-const MASTER_GAIN = 0.62; // Comfortably restrained ambient master volume (~-3dB vs previous 0.88)
+const MASTER_GAIN = 0.42; // Gentle, calm meeting-room ambient level (~-3.4dB softer than 0.62)
 
 function makeSoftClipCurve() {
   const n = 256;
@@ -968,16 +968,17 @@ export class SoundscapeEngine {
     }
     this.windEnv += (this.windTarget - this.windEnv) * (1.0 - Math.exp(-stepDt * 0.85));
 
-    // Dynamic fire presence per scene:
-    // - Fireplace: 100% cozy stone-hearth acoustics
-    // - Aurora: 88% open-air campfire blended with Arctic wind
-    // - Beach: ~45% calm sand bonfire behind surf at idle, warming organically on fuel/bellows/roast interaction!
-    const beachInteract = clamp(
-      state.flare * 1.15 + bp * 0.95 + state.roast.sizzle * 0.75 + Math.max(0, state.fire - 0.65) * 1.1,
+    // Dynamic acoustic hierarchy per scene:
+    // - Scene 0 Fireplace: Wood fire is primary protagonist (100% fire + stone-hearth reverb)
+    // - Scene 1 Aurora:    Arctic wind is primary protagonist; campfire is gentle warm support (~36% idle -> warms on interaction)
+    // - Scene 2 Beach:     Ocean surf is primary protagonist; campfire is a delicate subtle whisper (~16% idle -> warms on interaction)
+    const interactWarmup = clamp(
+      state.flare * 1.15 + bp * 0.95 + state.roast.sizzle * 0.75 + Math.max(0, state.fire - 0.66) * 1.1,
       0, 1
     );
-    const beachFireScale = 0.45 + 0.45 * beachInteract;
-    const firePresence = (fireplaceMix * 1.0 + auroraMix * 0.88 + beachMix * beachFireScale) * this.breathEnv;
+    const auroraFireScale = 0.36 + 0.42 * interactWarmup;
+    const beachFireScale  = 0.16 + 0.42 * interactWarmup;
+    const firePresence = (fireplaceMix * 1.0 + auroraMix * auroraFireScale + beachMix * beachFireScale) * this.breathEnv;
 
     const rumbleLevel = (0.16 + fireNorm * 0.30) * firePresence * this.lapEnv;
     this.rumbleGain.gain.setTargetAtTime(rumbleLevel, now, 0.05);
@@ -989,34 +990,37 @@ export class SoundscapeEngine {
     this.fireBodyFilter.frequency.setTargetAtTime(520 + this.lapEnv * 260 + fireNorm * 190, now, 0.10);
 
     // True Stereo Convolver room reflections strictly indoors (fades to 0 in both Aurora & Beach!)
-    this.reverbSendGain.gain.setTargetAtTime(fireplaceMix * 0.32, now, 0.22);
+    this.reverbSendGain.gain.setTargetAtTime(fireplaceMix * 0.30, now, 0.22);
 
     // Convective draft whoosh swells on flares, bellows, AND when Arctic wind hits the campfire!
-    const windFireCoupling = auroraMix * Math.max(0, this.windEnv - 0.52) * 0.09;
-    const draftBoost = state.flare * 0.16 + Math.abs(state.windGust) * 0.075 + bp * 0.18 + windFireCoupling;
-    this.roarGain.gain.setTargetAtTime((0.010 + fireNorm * 0.028) * (fireplaceMix + auroraMix + beachMix * 0.55) + draftBoost, now, 0.09);
+    const windFireCoupling = auroraMix * Math.max(0, this.windEnv - 0.52) * 0.07;
+    const draftBoost = state.flare * 0.15 + Math.abs(state.windGust) * 0.07 + bp * 0.17 + windFireCoupling;
+    this.roarGain.gain.setTargetAtTime((0.010 + fireNorm * 0.028) * (fireplaceMix + auroraMix * 0.42 + beachMix * 0.20) + draftBoost, now, 0.09);
 
     // Continuous pressurized bellows nozzle air-jet (swells smoothly with bellowsPressure!)
     if (this.bellowsGain && this.bellowsFilter) {
-      this.bellowsGain.gain.setTargetAtTime(bp * 0.26, now, 0.06);
+      this.bellowsGain.gain.setTargetAtTime(bp * 0.25, now, 0.06);
       this.bellowsFilter.frequency.setTargetAtTime(260 + bp * 620, now, 0.08);
     }
 
-    // 3-tier wood crackles remain lively indoors/Aurora and sit gently behind surf on Beach
-    const crackleSceneScale = fireplaceMix * 1.0 + auroraMix * 0.94 + beachMix * (0.52 + 0.42 * beachInteract);
+    // 3-tier wood crackles: full indoors, gentle companion in Aurora, delicate whisper behind surf on Beach!
+    const crackleSceneScale =
+      fireplaceMix * 1.0 +
+      auroraMix * (0.44 + 0.40 * interactWarmup) +
+      beachMix * (0.22 + 0.46 * interactWarmup);
     this.crackleBus.gain.setTargetAtTime((0.54 + fireNorm * 0.42) * crackleSceneScale, now, 0.14);
 
-    // Aurora Merged Background: Wide Stereo Snowfield Breeze + Swelling Fjord Wind Gusts (Theme 1 only)
-    const bedLevel = auroraMix * (0.11 + this.windEnv * 0.15);
+    // Aurora Primary Soundscape: Wide Stereo Arctic Snowfield Wind + Swelling Fjord Gusts (Theme 1 — wind leads!)
+    const bedLevel = auroraMix * (0.16 + this.windEnv * 0.20);
     this.windBedGain.gain.setTargetAtTime(bedLevel, now, 0.24);
     this.windBedFilter.frequency.setTargetAtTime(360 + this.windEnv * 540, now, 0.28);
 
-    const gustLevel = auroraMix * (0.06 + Math.pow(this.windEnv, 1.45) * 0.19);
+    const gustLevel = auroraMix * (0.09 + Math.pow(this.windEnv, 1.38) * 0.24);
     this.windGustGain.gain.setTargetAtTime(gustLevel, now, 0.26);
     this.windFormant1.frequency.setTargetAtTime(175 + this.windEnv * 155, now, 0.32);
     this.windFormant2.frequency.setTargetAtTime(380 + this.windEnv * 290, now, 0.35);
 
-    // Starry Night Beach 1:1 Visual-Audio Synced Asymmetric 3-Layer Stereo Ocean Surf (Theme 2)
+    // Starry Night Beach Primary Soundscape: 1:1 Synced Asymmetric 3-Layer Stereo Ocean Surf (Theme 2 — waves lead!)
     if (this.oceanSwellGain && this.oceanSurfGain && this.oceanFoamGain) {
       const oc = state.ocean;
       const swE = clamp(oc.swellEnergy, 0, 1.25);
@@ -1024,11 +1028,11 @@ export class SoundscapeEngine {
       const fmE = clamp(oc.foamEnergy, 0, 1.20);
 
       // Layer 1: Far deep ocean sub-swell (40-155Hz Brown Noise)
-      this.oceanSwellGain.gain.setTargetAtTime(beachMix * (0.08 + swE * 0.20), now, 0.22);
+      this.oceanSwellGain.gain.setTargetAtTime(beachMix * (0.10 + swE * 0.24), now, 0.22);
       this.oceanSwellFilter.frequency.setTargetAtTime(44 + swE * 96 + crE * 18, now, 0.22);
 
       // Layer 2: Near breaking surf main body (180-1550Hz Pink Noise + 0.35-0.65s L/R shoreline sweep + crest Q!)
-      const surfEnv = 0.055 + swE * 0.075 + crE * 0.185 + fmE * 0.095;
+      const surfEnv = 0.070 + swE * 0.095 + crE * 0.230 + fmE * 0.115;
       this.oceanSurfGain.gain.setTargetAtTime(beachMix * surfEnv, now, 0.12);
       this.oceanSurfFilter.frequency.setTargetAtTime(195 + swE * 280 + crE * 960 + fmE * 210, now, 0.14);
       this.oceanSurfFilter.Q.setTargetAtTime(0.72 + crE * 1.05, now, 0.14);
@@ -1038,7 +1042,7 @@ export class SoundscapeEngine {
       }
 
       // Layer 3: Receding fine sand bubble-lace foam hiss (1600-3400Hz tail)
-      this.oceanFoamGain.gain.setTargetAtTime(beachMix * (0.008 + fmE * 0.068 + crE * 0.024), now, 0.16);
+      this.oceanFoamGain.gain.setTargetAtTime(beachMix * (0.012 + fmE * 0.088 + crE * 0.030), now, 0.16);
       this.oceanFoamFilter.frequency.setTargetAtTime(1750 + fmE * 1250 + crE * 420, now, 0.18);
     }
 
@@ -1049,17 +1053,19 @@ export class SoundscapeEngine {
     // Kettle gentle simmer (Indoor Hearth only)
     this.kettleGain.gain.setTargetAtTime(state.kettleSimmering ? 0.032 : 0.0, now, 0.35);
 
+    // Scale crackle arrival density gently when fire is in supporting/background role (Aurora/Beach idle)
+    const crackleRate = fireplaceMix * 1.0 + auroraMix * (0.68 + 0.32 * interactWarmup) + beachMix * (0.44 + 0.50 * interactWarmup);
+
     // Tier 1: Poisson micro-cinder ticks (speeds up 3.2x under bellows oxygen blast!)
-    this.cinderCooldown -= stepDt * (1.0 + bp * 2.4);
+    this.cinderCooldown -= stepDt * (crackleRate + bp * 2.4);
     if (this.cinderCooldown <= 0) {
       this.playMicroCinder(0.45 + 0.55 * fireNorm + bp * 0.55, (Math.random() - 0.5) * 0.5 + bp * 0.25);
-      // Exponential Poisson inter-arrival time
       const u = Math.max(0.04, Math.random());
       this.cinderCooldown = (-Math.log(u) * 0.36) / (0.65 + fireNorm * 0.75);
     }
 
     // Tier 2: Clustered modal dry oak pops & snaps (Poisson-burst clusters)
-    this.crackleCooldown -= stepDt;
+    this.crackleCooldown -= stepDt * crackleRate;
     if (this.crackleCooldown <= 0) {
       this.playWoodPop(0.52 + 0.62 * fireNorm, Math.random() < 0.44, (Math.random() - 0.5) * 0.55, 0);
       if (this.burstRemaining > 0) {
@@ -1075,14 +1081,14 @@ export class SoundscapeEngine {
     }
 
     // Tier 3: Occasional deep burning-timber stress crack / log shift
-    this.timberCooldown -= stepDt;
+    this.timberCooldown -= stepDt * crackleRate;
     if (this.timberCooldown <= 0) {
       this.playTimberShift(0.55 + 0.45 * fireNorm);
       this.timberCooldown = (6.5 + Math.random() * 8.5) / (0.75 + fireNorm * 0.45);
     }
 
     // Rare localized sap-steam vent
-    this.sapVentCooldown -= stepDt;
+    this.sapVentCooldown -= stepDt * crackleRate;
     if (this.sapVentCooldown <= 0) {
       this.playSapVent(0.48 + 0.55 * fireNorm);
       this.sapVentCooldown = (2.8 + Math.random() * 5.4) / (0.7 + fireNorm * 0.5);

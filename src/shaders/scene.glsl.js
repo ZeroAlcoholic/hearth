@@ -575,7 +575,7 @@ vec3 renderBeachDynamic(vec2 uv, float aspect, float t, float effFire, float emb
   float flicker = fireFlicker(t, effFire);
   vec2 fireUv = vec2(0.53, 0.125);
   float horizonY = 0.438;
-  float moonX = 0.68;
+  float moonX = 0.70;
   vec2 midUv = uv + uParallax * 0.011;
   vec2 fgUv = uv + uParallax * 0.016;
 
@@ -590,7 +590,8 @@ vec3 renderBeachDynamic(vec2 uv, float aspect, float t, float effFire, float emb
   // -----------------------------------------------------------------------
   if (midUv.y > horizonY + 0.004) {
     float starMask = smoothstep(0.16, 0.52, dot(albedo, vec3(0.333)));
-    float twinkle = mix(1.0, 0.80 + 0.20 * sin(t * 2.6 + hash21(floor(midUv * 185.0)) * 47.0), starMask);
+    float notMoon = smoothstep(0.023, 0.032, length(vec2((midUv.x - moonX) * aspect, midUv.y - 0.80)));
+    float twinkle = mix(1.0, 0.82 + 0.18 * sin(t * 2.5 + hash21(floor(midUv * 220.0)) * 47.0), starMask * notMoon);
     return albedo * twinkle;
   }
 
