@@ -7,16 +7,18 @@ import { SoundscapeEngine } from './audio/soundscape.js';
 
 /**
  * Hearth — Main Entry
- * - Fixed-timestep simulation (1/60s) decoupled from 3-State Dual-Monitor FPS Governor:
+ * - Zero-judder adaptive simulation step + 3-State Dual-Monitor FPS Governor:
  *     1) Hidden tab -> 0fps sleep + Audio suspend
  *     2) Visible & unfocused (working on Monitor 2) -> 24fps cinema-smooth ambient
  *     3) Focused & active interaction -> 60fps, smoothly stepping to 30fps after 4s idle
- * - Unified pure-icon floating visual dock (auto-hides completely after 2.8s idle)
+ * - Real GPU frame-pacing Auto-Quality Guard (3 tiers: 1080p High -> Balanced -> 720p Perf)
+ * - Touch-First + Desktop-Seamless Floating Dock & Diegetic Roast HUD
  */
 
 const FIXED_DT = 1 / 60;
 const DOCK_LEAVE_HIDE_MS = 550;
-const ACTIVE_FPS_HOLD_MS = 4000;
+const DOCK_TOUCH_HIDE_MS = 8500;
+const ACTIVE_FPS_HOLD_MS = 4500;
 
 const glCanvas = document.getElementById('gl-canvas');
 const uiCanvas = document.getElementById('overlay-canvas');
@@ -38,93 +40,188 @@ const audio = new SoundscapeEngine();
 
 overlay.resize(window.innerWidth, window.innerHeight);
 
-// Proximity-only bottom-edge auto-hide dock (never interrupts main canvas or Monitor-2 mouse travel!)
+// Pointer-type aware auto-hide dock (desktop hover proximity + effortless touchscreen reveal!)
 let lastActivityTime = performance.now();
 let pointerOverDock = false;
 let pointerInRevealZone = false;
+let isTouchSession = false;
 let uiHideTimer = null;
 
 const dockEl = document.getElementById('visual-dock');
+const dockPillEl = document.getElementById('dock-pill');
 const fuelGroupEl = document.getElementById('fuel-group');
+const roastHudEl = document.getElementById('roast-hud');
+const roastRingEl = document.getElementById('roast-ring');
+const roastQuadsGroupEl = document.getElementById('roast-quads');
+const roastQuadEls = [
+  document.getElementById('roast-q0'),
+  document.getElementById('roast-q1'),
+  document.getElementById('roast-q2'),
+  document.getElementById('roast-q3')
+];
 
-function markActive() {
-  // Keeps 60fps interactive responsiveness WITHOUT popping up the dock!
+function enableTouchMode() {
+  if (!isTouchSession) {
+    isTouchSession = true;
+    document.body.classList.add('touch-mode');
+  }
+}
+
+function markActive(pointerType) {
+  if (pointerType === 'touch') enableTouchMode();
   lastActivityTime = performance.now();
 }
 
-function showDock() {
+function isDockVisible() {
+  return !dockEl.classList.contains('hidden');
+}
+
+function showDock(touchPersist = false) {
   if (uiHideTimer) {
     clearTimeout(uiHideTimer);
     uiHideTimer = null;
   }
   dockEl.classList.remove('hidden');
+  dockPillEl.classList.add('hidden');
+  if (touchPersist || isTouchSession) {
+    scheduleDockHide(DOCK_TOUCH_HIDE_MS);
+  }
+}
+
+function hideDockImmediate() {
+  if (uiHideTimer) {
+    clearTimeout(uiHideTimer);
+    uiHideTimer = null;
+  }
+  pointerOverDock = false;
+  pointerInRevealZone = false;
+  dockEl.classList.add('hidden');
+  dockPillEl.classList.remove('hidden');
 }
 
 function scheduleDockHide(delayMs = DOCK_LEAVE_HIDE_MS) {
   if (uiHideTimer) clearTimeout(uiHideTimer);
   uiHideTimer = setTimeout(() => {
-    if (!pointerOverDock && !pointerInRevealZone) {
+    if (!pointerOverDock && !pointerInRevealZone && !interactions.dragPreview.active) {
       dockEl.classList.add('hidden');
+      dockPillEl.classList.remove('hidden');
     }
   }, delayMs);
 }
 
-// Reveal dock ONLY when cursor approaches the bottom-center trigger zone (like macOS auto-hide dock)
+// Bottom reveal pill: tap OR swipe upward to open dock on touchscreens!
+let pillSwipeY = 0;
+dockPillEl.addEventListener('pointerdown', (e) => {
+  e.preventDefault();
+  audio.ensureInit();
+  markActive(e.pointerType);
+  pillSwipeY = e.clientY;
+  showDock(e.pointerType === 'touch');
+});
+dockPillEl.addEventListener('pointermove', (e) => {
+  if (e.buttons > 0 && pillSwipeY - e.clientY > 12) {
+    showDock(e.pointerType === 'touch');
+  }
+});
+
+// Desktop mouse: reveal dock ONLY when cursor approaches bottom-center trigger zone (macOS-style)
 window.addEventListener('pointermove', (e) => {
+  if (e.pointerType === 'touch') return;
   const w = Math.max(window.innerWidth, 1);
   const h = Math.max(window.innerHeight, 1);
-  const inBottomBand = e.clientY >= h - 92;
-  const inCenterSpan = Math.abs(e.clientX - w * 0.5) <= Math.max(300, w * 0.24);
+  const inBottomBand = e.clientY >= h - 96;
+  const inCenterSpan = Math.abs(e.clientX - w * 0.5) <= Math.max(320, w * 0.26);
   const nowInZone = inBottomBand && inCenterSpan;
 
   if (nowInZone) {
     pointerInRevealZone = true;
-    // Don't pop dock up if user is actively dragging a roasting stick low near the bottom
     if (state.roast.tool === 'none' || e.clientY >= h - 64) {
-      showDock();
+      showDock(false);
     }
   } else if (pointerInRevealZone) {
     pointerInRevealZone = false;
-    scheduleDockHide();
+    scheduleDockHide(DOCK_LEAVE_HIDE_MS);
   }
 }, { passive: true });
 
-// Hide dock immediately when cursor leaves the browser window (e.g. moving to Monitor 2!)
+// Hide dock promptly when desktop mouse leaves window (e.g. moving to Monitor 2!)
 document.addEventListener('mouseleave', () => {
+  if (isTouchSession) return;
   pointerOverDock = false;
   pointerInRevealZone = false;
   scheduleDockHide(220);
 });
 
 window.addEventListener('blur', () => {
-  pointerOverDock = false;
-  pointerInRevealZone = false;
-  dockEl.classList.add('hidden');
+  hideDockImmediate();
 });
 
 dockEl.addEventListener('mouseenter', () => {
+  if (isTouchSession) return;
   pointerOverDock = true;
-  showDock();
+  showDock(false);
 });
 dockEl.addEventListener('mouseleave', () => {
+  if (isTouchSession) return;
   pointerOverDock = false;
-  scheduleDockHide();
+  scheduleDockHide(DOCK_LEAVE_HIDE_MS);
 });
+dockEl.addEventListener('pointerdown', (e) => {
+  markActive(e.pointerType);
+  if (e.pointerType === 'touch') {
+    scheduleDockHide(DOCK_TOUCH_HIDE_MS);
+  }
+});
+
+function roastQuadColor(tool, d) {
+  if (tool === 'steak') {
+    if (d < 0.35) return '#c44b45';
+    if (d < 0.85) return '#b06436';
+    if (d < 1.08) return '#783c1c';
+    return '#2b1a14';
+  }
+  if (d < 0.32) return '#efeae0';
+  if (d < 0.85) return '#e59c3c';
+  if (d < 1.08) return '#9c521b';
+  return '#2e1d16';
+}
+
+function syncRoastRing() {
+  const tool = state.roast.tool;
+  if (tool === 'none') return;
+  const s = state.roast.sides;
+  for (let q = 0; q < 4; q++) {
+    roastQuadEls[q].setAttribute('stroke', roastQuadColor(tool, s[q]));
+  }
+  const deg = (-state.roast.angle * 180 / Math.PI).toFixed(1);
+  roastQuadsGroupEl.style.transform = `rotate(${deg}deg)`;
+  const summary = state.getRoastSummary();
+  roastRingEl.classList.toggle('perfect', summary.stage === 'perfect' && !state.roast.onFire);
+}
 
 function updateRoastUI() {
   const tool = state.roast.tool;
   document.getElementById('btn-marshmallow').classList.toggle('active', tool === 'marshmallow');
   document.getElementById('btn-steak').classList.toggle('active', tool === 'steak');
-  uiCanvas.style.cursor = tool !== 'none' ? 'none' : 'default';
+  roastHudEl.classList.toggle('hidden', tool === 'none');
+  uiCanvas.style.cursor = (tool !== 'none' && !isTouchSession) ? 'none' : 'default';
+  if (tool !== 'none') {
+    syncRoastRing();
+    if (isTouchSession) hideDockImmediate();
+  }
 }
 
 const interactions = new InteractionController(uiCanvas, state, particles, audio, {
   onActivity: markActive,
   onRoastEnd: updateRoastUI,
-  onRoastCancel: updateRoastUI
+  onRoastCancel: updateRoastUI,
+  onTouchBottomEdge: () => showDock(true),
+  onTapEmptyCanvas: () => {
+    if (isDockVisible()) hideDockImmediate();
+  }
 });
 
-// Pure-icon fuel buttons (click OR drag-to-throw)
+// Pure-icon fuel buttons (tap OR smooth captured drag-to-throw on touch & mouse!)
 const ITEM_SVGS = {
   oak: '<path d="M4 15.5l11.5-7.5 4.2 3-11.5 7.5-4.2-3z"/><circle cx="17" cy="9.2" r="2.2"/>',
   pinecone: '<path d="M12 3c3.8 2 5.8 5.8 5.8 9.6a5.8 5.8 0 1 1-11.6 0c0-3.8 2-7.6 5.8-9.6z"/><path d="M8.5 10h7M7.5 14h9"/>',
@@ -147,34 +244,55 @@ function buildFuelGroup() {
     if (item.auroraOnly) btn.dataset.auroraOnly = 'true';
     btn.innerHTML = `<svg viewBox="0 0 24 24">${ITEM_SVGS[item.id]}</svg>`;
 
-    let downX = 0, downY = 0, dragged = false;
     btn.addEventListener('pointerdown', (e) => {
       if (e.button !== 0) return;
-      downX = e.clientX;
-      downY = e.clientY;
-      dragged = false;
+      e.preventDefault();
+      audio.ensureInit();
+      markActive(e.pointerType);
+
+      const pid = e.pointerId;
+      const pType = e.pointerType;
+      const downX = e.clientX;
+      const downY = e.clientY;
+      const threshold = pType === 'touch' ? 10 : 8;
+      let dragged = false;
+
+      // Capture pointer so dragging upward off the dock NEVER triggers browser touch-scroll cancel!
+      try { btn.setPointerCapture(pid); } catch (_) {}
+
       const onMove = (me) => {
-        if (!dragged && Math.hypot(me.clientX - downX, me.clientY - downY) > 10) {
+        if (me.pointerId !== pid) return;
+        if (!dragged && Math.hypot(me.clientX - downX, me.clientY - downY) > threshold) {
           dragged = true;
-          interactions.beginItemDrag(item.id, me.clientX, me.clientY);
+          interactions.beginItemDrag(item.id, me.clientX, me.clientY, pid, pType);
         }
       };
+
       const cleanup = () => {
+        try { btn.releasePointerCapture(pid); } catch (_) {}
         window.removeEventListener('pointermove', onMove);
         window.removeEventListener('pointerup', onUp);
         window.removeEventListener('pointercancel', onCancel);
       };
-      const onCancel = () => cleanup();
-      const onUp = () => {
+
+      const onCancel = (ce) => {
+        if (ce.pointerId !== pid) return;
+        cleanup();
+      };
+
+      const onUp = (ue) => {
+        if (ue.pointerId !== pid) return;
         cleanup();
         if (!dragged) {
           const rect = btn.getBoundingClientRect();
           const sx = (rect.left + rect.width * 0.5) / Math.max(window.innerWidth, 1);
           const sy = (rect.top + rect.height * 0.5) / Math.max(window.innerHeight, 1);
-          interactions.tossItem(item.id, sx, sy);
+          interactions.tossItem(item.id, sx, sy, 0, -0.55);
         }
+        if (isTouchSession) scheduleDockHide(DOCK_TOUCH_HIDE_MS);
         btn.blur();
       };
+
       window.addEventListener('pointermove', onMove);
       window.addEventListener('pointerup', onUp);
       window.addEventListener('pointercancel', onCancel);
@@ -221,14 +339,45 @@ document.getElementById('btn-steak').addEventListener('click', (e) => {
   updateRoastUI();
 });
 
-document.getElementById('btn-bellows').addEventListener('pointerdown', (e) => {
+// Roast HUD pill actions (touch & desktop one-tap flip / enjoy)
+document.getElementById('btn-roast-flip').addEventListener('pointerdown', (e) => {
+  e.preventDefault();
+  e.stopPropagation();
+  markActive(e.pointerType);
+  interactions.flipRoast(Math.PI * 0.5);
+  e.currentTarget.blur();
+});
+
+document.getElementById('btn-roast-done').addEventListener('pointerdown', (e) => {
+  e.preventDefault();
+  e.stopPropagation();
+  markActive(e.pointerType);
+  interactions.finishRoast();
+  e.currentTarget.blur();
+});
+
+// Pointer-captured Bellows button (stays active smoothly on touchscreen even if finger drifts!)
+const btnBellows = document.getElementById('btn-bellows');
+let bellowsPointerId = null;
+btnBellows.addEventListener('pointerdown', (e) => {
+  e.preventDefault();
   e.currentTarget.blur();
   audio.ensureInit();
-  markActive();
+  markActive(e.pointerType);
+  bellowsPointerId = e.pointerId;
+  try { btnBellows.setPointerCapture(e.pointerId); } catch (_) {}
   state.bellowsActive = true;
   audio.playBellowsBurst();
 });
-window.addEventListener('pointerup', () => { state.bellowsActive = false; });
+const releaseBellows = (e) => {
+  if (bellowsPointerId !== null && e.pointerId === bellowsPointerId) {
+    try { btnBellows.releasePointerCapture(bellowsPointerId); } catch (_) {}
+    bellowsPointerId = null;
+    state.bellowsActive = false;
+  }
+};
+window.addEventListener('pointerup', releaseBellows);
+window.addEventListener('pointercancel', releaseBellows);
 
 let isMuted = false;
 document.getElementById('btn-mute').addEventListener('click', (e) => {
@@ -273,23 +422,25 @@ window.addEventListener('resize', () => {
 });
 
 // =========================================================================
-// 3-State Dual-Monitor FPS Governor + Fixed-Timestep Loop + Auto-Quality Guard
+// 3-State Dual-Monitor FPS Governor + Zero-Judder Step + GPU Quality Guard
 // =========================================================================
 let rafId = null;
 let lastFrameTime = 0;
 let simAccumulator = 0;
 let lastUiMeterUpdate = 0;
 let currentTargetFps = 30;
+let emaFrameMs = 16.7;
 let slowFrameSec = 0;
-let lowQualityActive = false;
+let qualityTier = 0;
 
 const fireBarFill = document.getElementById('fire-bar-fill');
 
 function computeTargetFps(now) {
   if (document.hidden) return 0;
-  if (!document.hasFocus()) return 24;
+  const recentTouchOrInput = (now - lastActivityTime) < ACTIVE_FPS_HOLD_MS;
+  if (!document.hasFocus() && !recentTouchOrInput) return 24;
   const activeInteraction =
-    (now - lastActivityTime < ACTIVE_FPS_HOLD_MS) ||
+    recentTouchOrInput ||
     state.roast.tool !== 'none' ||
     interactions.dragPreview.active ||
     state.bellowsActive ||
@@ -301,7 +452,7 @@ function handleItemLand(itemId, x, y) {
   state.applyItemImpact(itemId);
   audio.playItemImpact(itemId);
   if (itemId === 'oak') {
-    particles.spawnSparkBurst(x, y, 28, 1.25, 0, state.chemMix);
+    particles.spawnSparkBurst(x, y, 30, 1.28, 0, state.chemMix);
   } else if (itemId === 'pinecone') {
     particles.spawnSparkBurst(x, y, 52, 1.55, 0, state.chemMix);
   } else if (itemId === 'paper') {
@@ -327,21 +478,28 @@ function frameLoop(now) {
     return;
   }
 
-  const rawDt = lastFrameTime ? Math.min((now - lastFrameTime) / 1000, 0.1) : FIXED_DT;
+  const deltaMs = lastFrameTime ? Math.min(now - lastFrameTime, 100) : 16.67;
+  const rawDt = deltaMs * 0.001;
   lastFrameTime = now;
 
-  simAccumulator += rawDt;
+  // Zero-judder simulation step: exact 1 step per display refresh at 40-144Hz, fixed substeps on larger gaps
   const aspect = Math.max(window.innerWidth, 1) / Math.max(window.innerHeight, 1);
-  let steps = 0;
-  while (simAccumulator >= FIXED_DT && steps < 6) {
-    state.step(FIXED_DT);
-    particles.step(FIXED_DT, state, handleItemLand, aspect);
-    simAccumulator -= FIXED_DT;
-    steps++;
+  if (rawDt <= 0.025) {
+    state.step(rawDt);
+    particles.step(rawDt, state, handleItemLand, aspect);
+    simAccumulator = 0;
+  } else {
+    simAccumulator = Math.min(simAccumulator + rawDt, FIXED_DT * 4);
+    let steps = 0;
+    while (simAccumulator >= FIXED_DT && steps < 4) {
+      state.step(FIXED_DT);
+      particles.step(FIXED_DT, state, handleItemLand, aspect);
+      simAccumulator -= FIXED_DT;
+      steps++;
+    }
   }
   audio.update(rawDt, state);
 
-  const t0 = performance.now();
   renderer.render({
     time: state.time,
     fire: state.fire,
@@ -356,21 +514,28 @@ function frameLoop(now) {
     auroraSubstorm: state.auroraSubstorm
   });
   overlay.render(state, particles, interactions.dragPreview);
-  const renderMs = performance.now() - t0;
 
-  if (!lowQualityActive && renderMs > 16.0) {
-    slowFrameSec += rawDt;
-    if (slowFrameSec >= 2.0) {
-      lowQualityActive = true;
-      renderer.setQualityTier(true);
+  // Real GPU-aware frame-pacing Auto-Quality Guard (measures actual delivered frame delta at 60fps!)
+  if (currentTargetFps === 60 && qualityTier < 2) {
+    emaFrameMs = emaFrameMs * 0.90 + deltaMs * 0.10;
+    const thresholdMs = qualityTier === 0 ? 23.5 : 29.0;
+    if (emaFrameMs > thresholdMs) {
+      slowFrameSec += rawDt;
+      if (slowFrameSec >= 2.4) {
+        qualityTier++;
+        slowFrameSec = 0;
+        emaFrameMs = 16.7;
+        renderer.setQualityTier(qualityTier);
+      }
+    } else {
+      slowFrameSec = Math.max(0, slowFrameSec - rawDt * 0.5);
     }
-  } else {
-    slowFrameSec = Math.max(0, slowFrameSec - rawDt * 0.5);
   }
 
-  if (now - lastUiMeterUpdate > 160) {
+  if (now - lastUiMeterUpdate > 140) {
     lastUiMeterUpdate = now;
     fireBarFill.style.width = `${Math.round(state.fire * 100)}%`;
+    if (state.roast.tool !== 'none') syncRoastRing();
   }
 }
 
@@ -390,8 +555,7 @@ document.addEventListener('visibilitychange', () => {
 });
 
 buildFuelGroup();
-// Start completely hidden for pure unobstructed wallpaper immersion!
-dockEl.classList.add('hidden');
+hideDockImmediate();
 rafId = requestAnimationFrame(frameLoop);
 
 // Diagnostic inspection hook
@@ -401,7 +565,8 @@ window.__LIVE_BACKDROP__ = {
   renderer,
   interactions,
   getFpsTarget: () => currentTargetFps,
-  isLowQuality: () => lowQualityActive,
+  getQualityTier: () => qualityTier,
+  isLowQuality: () => qualityTier > 0,
   setThemeImmediate: (idx) => {
     state.targetTheme = idx;
     state.themeMix = idx;

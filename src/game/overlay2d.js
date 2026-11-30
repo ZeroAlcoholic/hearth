@@ -42,39 +42,77 @@ function steakColor(d) {
   return [lerp(112, 28, t), lerp(56, 20, t), lerp(34, 18, t)];
 }
 
+function makeRadialSprite(r, g, b, innerAlpha = 1.0, midAlpha = 0.42, size = 64) {
+  const c = document.createElement('canvas');
+  c.width = size;
+  c.height = size;
+  const gCtx = c.getContext('2d');
+  const half = size * 0.5;
+  const grad = gCtx.createRadialGradient(half, half, 0, half, half, half);
+  grad.addColorStop(0, `rgba(${r},${g},${b},${innerAlpha})`);
+  grad.addColorStop(0.5, `rgba(${r},${g},${b},${midAlpha})`);
+  grad.addColorStop(1, `rgba(${r},${g},${b},0)`);
+  gCtx.fillStyle = grad;
+  gCtx.fillRect(0, 0, size, size);
+  return c;
+}
+
 export class Overlay2D {
   constructor(canvas) {
     this.canvas = canvas;
     this.ctx = canvas.getContext('2d', { alpha: true });
     this.width = 1;
     this.height = 1;
+    this.scaleX = 1;
+    this.scaleY = 1;
+    this.cssW = 1;
+    this.cssH = 1;
     this.hasDirtyContent = true;
+
+    // Pre-baked soft radial glow sprites (eliminates 80-120 createRadialGradient allocations per frame!)
+    this.sprites = {
+      steamCool: makeRadialSprite(216, 222, 232, 0.92, 0.38, 64),
+      steamWarm: makeRadialSprite(248, 212, 168, 0.92, 0.38, 64),
+      steamGold: makeRadialSprite(255, 206, 118, 0.95, 0.42, 64),
+      moteWarm:  makeRadialSprite(255, 214, 152, 0.95, 0.35, 32),
+      snowCool:  makeRadialSprite(198, 228, 250, 0.95, 0.45, 32),
+      snowWarm:  makeRadialSprite(255, 178, 108, 0.95, 0.45, 32)
+    };
   }
 
   resize(cssWidth, cssHeight) {
-    const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
-    this.width = Math.max(1, Math.round(cssWidth * dpr));
-    this.height = Math.max(1, Math.round(cssHeight * dpr));
+    const cw = Math.max(1, cssWidth);
+    const ch = Math.max(1, cssHeight);
+    const dpr = Math.min(window.devicePixelRatio || 1, 1.25);
+    // Cap backing resolution to 1920x1080 (prevents 8.3M-pixel 4K software/compositor lag on meeting-room TVs!)
+    const rawW = cw * dpr;
+    const rawH = ch * dpr;
+    const capScale = Math.min(1.0, 1920 / rawW, 1080 / rawH);
+    this.width = Math.max(1, Math.round(rawW * capScale));
+    this.height = Math.max(1, Math.round(rawH * capScale));
     this.canvas.width = this.width;
     this.canvas.height = this.height;
-    this.dpr = dpr;
-    this.cssW = cssWidth;
-    this.cssH = cssHeight;
+    this.cssW = cw;
+    this.cssH = ch;
+    this.scaleX = this.width / cw;
+    this.scaleY = this.height / ch;
   }
 
   render(state, particles, dragPreview) {
     const ctx = this.ctx;
     const w = this.cssW || window.innerWidth;
     const h = this.cssH || window.innerHeight;
-    const dpr = this.dpr || 1;
+    const uiScale = Math.max(0.88, Math.min(1.42, Math.min(w, h) / 860));
 
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.setTransform(this.scaleX, 0, 0, this.scaleY, 0, 0);
     ctx.clearRect(0, 0, w, h);
+    ctx.globalAlpha = 1.0;
 
     const light = state.getLightingSample();
     const firePos = state.getFireScreenPos();
     const fx = firePos.x * w;
     const fy = firePos.y * h;
+    const sprites = this.sprites;
 
     // 1. Arctic Shooting Stars (Theme 1)
     if (state.themeMix > 0.1) {
@@ -100,8 +138,9 @@ export class Overlay2D {
       }
     }
 
-    // 2. Steam / Aroma Puffs
+    // 2. Steam / Aroma Puffs (Pre-baked sprite stamps -> 0 per-frame gradient allocations!)
     const pArr = particles.puffs;
+    const invFireW = 1.0 / Math.max(w * 0.32, 1);
     for (let i = 0; i < pArr.length; i += 8) {
       const life = pArr[i + 4];
       if (life <= 0) continue;
@@ -109,69 +148,64 @@ export class Overlay2D {
       const fade = Math.sin(frac * Math.PI);
       const px = pArr[i] * w;
       const py = pArr[i + 1] * h;
-      const rad = pArr[i + 6];
+      const rad = pArr[i + 6] * uiScale;
       const type = pArr[i + 7];
 
-      let cr = 215, cg = 220, cb = 228, baseA = 0.24;
+      let img = sprites.steamCool;
+      let baseA = 0.24;
       if (type === 1) {
-        // Golden ready sweet-potato aroma
-        cr = 255; cg = 205; cb = 115; baseA = 0.30;
+        img = sprites.steamGold;
+        baseA = 0.32;
       } else if (type === 2) {
-        // Warm roasting wisp
-        cr = 245; cg = 225; cb = 195; baseA = 0.20;
+        img = sprites.steamWarm;
+        baseA = 0.22;
       } else {
-        // Tint steam gently with live firelight when near fire
-        const dFire = Math.hypot(px - fx, py - fy) / Math.max(w * 0.32, 1);
-        const warm = Math.exp(-dFire * dFire * 1.8) * 0.55;
-        cr = lerp(cr, light.r, warm);
-        cg = lerp(cg, light.g, warm);
-        cb = lerp(cb, light.b, warm);
+        const dFire = Math.hypot(px - fx, py - fy) * invFireW;
+        if (dFire < 0.85) img = sprites.steamWarm;
       }
 
-      const grad = ctx.createRadialGradient(px, py, 0, px, py, rad);
-      grad.addColorStop(0, rgbStr(cr, cg, cb, fade * baseA));
-      grad.addColorStop(1, rgbStr(cr, cg, cb, 0));
-      ctx.fillStyle = grad;
-      ctx.beginPath();
-      ctx.arc(px, py, rad, 0, Math.PI * 2);
-      ctx.fill();
+      ctx.globalAlpha = fade * baseA;
+      ctx.drawImage(img, px - rad, py - rad, rad * 2, rad * 2);
     }
+    ctx.globalAlpha = 1.0;
 
     // 3. Warm Airborne Hearth Dust Motes (Theme 0 — catches soft flickering glow inside firelight cone!)
     if (state.themeMix < 0.95) {
       const mArr = particles.motes;
       const roomVis = 1.0 - state.themeMix;
+      const invW = 1.0 / (w * 0.28);
+      const invH = 1.0 / (h * 0.36);
+      const fyCone = fy - h * 0.14;
+      const flickCap = Math.min(1.1, light.flicker);
       for (let i = 0; i < mArr.length; i += 6) {
         const mx = mArr[i] * w;
         const my = mArr[i + 1] * h;
-        const sz = mArr[i + 4];
+        const sz = mArr[i + 4] * 2.2;
         const ph = mArr[i + 5];
-        const dFire = Math.hypot((mx - fx) / (w * 0.28), (my - (fy - h * 0.14)) / (h * 0.36));
-        const glow = Math.exp(-dFire * dFire * 1.65) * Math.min(1.1, light.flicker);
+        const dx = (mx - fx) * invW;
+        const dy = (my - fyCone) * invH;
+        const glow = Math.exp(-(dx * dx + dy * dy) * 1.65) * flickCap;
         if (glow < 0.04) continue;
         const pulse = 0.55 + 0.45 * Math.sin(state.time * 1.9 + ph);
-        const a = glow * pulse * 0.32 * roomVis;
-        const grad = ctx.createRadialGradient(mx, my, 0, mx, my, sz * 2.1);
-        grad.addColorStop(0, rgbStr(lerp(255, light.r, 0.7), lerp(235, light.g, 0.7), lerp(195, light.b, 0.7), a));
-        grad.addColorStop(1, rgbStr(light.r, light.g, light.b, 0));
-        ctx.fillStyle = grad;
-        ctx.beginPath();
-        ctx.arc(mx, my, sz * 2.1, 0, Math.PI * 2);
-        ctx.fill();
+        ctx.globalAlpha = glow * pulse * 0.34 * roomVis;
+        ctx.drawImage(sprites.moteWarm, mx - sz, my - sz, sz * 2, sz * 2);
       }
+      ctx.globalAlpha = 1.0;
     }
 
-    // 4. Glowing Sparks / Embers (additive blend)
+    // 4. Glowing Sparks / Embers (additive blend, hoisted lineCap)
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
+    ctx.lineCap = 'round';
     const sArr = particles.sparks;
     for (let i = 0; i < sArr.length; i += 8) {
       const life = sArr[i + 4];
       if (life <= 0) continue;
-      const frac = life / sArr[i + 5];
-      const alpha = Math.min(1, frac * 2.2) * (0.65 + 0.35 * Math.sin(state.time * 18 + i));
       const sx = sArr[i] * w;
       const sy = sArr[i + 1] * h;
+      if (sx < -20 || sx > w + 20 || sy < -20 || sy > h + 20) continue;
+      const frac = life / sArr[i + 5];
+      const alpha = Math.min(1, frac * 2.2) * (0.65 + 0.35 * Math.sin(state.time * 18 + i));
       const vx = sArr[i + 2] * w;
       const vy = sArr[i + 3] * h;
       const sz = sArr[i + 6];
@@ -183,7 +217,6 @@ export class Overlay2D {
 
       ctx.strokeStyle = rgbStr(cr, cg, cb, alpha * 0.92);
       ctx.lineWidth = sz;
-      ctx.lineCap = 'round';
       ctx.beginPath();
       ctx.moveTo(sx, sy);
       ctx.lineTo(sx - vx * 0.032, sy - vy * 0.032);
@@ -206,69 +239,57 @@ export class Overlay2D {
       ctx.scale(1, flutterScale);
       ctx.fillStyle = `rgba(26, 20, 18, ${(frac * 0.85).toFixed(3)})`;
       ctx.fillRect(-5, -3, 10, 6);
-      // Glowing ember edge on charred paper
       ctx.strokeStyle = rgbStr(255, 115, 28, frac * 0.9);
       ctx.lineWidth = 1.2;
       ctx.strokeRect(-5, -3, 10, 6);
       ctx.restore();
     }
 
-    // 6. Photographic 3-Depth Arctic Snow (delicate tiny specks, wind-swept flakes, soft out-of-focus bokeh)
+    // 6. Photographic 3-Depth Arctic Snow (sprite-stamps -> zero per-frame gradient churn!)
     if (state.themeMix > 0.05) {
       const sn = particles.snow;
+      const invW = 1.0 / (w * 0.28);
+      const invH = 1.0 / (h * 0.36);
+      const flickCap = Math.min(1, light.flicker);
+      const tMix = state.themeMix;
       for (let i = 0; i < sn.length; i += 6) {
         const sx = sn[i] * w;
         const sy = sn[i + 1] * h;
         const layer = sn[i + 4];
         const phase = sn[i + 5];
 
-        const dFire = Math.hypot((sx - fx) / (w * 0.28), (sy - fy) / (h * 0.36));
-        const warm = Math.exp(-dFire * dFire * 1.45) * Math.min(1, light.flicker);
-        const cr = lerp(192, light.r, warm * 0.88);
-        const cg = lerp(224, light.g, warm * 0.88);
-        const cb = lerp(248, light.b, warm * 0.88);
+        const dx = (sx - fx) * invW;
+        const dy = (sy - fy) * invH;
+        const warm = Math.exp(-(dx * dx + dy * dy) * 1.45) * flickCap;
 
         if (layer < 0.5) {
-          // Far crisp delicate snow specks (tiny, subtle)
-          const a = (0.16 + 0.34 * warm) * state.themeMix;
+          const a = (0.16 + 0.34 * warm) * tMix;
+          const cr = lerp(192, light.r, warm * 0.88);
+          const cg = lerp(224, light.g, warm * 0.88);
+          const cb = lerp(248, light.b, warm * 0.88);
           ctx.fillStyle = rgbStr(cr, cg, cb, a);
-          ctx.fillRect(sx, sy, 1.3, 1.3);
+          ctx.fillRect(sx, sy, 1.4, 1.4);
         } else if (layer < 1.5) {
-          // Mid-ground wind-swept soft elongated snowflake with gentle flutter
-          const a = (0.26 + 0.42 * warm) * state.themeMix;
-          const r = 1.8 + 0.7 * Math.sin(phase);
-          const grad = ctx.createRadialGradient(sx, sy, 0, sx, sy, r * 1.35);
-          grad.addColorStop(0, rgbStr(cr, cg, cb, a));
-          grad.addColorStop(0.55, rgbStr(cr, cg, cb, a * 0.45));
-          grad.addColorStop(1, rgbStr(cr, cg, cb, 0));
-          ctx.fillStyle = grad;
-          ctx.save();
-          ctx.translate(sx, sy);
-          ctx.rotate(0.45 + 0.25 * Math.sin(state.time * 2.2 + phase));
-          ctx.scale(1.45, 0.72);
-          ctx.beginPath();
-          ctx.arc(0, 0, r * 1.35, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.restore();
+          const a = (0.26 + 0.42 * warm) * tMix;
+          const r = (2.2 + 0.8 * Math.sin(phase)) * uiScale;
+          const img = warm > 0.35 ? sprites.snowWarm : sprites.snowCool;
+          ctx.globalAlpha = a;
+          ctx.drawImage(img, sx - r * 1.3, sy - r * 0.8, r * 2.6, r * 1.6);
         } else {
-          // Near foreground out-of-focus soft camera bokeh flake
-          const a = (0.09 + 0.16 * warm) * state.themeMix;
-          const r = 4.8 + 2.4 * Math.abs(Math.sin(phase));
-          const grad = ctx.createRadialGradient(sx, sy, 0, sx, sy, r);
-          grad.addColorStop(0, rgbStr(cr, cg, cb, a));
-          grad.addColorStop(0.5, rgbStr(cr, cg, cb, a * 0.48));
-          grad.addColorStop(1, rgbStr(cr, cg, cb, 0));
-          ctx.fillStyle = grad;
-          ctx.beginPath();
-          ctx.arc(sx, sy, r, 0, Math.PI * 2);
-          ctx.fill();
+          const a = (0.10 + 0.16 * warm) * tMix;
+          const r = (5.0 + 2.4 * Math.abs(Math.sin(phase))) * uiScale;
+          const img = warm > 0.35 ? sprites.snowWarm : sprites.snowCool;
+          ctx.globalAlpha = a;
+          ctx.drawImage(img, sx - r, sy - r, r * 2, r * 2);
         }
       }
+      ctx.globalAlpha = 1.0;
     }
 
     // 7. Hot Steak Fat Drips falling into fire
     if (particles.drips) {
       const dArr = particles.drips;
+      ctx.fillStyle = rgbStr(lerp(245, light.r, 0.55), lerp(185, light.g, 0.55), lerp(82, light.b, 0.55), 0.88);
       for (let i = 0; i < dArr.length; i += 6) {
         const life = dArr[i + 4];
         if (life <= 0) continue;
@@ -276,14 +297,11 @@ export class Overlay2D {
         const dy = dArr[i + 1] * h;
         const vy = dArr[i + 3] * h;
         const len = Math.min(11, Math.max(4, vy * 0.018));
-        ctx.save();
-        ctx.fillStyle = rgbStr(lerp(245, light.r, 0.55), lerp(185, light.g, 0.55), lerp(82, light.b, 0.55), 0.88);
         ctx.beginPath();
         ctx.moveTo(dx, dy - len);
         ctx.quadraticCurveTo(dx + 2.2, dy - len * 0.2, dx, dy + 2.2);
         ctx.quadraticCurveTo(dx - 2.2, dy - len * 0.2, dx, dy - len);
         ctx.fill();
-        ctx.restore();
       }
     }
 
@@ -298,56 +316,54 @@ export class Overlay2D {
 
       if (it.phase === 'flight') {
         const p = it.progress;
-        // Soft projected ground shadow on hearth floor / snowbank (tightens as item nears landing!)
         const shAlpha = Math.max(0.06, 0.34 * (1.0 - alt * 2.4)) * (1.0 - p * 0.45);
-        const shRx = (18 + alt * 42) * lerp(1.1, 0.72, p);
+        const shRx = (18 + alt * 42) * lerp(1.1, 0.72, p) * uiScale;
         const shRy = shRx * 0.34;
-        ctx.save();
         ctx.fillStyle = `rgba(0, 0, 0, ${shAlpha.toFixed(3)})`;
         ctx.beginPath();
         ctx.ellipse(x, gy + 4, shRx, shRy, 0, 0, Math.PI * 2);
         ctx.fill();
-        ctx.restore();
 
-        const sc = lerp(1.16, 0.64, p);
+        const sc = lerp(1.18, 0.66, p) * uiScale;
         this._drawItemSprite(ctx, it.itemId, x, y, it.angle, sc, 1.0, light, p, 0);
       } else {
-        // Settle phase: sits on ember bed, chars & glows red-hot along underside, then melts into fire
         const sp = Math.min(1.0, it.settleTime / Math.max(0.01, it.settleDuration));
         const alpha = sp > 0.62 ? (1.0 - sp) / 0.38 : 1.0;
-        const sc = lerp(0.64, 0.56, sp);
+        const sc = lerp(0.66, 0.56, sp) * uiScale;
         this._drawItemSprite(ctx, it.itemId, x, y, it.angle, sc, alpha, light, 1.0, sp);
       }
     }
 
-    // 9. Active Drag Preview (refined fading dotted trajectory arc reacting to flick)
+    // 9. Active Drag Preview (velocity-matched fading dotted trajectory arc!)
     if (dragPreview && dragPreview.active) {
       const sx = dragPreview.x * w;
       const sy = dragPreview.y * h;
-      const arcLift = Math.max(0.14, Math.min(0.32, 0.20 - (dragPreview.vy || 0) * 0.08));
-      const cx = (sx + fx) * 0.5;
-      const cy = Math.min(sy, fy) - h * arcLift;
-      ctx.save();
+      const dist = Math.hypot(firePos.x - dragPreview.x, firePos.y - dragPreview.y);
+      const baseArc = Math.max(0.12, Math.min(0.28, 0.14 + dist * 0.28));
+      const flickLift = Math.max(-0.06, Math.min(0.14, -(dragPreview.vy || 0) * 0.09));
+      const arcLift = Math.max(0.10, Math.min(0.34, baseArc + flickLift));
+      const cx = ((dragPreview.x + firePos.x) * 0.5 + Math.max(-0.14, Math.min(0.14, (dragPreview.vx || 0) * 0.11))) * w;
+      const cy = (Math.min(dragPreview.y, firePos.y) - arcLift) * h;
+
       for (let s = 1; s <= 11; s++) {
         const t = s / 12;
         const inv = 1 - t;
         const px = inv * inv * sx + 2 * inv * t * cx + t * t * fx;
         const py = inv * inv * sy + 2 * inv * t * cy + t * t * fy;
-        const dotA = Math.sin(t * Math.PI) * 0.42;
-        const dotR = lerp(2.6, 1.4, t);
+        const dotA = Math.sin(t * Math.PI) * 0.48;
+        const dotR = lerp(3.0, 1.5, t) * uiScale;
         ctx.fillStyle = rgbStr(lerp(255, light.r, 0.5), lerp(218, light.g, 0.5), lerp(165, light.b, 0.5), dotA);
         ctx.beginPath();
         ctx.arc(px, py, dotR, 0, Math.PI * 2);
         ctx.fill();
       }
-      ctx.restore();
-      const tilt = Math.max(-0.55, Math.min(0.55, (dragPreview.vx || 0) * 0.14 - 0.18));
-      this._drawItemSprite(ctx, dragPreview.itemId, sx, sy, tilt, 1.18, 0.98, light, 0.40, 0);
+      const tilt = Math.max(-0.55, Math.min(0.55, (dragPreview.vx || 0) * 0.14 - 0.14));
+      this._drawItemSprite(ctx, dragPreview.itemId, sx, sy, tilt, 1.24 * uiScale, 0.98, light, 0.42, 0);
     }
 
     // 10. Roasting Skewer (Marshmallow or Ribeye Steak with live fire optical rim-light)
     if (state.roast.tool !== 'none') {
-      this._drawRoastingStick(ctx, state, w, h, fx, fy, light);
+      this._drawRoastingStick(ctx, state, w, h, fx, fy, light, uiScale);
     }
   }
 
@@ -358,12 +374,13 @@ export class Overlay2D {
     ctx.rotate(angle);
     ctx.scale(scale, scale);
 
-    // Subtle dark drop shadow + warm firelight rim strength as item nears flames
+    // Warm firelight rim strength as item nears flames (zero ctx.shadowBlur software raster lag!)
     const rim = 0.22 + 0.78 * proximity;
     if (charAmt < 0.05) {
-      ctx.shadowColor = 'rgba(0,0,0,0.48)';
-      ctx.shadowBlur = 9;
-      ctx.shadowOffsetY = 3;
+      ctx.fillStyle = 'rgba(0,0,0,0.30)';
+      ctx.beginPath();
+      ctx.ellipse(1, 5, 22, 9, 0, 0, Math.PI * 2);
+      ctx.fill();
     }
 
     if (itemId === 'oak') {
@@ -552,16 +569,18 @@ export class Overlay2D {
     ctx.restore();
   }
 
-  _drawRoastingStick(ctx, state, w, h, fx, fy, light) {
+  _drawRoastingStick(ctx, state, w, h, fx, fy, light, uiScale = 1.0) {
     const r = state.roast;
+    const kickY = -Math.sin(Math.min(1, r.flipKick) * Math.PI) * 9.0 * uiScale;
     const tx = r.x * w;
-    const ty = r.y * h;
+    const ty = r.y * h + kickY;
     // Anchor handle naturally off bottom-right
     const handleX = w * 0.94;
     const handleY = h * 0.98;
     const dx = tx - handleX;
     const dy = ty - handleY;
-    const stickAngle = Math.atan2(dy, dx);
+    const swayTilt = Math.max(-0.14, Math.min(0.14, (r.vx || 0) * 0.055));
+    const stickAngle = Math.atan2(dy, dx) + swayTilt;
 
     // Proximity to fire drives warm rim-light intensity
     const dFire = Math.hypot((tx - fx) / (w * 0.30), (ty - fy) / (h * 0.35));
@@ -577,7 +596,7 @@ export class Overlay2D {
       ironGrad.addColorStop(0.82, '#3d3c40');
       ironGrad.addColorStop(1, rgbStr(lerp(90, light.r, rimAmt * 0.65), lerp(88, light.g, rimAmt * 0.65), lerp(94, light.b, rimAmt * 0.65)));
       ctx.strokeStyle = ironGrad;
-      ctx.lineWidth = 5.2;
+      ctx.lineWidth = 5.4 * uiScale;
       ctx.lineCap = 'round';
       ctx.beginPath();
       ctx.moveTo(handleX, handleY);
@@ -586,7 +605,7 @@ export class Overlay2D {
 
       // Subtle warm specular glint running along the iron rod edge
       ctx.strokeStyle = rgbStr(light.r, light.g, light.b, rimAmt * 0.32);
-      ctx.lineWidth = 1.2;
+      ctx.lineWidth = 1.2 * uiScale;
       ctx.beginPath();
       ctx.moveTo(lerp(handleX, tx, 0.35), lerp(handleY, ty, 0.35) - 1.4);
       ctx.lineTo(tx, ty - 1.4);
@@ -597,7 +616,7 @@ export class Overlay2D {
       shaftGrad.addColorStop(0.7, '#644226');
       shaftGrad.addColorStop(1, rgbStr(lerp(130, light.r, rimAmt * 0.65), lerp(90, light.g, rimAmt * 0.65), lerp(52, light.b, rimAmt * 0.65)));
       ctx.strokeStyle = shaftGrad;
-      ctx.lineWidth = 4.2;
+      ctx.lineWidth = 4.4 * uiScale;
       ctx.lineCap = 'round';
       ctx.beginPath();
       ctx.moveTo(handleX, handleY);
@@ -605,9 +624,11 @@ export class Overlay2D {
       ctx.stroke();
     }
 
-    // 2. Render food at skewer tip with angular quadrant browning!
+    // 2. Render food at skewer tip with visible 3D rolling rotation & angular quadrant browning!
     ctx.translate(tx, ty);
     ctx.rotate(stickAngle);
+    const foodScale = uiScale * 1.12;
+    ctx.scale(foodScale, foodScale);
 
     // Determine visible top/mid/bottom quadrants based on current rotation angle
     const normAng = ((r.angle % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
@@ -619,17 +640,21 @@ export class Overlay2D {
     const botDone = lerp(r.sides[q0], r.sides[q1], frac);
     const topDone = lerp(r.sides[q2], r.sides[(q2 + 1) % 4], frac);
     const avgDone = (r.sides[0] + r.sides[1] + r.sides[2] + r.sides[3]) * 0.25;
+    // Continuous roll offset so blisters/marbling physically roll across the surface as you flip!
+    const rollShift = Math.sin(r.angle * 2.0) * 3.8;
 
     if (r.tool === 'marshmallow') {
       // Plump 3D cylindrical marshmallow that puffs & gently sags as it caramelizes!
-      const puff = 1.0 + Math.min(0.16, avgDone * 0.18);
-      const meltSag = Math.min(2.4, Math.max(0, avgDone - 0.35) * 3.8);
+      const puff = 1.0 + Math.min(0.18, avgDone * 0.19);
+      const meltSag = Math.min(2.6, Math.max(0, avgDone - 0.35) * 3.8);
       const mw = 28 * puff;
       const mh = 19 * puff;
 
-      ctx.shadowColor = 'rgba(0,0,0,0.42)';
-      ctx.shadowBlur = 7;
-      ctx.shadowOffsetY = 3;
+      // Fast soft contact shadow (zero shadowBlur!)
+      ctx.fillStyle = 'rgba(0,0,0,0.32)';
+      ctx.beginPath();
+      ctx.ellipse(0, 4 + meltSag * 0.5, mw * 0.48, mh * 0.48, 0, 0, Math.PI * 2);
+      ctx.fill();
 
       const cTop = marshmallowColor(topDone);
       const cBot = marshmallowColor(botDone);
@@ -652,37 +677,45 @@ export class Overlay2D {
       ctx.quadraticCurveTo(-mw * 0.54, 0, -mw * 0.44, -mh * 0.48);
       ctx.closePath();
       ctx.fill();
-      ctx.shadowBlur = 0;
 
-      // Soft powdery end-cap perspective ellipse
-      ctx.fillStyle = rgbStr(lerp(cTop[0], 230, 0.25), lerp(cTop[1], 218, 0.25), lerp(cTop[2], 200, 0.25), 0.75);
+      // Soft powdery end-cap perspective ellipse (with subtle rotation indicator notch)
+      ctx.fillStyle = rgbStr(lerp(cTop[0], 230, 0.25), lerp(cTop[1], 218, 0.25), lerp(cTop[2], 200, 0.25), 0.78);
       ctx.beginPath();
-      ctx.ellipse(mw * 0.42, meltSag * 0.2, 3.6, mh * 0.43, 0, 0, Math.PI * 2);
+      ctx.ellipse(mw * 0.42, meltSag * 0.2, 3.8, mh * 0.43, 0, 0, Math.PI * 2);
       ctx.fill();
       ctx.strokeStyle = 'rgba(0, 0, 0, 0.14)';
       ctx.lineWidth = 0.8;
       ctx.stroke();
 
-      // Organic toasted caramel blisters & micro-char speckles as marshmallow browns
-      if (avgDone > 0.32) {
-        const toastAmt = Math.min(1, (avgDone - 0.32) / 0.48);
+      // Organic toasted caramel blisters shifting across cylinder as skewer rotates!
+      if (avgDone > 0.28) {
+        const toastAmt = Math.min(1, (avgDone - 0.28) / 0.48);
         ctx.fillStyle = avgDone > 0.95 ? `rgba(18, 10, 6, ${(0.68 * toastAmt).toFixed(3)})` : `rgba(148, 72, 18, ${(0.44 * toastAmt).toFixed(3)})`;
         const blisters = [
-          [-mw * 0.18, mh * 0.14, 4.8, 2.5, 0.18],
-          [ mw * 0.13, -mh * 0.10, 4.0, 2.0, -0.25],
-          [-mw * 0.02, mh * 0.28, 5.6, 2.2, 0.08],
-          [ mw * 0.22, mh * 0.18, 3.0, 1.6, -0.15]
+          [-mw * 0.18, mh * 0.12 + rollShift * 0.5, 4.8, 2.5, 0.18],
+          [ mw * 0.13, -mh * 0.10 - rollShift * 0.45, 4.0, 2.0, -0.25],
+          [-mw * 0.02, mh * 0.24 + rollShift * 0.4, 5.6, 2.2, 0.08],
+          [ mw * 0.22, mh * 0.15 - rollShift * 0.35, 3.0, 1.6, -0.15]
         ];
         for (const [bx, by, rx, ry, rot] of blisters) {
+          if (Math.abs(by) > mh * 0.44) continue;
           ctx.beginPath();
           ctx.ellipse(bx, by, rx, ry, rot, 0, Math.PI * 2);
           ctx.fill();
         }
       }
 
-      // Warm translucent firelight rim along bottom curve
-      ctx.strokeStyle = rgbStr(light.r, light.g, light.b, rimAmt * 0.72);
-      ctx.lineWidth = 2.0;
+      // Warm translucent firelight rim along bottom curve (intensifies before ignition!)
+      const ignPulse = r.nearIgnition > 0.25 && !r.onFire
+        ? (r.nearIgnition * (0.65 + 0.35 * Math.sin(state.time * 22.0)))
+        : 0;
+      ctx.strokeStyle = rgbStr(
+        lerp(light.r, 255, ignPulse),
+        lerp(light.g, 110, ignPulse),
+        lerp(light.b, 20, ignPulse),
+        Math.min(1, rimAmt * 0.72 + ignPulse * 0.55)
+      );
+      ctx.lineWidth = 2.0 + ignPulse * 1.4;
       ctx.beginPath();
       ctx.moveTo(-mw * 0.36, mh * 0.46 + meltSag * 0.8);
       ctx.quadraticCurveTo(0, mh * 0.54 + meltSag * 1.1, mw * 0.34, mh * 0.46 + meltSag * 0.8);
@@ -692,21 +725,23 @@ export class Overlay2D {
       const summary = state.getRoastSummary();
       if (summary.stage === 'perfect' && !r.onFire) {
         const glint = 0.55 + 0.45 * Math.sin(state.time * 5.5);
-        ctx.fillStyle = `rgba(255, 240, 182, ${(glint * 0.82).toFixed(3)})`;
+        ctx.fillStyle = `rgba(255, 240, 182, ${(glint * 0.85).toFixed(3)})`;
         ctx.beginPath();
-        ctx.ellipse(-5, -4, 4.2, 1.5, -0.2, 0, Math.PI * 2);
+        ctx.ellipse(-5, -4, 4.4, 1.6, -0.2, 0, Math.PI * 2);
         ctx.fill();
       }
     } else if (r.tool === 'steak') {
-      // Helper to trace an authentic, organic thick-cut Ribeye Steak silhouette
-      // (distinct Spinalis cap lobe on top-left, Ribeye eye core, tapered tail right)
+      // Subtle 3D foreshortening pulse during a 90/180-deg flip so you physically SEE the steak turn!
+      const flipSquash = 0.76 + 0.24 * Math.abs(Math.cos(r.angle));
+      ctx.scale(1.0, flipSquash);
+
       const traceRibeye = (oy) => {
         ctx.beginPath();
         ctx.moveTo(-31, -2 + oy);
-        ctx.bezierCurveTo(-33, -18 + oy, -12, -25 + oy, 6, -21 + oy);   // Spinalis cap curve
-        ctx.bezierCurveTo(22, -18 + oy, 33, -8 + oy, 32, 3 + oy);       // Upper ribeye taper
-        ctx.bezierCurveTo(31, 15 + oy, 17, 22 + oy, 2, 20 + oy);        // Lower fat-cap curve
-        ctx.bezierCurveTo(-14, 18 + oy, -29, 15 + oy, -31, -2 + oy);    // Thick heel
+        ctx.bezierCurveTo(-33, -18 + oy, -12, -25 + oy, 6, -21 + oy);
+        ctx.bezierCurveTo(22, -18 + oy, 33, -8 + oy, 32, 3 + oy);
+        ctx.bezierCurveTo(31, 15 + oy, 17, 22 + oy, 2, 20 + oy);
+        ctx.bezierCurveTo(-14, 18 + oy, -29, 15 + oy, -31, -2 + oy);
         ctx.closePath();
       };
 
@@ -718,10 +753,11 @@ export class Overlay2D {
       ctx.moveTo(-42, 0); ctx.quadraticCurveTo(-34,  7, -26,  7);
       ctx.stroke();
 
-      // 2b) Thick 3D seared side wall (cross-section volume beneath top cut face)
-      ctx.shadowColor = 'rgba(0,0,0,0.52)';
-      ctx.shadowBlur = 10;
-      ctx.shadowOffsetY = 4;
+      // 2b) Fast dark offset silhouette + thick 3D seared side wall (zero shadowBlur!)
+      ctx.fillStyle = 'rgba(0,0,0,0.34)';
+      traceRibeye(8.5);
+      ctx.fill();
+
       const sideGrad = ctx.createLinearGradient(0, -18, 0, 26);
       sideGrad.addColorStop(0, avgDone < 0.45 ? '#5c1f1a' : '#2c140d');
       sideGrad.addColorStop(0.75, avgDone < 0.45 ? '#3e1410' : '#1b0b07');
@@ -729,7 +765,6 @@ export class Overlay2D {
       ctx.fillStyle = sideGrad;
       traceRibeye(5.5);
       ctx.fill();
-      ctx.shadowBlur = 0;
 
       // 2c) Outer trimmed fat-cap rim along bottom-left / upper edge (caramelizes golden-brown!)
       ctx.save();

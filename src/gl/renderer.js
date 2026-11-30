@@ -23,10 +23,13 @@ export class WebGL2Renderer {
     this.gl = null;
     this.vao = null;
     this.useFloatHDR = false;
+    this.qualityTier = 0; // 0 = High (1080p), 1 = Balanced (lower fire/aurora), 2 = Perf (720p cap)
     this.fireScale = 0.5;
     this.auroraSteps = 28;
     this.maxWidth = 1920;
     this.maxHeight = 1080;
+    this.cssWidth = 1;
+    this.cssHeight = 1;
 
     this.width = 1;
     this.height = 1;
@@ -202,10 +205,26 @@ export class WebGL2Renderer {
     this.fbos = {};
   }
 
-  setQualityTier(lowTier) {
-    const targetFireScale = lowTier ? 0.38 : 0.50;
-    this.auroraSteps = lowTier ? 16 : 28;
-    if (Math.abs(targetFireScale - this.fireScale) > 0.01) {
+  setQualityTier(tierOrBool) {
+    const tier = typeof tierOrBool === 'boolean' ? (tierOrBool ? 1 : 0) : Math.max(0, Math.min(2, tierOrBool | 0));
+    if (tier === this.qualityTier) return;
+    this.qualityTier = tier;
+
+    const targetFireScale = tier === 0 ? 0.50 : (tier === 1 ? 0.38 : 0.36);
+    const targetMaxW = tier === 2 ? 1280 : 1920;
+    const targetMaxH = tier === 2 ? 720 : 1080;
+    this.auroraSteps = tier === 0 ? 28 : (tier === 1 ? 18 : 14);
+
+    const resChanged = (targetMaxW !== this.maxWidth || targetMaxH !== this.maxHeight);
+    this.maxWidth = targetMaxW;
+    this.maxHeight = targetMaxH;
+
+    if (resChanged) {
+      this.fireScale = targetFireScale;
+      if (!this.contextLost && this.gl) {
+        this.resize(this.cssWidth || window.innerWidth, this.cssHeight || window.innerHeight);
+      }
+    } else if (Math.abs(targetFireScale - this.fireScale) > 0.01) {
       this.fireScale = targetFireScale;
       if (!this.contextLost && this.gl) {
         this._rebuildFireFBO();
@@ -226,6 +245,8 @@ export class WebGL2Renderer {
   }
 
   resize(cssWidth, cssHeight) {
+    this.cssWidth = cssWidth;
+    this.cssHeight = cssHeight;
     if (this.contextLost || !this.gl) return;
     const gl = this.gl;
 

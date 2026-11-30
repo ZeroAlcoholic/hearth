@@ -116,6 +116,17 @@ vec2 curlNoise2D(vec2 p) {
   return vec2(n1 - n2, -(n3 - n4)) / (2.0 * e);
 }
 
+// Fast 4-tap Divergence-Free Curl on pre-smoothed low-frequency R channel (3x fewer taps, silky continuous tongues)
+vec2 fastCurl2D(vec2 p) {
+  vec2 uv = p * 0.0625;
+  float e = 0.0065;
+  float nYp = texture(uNoiseTex, uv + vec2(0.0, e)).r;
+  float nYm = texture(uNoiseTex, uv - vec2(0.0, e)).r;
+  float nXp = texture(uNoiseTex, uv + vec2(e, 0.0)).r;
+  float nXm = texture(uNoiseTex, uv - vec2(e, 0.0)).r;
+  return vec2(nYp - nYm, -(nXp - nXm)) * 3.1;
+}
+
 // Nimitz triangular-wave folded noise for silky aurora curtains
 float tri(float x) {
   return clamp(abs(fract(x) - 0.5), 0.01, 0.49);

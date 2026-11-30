@@ -71,6 +71,8 @@ export class ParticleSystem {
       itemId: 'oak',
       startX: 0.16,
       startY: 0.86,
+      ctrlX: 0.33,
+      ctrlY: 0.56,
       targetX: 0.50,
       targetY: 0.76,
       x: 0.16,
@@ -184,19 +186,55 @@ export class ParticleSystem {
     this.drips[o + 5] = 0.85;
   }
 
+  spawnRoastFlipWisp(x, y, tool) {
+    const count = tool === 'steak' ? 4 : 2;
+    for (let i = 0; i < count; i++) {
+      this.spawnPuff(
+        x + (Math.random() - 0.5) * 0.02,
+        y + (Math.random() - 0.5) * 0.012,
+        (Math.random() - 0.5) * 0.05,
+        -(0.045 + Math.random() * 0.045),
+        0.75 + Math.random() * 0.45,
+        8 + Math.random() * 7,
+        2
+      );
+    }
+    if (tool === 'steak') {
+      this.spawnDrip(x + (Math.random() - 0.5) * 0.018, y + 0.015, (Math.random() - 0.5) * 0.02);
+    }
+  }
+
+  spawnEnjoyBurst(x, y, isPerfect) {
+    const count = isPerfect ? 7 : 4;
+    for (let i = 0; i < count; i++) {
+      this.spawnPuff(
+        x + (Math.random() - 0.5) * 0.025,
+        y + (Math.random() - 0.5) * 0.02,
+        (Math.random() - 0.5) * 0.045,
+        -(0.04 + Math.random() * 0.05),
+        1.0 + Math.random() * 0.7,
+        10 + Math.random() * 10,
+        isPerfect ? 1 : 2
+      );
+    }
+    if (isPerfect) {
+      this.spawnSparkBurst(x, y, 8, 0.55, 0, 0);
+    }
+  }
+
   spawnThrownItem(itemId, startX, startY, targetX, targetY, flickVx = 0, flickVy = 0) {
     let slot = this.thrown.find((t) => !t.active);
     if (!slot) slot = this.thrown[0];
     const dirSign = targetX >= startX ? 1 : -1;
-    const flickBoost = Math.max(-0.08, Math.min(0.14, -flickVy * 0.22));
-    const speedBoost = Math.min(0.14, Math.hypot(flickVx, flickVy) * 0.18);
+    const flickSpeed = Math.hypot(flickVx, flickVy);
+    const speedBoost = Math.min(0.16, flickSpeed * 0.14);
 
     slot.active = true;
     slot.phase = 'flight';
     slot.itemId = itemId;
     slot.startX = startX;
     slot.startY = startY;
-    slot.targetX = targetX + Math.max(-0.045, Math.min(0.045, flickVx * 0.05 + (Math.random() - 0.5) * 0.035));
+    slot.targetX = targetX + Math.max(-0.055, Math.min(0.055, flickVx * 0.045 + (Math.random() - 0.5) * 0.032));
     slot.targetY = targetY + (Math.random() - 0.5) * 0.014;
     slot.x = startX;
     slot.y = startY;
@@ -206,18 +244,27 @@ export class ParticleSystem {
     slot.flutterPhase = Math.random() * Math.PI * 2;
     slot.trailAccum = 0;
 
+    // Velocity-continuous Bezier control point so flick release seamlessly carries hand momentum!
+    const dist = Math.hypot(slot.targetX - startX, slot.targetY - startY);
+    const baseArc = Math.max(0.12, Math.min(0.28, 0.14 + dist * 0.28));
+    const flickLift = Math.max(-0.06, Math.min(0.14, -flickVy * 0.09));
+    const arcH = Math.max(0.10, Math.min(0.34, baseArc + flickLift));
+    slot.arcH = arcH;
+    slot.ctrlX = (startX + slot.targetX) * 0.5 + Math.max(-0.14, Math.min(0.14, flickVx * 0.11));
+    slot.ctrlY = Math.min(startY, slot.targetY) - arcH;
+
+    const distDur = Math.max(0.32, Math.min(0.70, 0.32 + dist * 0.52));
+
     if (itemId === 'oak') {
-      // Heavy seasoned oak log: lower weighty arc, realistic end-over-end tumble, micro-bounce & char-in
-      slot.arcH = Math.max(0.15, Math.min(0.32, 0.20 + flickBoost + Math.random() * 0.05));
-      slot.duration = Math.max(0.50, 0.66 - speedBoost + Math.random() * 0.06);
-      slot.angle = (Math.random() - 0.5) * 0.7;
-      slot.spin = dirSign * (3.6 + Math.random() * 2.1 + speedBoost * 6.0);
+      // Heavy seasoned oak log: weighty ballistic arc, natural end-over-end tumble, micro-bounce & char-in
+      slot.duration = Math.max(0.36, distDur * 1.04 - speedBoost * 0.65 + Math.random() * 0.05);
+      slot.angle = Math.max(-0.55, Math.min(0.55, flickVx * 0.14 - 0.14));
+      slot.spin = dirSign * (3.8 + Math.random() * 2.0 + speedBoost * 6.5);
       slot.settleDuration = 1.05;
-      slot.bounceH = 0.020;
+      slot.bounceH = 0.022;
       slot.bounceDirX = dirSign * (0.010 + Math.random() * 0.010);
     } else if (itemId === 'pinecone') {
-      slot.arcH = Math.max(0.18, Math.min(0.36, 0.24 + flickBoost + Math.random() * 0.06));
-      slot.duration = Math.max(0.44, 0.56 - speedBoost + Math.random() * 0.06);
+      slot.duration = Math.max(0.32, distDur * 0.90 - speedBoost * 0.65 + Math.random() * 0.05);
       slot.angle = Math.random() * Math.PI * 2;
       slot.spin = dirSign * (7.2 + Math.random() * 3.8);
       slot.settleDuration = 0.80;
@@ -225,16 +272,14 @@ export class ParticleSystem {
       slot.bounceDirX = dirSign * (0.016 + Math.random() * 0.012);
     } else if (itemId === 'paper') {
       // Airy parchment: slower floating glide with gentle aerodynamic flutter
-      slot.arcH = Math.max(0.18, Math.min(0.34, 0.22 + flickBoost + Math.random() * 0.06));
-      slot.duration = 0.88 + Math.random() * 0.12;
-      slot.angle = (Math.random() - 0.5) * 0.8;
+      slot.duration = Math.max(0.55, distDur * 1.38 + Math.random() * 0.10);
+      slot.angle = (Math.random() - 0.5) * 0.7;
       slot.spin = dirSign * (2.6 + Math.random() * 1.8);
       slot.settleDuration = 0.34;
       slot.bounceH = 0.006;
       slot.bounceDirX = dirSign * 0.008;
     } else if (itemId === 'salt') {
-      slot.arcH = Math.max(0.17, Math.min(0.34, 0.22 + flickBoost + Math.random() * 0.05));
-      slot.duration = Math.max(0.42, 0.54 - speedBoost + Math.random() * 0.05);
+      slot.duration = Math.max(0.30, distDur * 0.88 - speedBoost * 0.60 + Math.random() * 0.04);
       slot.angle = (Math.random() - 0.5) * 0.6;
       slot.spin = dirSign * (5.2 + Math.random() * 2.6);
       slot.settleDuration = 0.20;
@@ -242,8 +287,7 @@ export class ParticleSystem {
       slot.bounceDirX = dirSign * 0.006;
     } else {
       // Snowball: brisk toss, shatters cleanly on impact
-      slot.arcH = Math.max(0.15, Math.min(0.32, 0.20 + flickBoost + Math.random() * 0.05));
-      slot.duration = Math.max(0.38, 0.48 - speedBoost + Math.random() * 0.05);
+      slot.duration = Math.max(0.28, distDur * 0.80 - speedBoost * 0.60 + Math.random() * 0.04);
       slot.angle = Math.random() * Math.PI;
       slot.spin = dirSign * (5.0 + Math.random() * 3.0);
       slot.settleDuration = 0.0;
@@ -457,14 +501,15 @@ export class ParticleSystem {
       if (it.phase === 'flight') {
         it.progress += dt / it.duration;
         const p = Math.min(1.0, it.progress);
-        // Subtle ease-in horizontal drag on light paper; ballistic on heavy items
-        const xp = it.itemId === 'paper' ? 1 - Math.pow(1 - p, 1.35) : p;
+        // Smooth quadratic Bezier matching launch velocity + drag preview arc!
+        const xp = it.itemId === 'paper' ? 1 - Math.pow(1 - p, 1.32) : p;
+        const inv = 1.0 - xp;
         const flutterX = it.itemId === 'paper' ? Math.sin(p * Math.PI * 3.5 + it.flutterPhase) * 0.024 * Math.sin(p * Math.PI) : 0;
         const flutterY = it.itemId === 'paper' ? Math.cos(p * Math.PI * 4.0 + it.flutterPhase) * 0.012 * Math.sin(p * Math.PI) : 0;
 
-        it.x = it.startX + (it.targetX - it.startX) * xp + flutterX;
+        it.x = inv * inv * it.startX + 2 * inv * xp * it.ctrlX + xp * xp * it.targetX + flutterX;
         it.groundY = it.startY + (it.targetY - it.startY) * xp;
-        it.y = it.groundY - it.arcH * 4 * p * (1 - p) + flutterY;
+        it.y = inv * inv * it.startY + 2 * inv * xp * it.ctrlY + xp * xp * it.targetY + flutterY;
         it.angle += it.spin * dt * (it.itemId === 'paper' ? (0.4 + 0.6 * Math.cos(p * 8.0)) : 1.0);
 
         // Mid-flight micro trails (salt crystal dust, powdery snow crumbs)

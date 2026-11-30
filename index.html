@@ -2,7 +2,7 @@
 <html lang="zh-Hant">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <meta name="theme-color" content="#050608" />
   <title>Hearth — 擬真雙主題互動動態桌布</title>
   <style>
@@ -10,12 +10,15 @@
       box-sizing: border-box;
       margin: 0;
       padding: 0;
+      -webkit-tap-highlight-color: transparent;
     }
 
     html, body {
       width: 100%;
       height: 100%;
       overflow: hidden;
+      overscroll-behavior: none;
+      touch-action: none;
       background: #040507;
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang TC", "Microsoft JhengHei", sans-serif;
       color: #f0ece6;
@@ -34,6 +37,48 @@
     #gl-canvas { z-index: 1; }
     #overlay-canvas { z-index: 2; touch-action: none; }
 
+    /* Ultra-minimal diegetic bottom reveal pill (touch-screen discoverability without breaking immersion) */
+    #dock-pill {
+      position: fixed;
+      left: 50%;
+      bottom: 0;
+      transform: translateX(-50%);
+      z-index: 19;
+      width: 156px;
+      height: 44px;
+      display: flex;
+      align-items: flex-end;
+      justify-content: center;
+      padding-bottom: 11px;
+      border: none;
+      background: transparent;
+      cursor: pointer;
+      touch-action: none;
+      opacity: 1;
+      transition: opacity 0.35s ease;
+    }
+
+    #dock-pill::after {
+      content: "";
+      width: 48px;
+      height: 4px;
+      border-radius: 999px;
+      background: rgba(255, 224, 188, 0.28);
+      box-shadow: 0 0 10px rgba(255, 148, 56, 0.25);
+      transition: width 0.22s ease, background 0.22s ease;
+    }
+
+    #dock-pill:hover::after,
+    #dock-pill:active::after {
+      width: 66px;
+      background: rgba(255, 226, 190, 0.56);
+    }
+
+    #dock-pill.hidden {
+      opacity: 0;
+      pointer-events: none;
+    }
+
     /* Single Unified Pure-Icon Luxury Floating Dock (visibility:hidden when idle drops compositor layer) */
     #visual-dock {
       position: fixed;
@@ -43,30 +88,32 @@
       z-index: 20;
       display: flex;
       align-items: center;
-      gap: 4px;
-      padding: 6px 10px;
+      gap: 5px;
+      padding: 7px 12px;
       border-radius: 999px;
-      background: rgba(10, 11, 15, 0.54);
-      border: 1px solid rgba(255, 240, 224, 0.11);
-      backdrop-filter: blur(14px);
-      -webkit-backdrop-filter: blur(14px);
-      box-shadow: 0 12px 36px rgba(0, 0, 0, 0.48);
+      background: rgba(10, 11, 15, 0.60);
+      border: 1px solid rgba(255, 240, 224, 0.13);
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+      box-shadow: 0 12px 36px rgba(0, 0, 0, 0.50);
+      touch-action: none;
       opacity: 1;
       visibility: visible;
-      transition: opacity 0.45s ease, transform 0.45s ease, visibility 0.45s ease;
+      transition: opacity 0.36s ease, transform 0.36s cubic-bezier(0.22, 1, 0.36, 1), visibility 0.36s ease;
     }
 
     #visual-dock.hidden {
       opacity: 0;
       visibility: hidden;
-      transform: translate(-50%, 12px);
+      transform: translate(-50%, 16px);
       pointer-events: none;
     }
 
     #fuel-group {
       display: flex;
       align-items: center;
-      gap: 3px;
+      gap: 4px;
+      touch-action: none;
     }
 
     .dock-btn {
@@ -74,21 +121,22 @@
       display: inline-flex;
       align-items: center;
       justify-content: center;
-      width: 36px;
-      height: 36px;
+      width: 40px;
+      height: 40px;
       border: none;
       border-radius: 50%;
       background: transparent;
-      color: rgba(242, 236, 228, 0.80);
+      color: rgba(242, 236, 228, 0.84);
       cursor: pointer;
-      transition: background 0.2s ease, color 0.2s ease, transform 0.16s ease, box-shadow 0.2s ease;
+      touch-action: none;
+      transition: background 0.18s ease, color 0.18s ease, transform 0.14s ease, box-shadow 0.18s ease;
     }
 
     .dock-btn.fuel-btn { cursor: grab; }
     .dock-btn.fuel-btn:active { cursor: grabbing; }
 
     .dock-btn:hover {
-      background: rgba(255, 212, 165, 0.14);
+      background: rgba(255, 212, 165, 0.15);
       color: #fff8ef;
       transform: translateY(-2px);
     }
@@ -104,16 +152,16 @@
     }
 
     .dock-btn.active {
-      background: rgba(255, 168, 84, 0.24);
+      background: rgba(255, 168, 84, 0.26);
       color: #ffdaa8;
-      box-shadow: 0 0 12px rgba(255, 150, 60, 0.26);
+      box-shadow: 0 0 14px rgba(255, 150, 60, 0.30);
     }
 
-    .dock-btn:active { transform: scale(0.92); }
+    .dock-btn:active { transform: scale(0.91); }
 
     .dock-btn svg {
-      width: 17px;
-      height: 17px;
+      width: 19px;
+      height: 19px;
       fill: none;
       stroke: currentColor;
       stroke-width: 1.65;
@@ -124,15 +172,15 @@
 
     .dock-divider {
       width: 1px;
-      height: 18px;
-      background: rgba(255, 255, 255, 0.11);
+      height: 20px;
+      background: rgba(255, 255, 255, 0.12);
       margin: 0 4px;
     }
 
     /* Pure visual glowing ember filament (zero text clutter!) */
     .heat-filament {
-      width: 44px;
-      height: 4px;
+      width: 46px;
+      height: 5px;
       margin: 0 4px;
       border-radius: 999px;
       background: rgba(255, 255, 255, 0.12);
@@ -147,6 +195,100 @@
       box-shadow: 0 0 8px rgba(255, 145, 45, 0.65);
       transition: width 0.16s linear;
     }
+
+    /* Compact Diegetic Roasting Pill (only visible while roasting marshmallow / steak) */
+    #roast-hud {
+      position: fixed;
+      right: 26px;
+      bottom: 26px;
+      z-index: 21;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 7px 11px;
+      border-radius: 999px;
+      background: rgba(10, 11, 15, 0.62);
+      border: 1px solid rgba(255, 232, 200, 0.15);
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.48);
+      touch-action: none;
+      opacity: 1;
+      visibility: visible;
+      transform: translateY(0);
+      transition: opacity 0.28s ease, transform 0.28s cubic-bezier(0.22, 1, 0.36, 1), visibility 0.28s ease;
+    }
+
+    #roast-hud.hidden {
+      opacity: 0;
+      visibility: hidden;
+      transform: translateY(14px);
+      pointer-events: none;
+    }
+
+    #roast-ring {
+      width: 34px;
+      height: 34px;
+      display: block;
+      margin: 0 2px;
+      transition: filter 0.3s ease;
+    }
+
+    #roast-ring.perfect {
+      filter: drop-shadow(0 0 6px rgba(255, 210, 96, 0.85));
+    }
+
+    /* Large-screen & touch ergonomics: generous 52-56px hit targets */
+    @media (pointer: coarse), (min-width: 1800px) {
+      #visual-dock {
+        bottom: 28px;
+        gap: 8px;
+        padding: 9px 15px;
+      }
+      #fuel-group { gap: 7px; }
+      .dock-btn {
+        width: 52px;
+        height: 52px;
+      }
+      .dock-btn svg {
+        width: 23px;
+        height: 23px;
+      }
+      .dock-divider { height: 26px; margin: 0 6px; }
+      .heat-filament { width: 56px; height: 6px; }
+      #roast-hud {
+        right: 32px;
+        bottom: 32px;
+        gap: 9px;
+        padding: 9px 14px;
+      }
+      #roast-ring { width: 42px; height: 42px; }
+      #dock-pill { width: 200px; height: 52px; padding-bottom: 14px; }
+      #dock-pill::after { width: 64px; height: 5px; }
+    }
+
+    body.touch-mode #visual-dock {
+      bottom: 28px;
+      gap: 8px;
+      padding: 9px 15px;
+    }
+    body.touch-mode #fuel-group { gap: 7px; }
+    body.touch-mode .dock-btn {
+      width: 54px;
+      height: 54px;
+    }
+    body.touch-mode .dock-btn svg {
+      width: 24px;
+      height: 24px;
+    }
+    body.touch-mode .dock-divider { height: 26px; margin: 0 6px; }
+    body.touch-mode #roast-hud {
+      right: 32px;
+      bottom: 32px;
+      gap: 9px;
+      padding: 9px 14px;
+    }
+    body.touch-mode #roast-ring { width: 44px; height: 44px; }
 
     #fallback-msg {
       position: fixed;
@@ -167,9 +309,12 @@
   <canvas id="gl-canvas" aria-label="WebGL2 擬真動態桌布"></canvas>
   <canvas id="overlay-canvas" aria-label="互動粒子與燒烤畫布"></canvas>
 
-  <!-- Unified Pure-Icon Floating Visual Dock (hidden by default; glides up ONLY when hovering bottom edge!) -->
+  <!-- Subtle bottom reveal pill for effortless touchscreen access -->
+  <button id="dock-pill" type="button" aria-label="開啟互動控制列"></button>
+
+  <!-- Unified Pure-Icon Floating Visual Dock -->
   <div id="visual-dock" class="hidden" role="toolbar" aria-label="互動控制列">
-    <!-- Group 1: Fuel & Elements (click or drag-to-throw) -->
+    <!-- Group 1: Fuel & Elements (tap or drag-to-throw) -->
     <div id="fuel-group"></div>
 
     <div class="dock-divider"></div>
@@ -228,6 +373,26 @@
         <line x1="14" y1="10" x2="21" y2="3"></line>
         <line x1="3" y1="21" x2="10" y2="14"></line>
       </svg>
+    </button>
+  </div>
+
+  <!-- Minimal Diegetic Roast Action Pill (4-side live doneness ring + Flip + Enjoy) -->
+  <div id="roast-hud" class="hidden" role="group" aria-label="燒烤控制">
+    <svg id="roast-ring" viewBox="0 0 36 36" aria-label="四面熟度">
+      <circle cx="18" cy="18" r="13" fill="none" stroke="rgba(255,255,255,0.10)" stroke-width="3.6"/>
+      <g id="roast-quads" style="transform-origin: 18px 18px;">
+        <path id="roast-q0" d="M 27.2 27.2 A 13 13 0 0 1 8.8 27.2" fill="none" stroke="#f0ebe2" stroke-width="3.6" stroke-linecap="round"/>
+        <path id="roast-q1" d="M 8.8 27.2 A 13 13 0 0 1 8.8 8.8" fill="none" stroke="#f0ebe2" stroke-width="3.6" stroke-linecap="round"/>
+        <path id="roast-q2" d="M 8.8 8.8 A 13 13 0 0 1 27.2 8.8" fill="none" stroke="#f0ebe2" stroke-width="3.6" stroke-linecap="round"/>
+        <path id="roast-q3" d="M 27.2 8.8 A 13 13 0 0 1 27.2 27.2" fill="none" stroke="#f0ebe2" stroke-width="3.6" stroke-linecap="round"/>
+      </g>
+      <circle cx="18" cy="34" r="1.8" fill="#ff9838"/>
+    </svg>
+    <button id="btn-roast-flip" class="dock-btn" type="button" data-tip="翻面 (R)" aria-label="翻面">
+      <svg viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>
+    </button>
+    <button id="btn-roast-done" class="dock-btn active" type="button" data-tip="享用 / 收起 (Enter)" aria-label="享用並收起">
+      <svg viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"/></svg>
     </button>
   </div>
 
