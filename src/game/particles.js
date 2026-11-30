@@ -186,6 +186,36 @@ export class ParticleSystem {
     this.drips[o + 5] = 0.85;
   }
 
+  spawnWoodpileDust(x, y, isAurora = false) {
+    const count = isAurora ? 7 : 5;
+    for (let i = 0; i < count; i++) {
+      this.spawnPuff(
+        x + (Math.random() - 0.5) * 0.045,
+        y + (Math.random() - 0.5) * 0.025,
+        (Math.random() - 0.5) * 0.04,
+        isAurora ? (0.015 + Math.random() * 0.03) : -(0.01 + Math.random() * 0.025),
+        0.55 + Math.random() * 0.45,
+        isAurora ? (5 + Math.random() * 6) : (4 + Math.random() * 5),
+        isAurora ? 0 : 2
+      );
+    }
+  }
+
+  spawnExtinguishSmoke(x, y) {
+    for (let i = 0; i < 9; i++) {
+      this.spawnPuff(
+        x + (Math.random() - 0.5) * 0.022,
+        y - 0.012 - i * 0.003,
+        (Math.random() - 0.5) * 0.045,
+        -(0.055 + Math.random() * 0.06),
+        1.0 + Math.random() * 0.75,
+        7 + Math.random() * 10,
+        0
+      );
+    }
+    this.spawnSparkBurst(x, y - 0.01, 5, 0.45, 0, 0);
+  }
+
   spawnRoastFlipWisp(x, y, tool) {
     const count = tool === 'steak' ? 4 : 2;
     for (let i = 0; i < count; i++) {
@@ -256,11 +286,11 @@ export class ParticleSystem {
     const distDur = Math.max(0.32, Math.min(0.70, 0.32 + dist * 0.52));
 
     if (itemId === 'oak') {
-      // Heavy seasoned oak log: weighty ballistic arc, natural end-over-end tumble, micro-bounce & char-in
+      // Heavy seasoned oak log: weighty ballistic arc, natural end-over-end tumble, longer char-in on embers
       slot.duration = Math.max(0.36, distDur * 1.04 - speedBoost * 0.65 + Math.random() * 0.05);
       slot.angle = Math.max(-0.55, Math.min(0.55, flickVx * 0.14 - 0.14));
       slot.spin = dirSign * (3.8 + Math.random() * 2.0 + speedBoost * 6.5);
-      slot.settleDuration = 1.05;
+      slot.settleDuration = 3.20;
       slot.bounceH = 0.022;
       slot.bounceDirX = dirSign * (0.010 + Math.random() * 0.010);
     } else if (itemId === 'pinecone') {
@@ -336,26 +366,38 @@ export class ParticleSystem {
       }
     }
 
-    // 3. Roasting food sizzle aroma / smoke wisps + sizzling ribeye fat drips + extinguish puff
+    // 3. Roasting food sizzle aroma / smoke wisps + sizzling ribeye fat drips + extinguish smoke ribbon
     if (this.wasRoastOnFire && !state.roast.onFire && state.roast.tool !== 'none') {
-      // Marshmallow flame was just shaken out -> crisp white smoke wisp
-      this.spawnSteamBurst(state.roast.x, state.roast.y - 0.01, 5, 0);
+      // Marshmallow flame was just shaken/blown out -> crisp curling white smoke ribbon!
+      this.spawnExtinguishSmoke(state.roast.x, state.roast.y);
     }
     this.wasRoastOnFire = state.roast.onFire;
 
-    if (state.roast.tool !== 'none' && (state.roast.sizzle > 0.25 || state.roast.onFire)) {
-      this.roastSteamAccum += dt * (state.roast.onFire ? 14.0 : 5.5 * state.roast.sizzle);
+    if (state.roast.tool !== 'none' && (state.roast.sizzle > 0.22 || state.roast.onFire)) {
+      this.roastSteamAccum += dt * (state.roast.onFire ? 18.0 : 6.0 * state.roast.sizzle);
       while (this.roastSteamAccum >= 1.0) {
         this.roastSteamAccum -= 1.0;
+        const dragWind = wind * 0.3 - (state.roast.vx || 0) * 0.14;
         this.spawnPuff(
-          state.roast.x + (Math.random() - 0.5) * 0.014,
-          state.roast.y - 0.01,
-          wind * 0.3 + (Math.random() - 0.5) * 0.02,
-          -(0.05 + Math.random() * 0.04),
-          0.9 + Math.random() * 0.6,
-          6 + Math.random() * 8,
-          state.roast.onFire ? 0 : 2
+          state.roast.x + (Math.random() - 0.5) * 0.016,
+          state.roast.y - (state.roast.onFire ? 0.028 : 0.012),
+          dragWind + (Math.random() - 0.5) * 0.024,
+          -(state.roast.onFire ? 0.075 : 0.05) - Math.random() * 0.045,
+          state.roast.onFire ? (0.85 + Math.random() * 0.55) : (0.95 + Math.random() * 0.65),
+          state.roast.onFire ? (7 + Math.random() * 9) : (6 + Math.random() * 8),
+          state.roast.onFire ? 3 : 2
         );
+        if (state.roast.onFire && Math.random() < 0.38) {
+          this.spawnSpark(
+            state.roast.x + (Math.random() - 0.5) * 0.018,
+            state.roast.y - 0.018,
+            dragWind * 1.4 + (Math.random() - 0.5) * 0.06,
+            -(0.08 + Math.random() * 0.12),
+            0.45 + Math.random() * 0.45,
+            1.1 + Math.random() * 1.2,
+            0
+          );
+        }
       }
 
       // Dripping hot fat droplets from sizzling ribeye steak into the fire!

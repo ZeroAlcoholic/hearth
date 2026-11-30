@@ -102,7 +102,16 @@ export class InteractionController {
     this.activeGesture = 'none';
     this.dragPreview.active = false;
     this.state.bellowsActive = false;
+    this.state.roast.holdRotating = false;
     this._velSamples.length = 0;
+  }
+
+  extinguishRoast() {
+    if (!this.state.extinguishRoast()) return false;
+    this.audio.playExtinguishBlow();
+    this.particles.spawnExtinguishSmoke(this.state.roast.x, this.state.roast.y);
+    this._notifyActivity();
+    return true;
   }
 
   flipRoast(deltaRad = Math.PI * 0.5) {
@@ -118,23 +127,36 @@ export class InteractionController {
   finishRoast() {
     const res = this.state.enjoyRoast();
     if (!res) return null;
+    this.state.roast.holdRotating = false;
     this.particles.spawnEnjoyBurst(res.x, res.y, res.stage === 'perfect');
     this.audio.playEnjoySound(res.stage === 'perfect');
     if (this.callbacks.onRoastEnd) this.callbacks.onRoastEnd(res);
     return res;
   }
 
+  _triggerWoodpileTake(dustX, dustY) {
+    this.state.takeWoodpileLog();
+    this.audio.playWoodPickup();
+    const isAurora = this.state.themeMix > 0.5;
+    const wx = dustX ?? (isAurora ? 0.22 : 0.165);
+    const wy = dustY ?? (isAurora ? 0.888 : 0.862);
+    this.particles.spawnWoodpileDust(wx, wy, isAurora);
+  }
+
   // Triggered by tapping an item button in the dock or woodpile
-  tossItem(itemId, startX = 0.16, startY = 0.86, flickVx = 0, flickVy = 0) {
+  tossItem(itemId, startX = 0.16, startY = 0.86, flickVx = 0, flickVy = 0, fromWoodpile = false) {
     this.audio.ensureInit();
     this._notifyActivity();
+    if (itemId === 'oak' && !fromWoodpile) {
+      this._triggerWoodpileTake();
+    }
     const fp = this.state.getFireScreenPos();
     this.particles.spawnThrownItem(itemId, startX, startY, fp.x, fp.y - 0.008, flickVx, flickVy);
     this.audio.playThrowSound(itemId);
   }
 
   // Triggered by pointerdown/drag on a dock fuel button or scene woodpile
-  beginItemDrag(itemId, clientX, clientY, pointerId = null, pointerType = 'mouse') {
+  beginItemDrag(itemId, clientX, clientY, pointerId = null, pointerType = 'mouse', fromWoodpile = false) {
     this.audio.ensureInit();
     this._notifyActivity(pointerType);
     const w = Math.max(window.innerWidth, 1);
@@ -142,6 +164,10 @@ export class InteractionController {
     const isTouch = pointerType === 'touch';
     const nx = clamp(clientX / w, 0, 1);
     const ny = clamp(clientY / h + (isTouch ? -0.055 : 0), 0.04, 0.96);
+
+    if (itemId === 'oak') {
+      this._triggerWoodpileTake(fromWoodpile ? nx : undefined, fromWoodpile ? ny : undefined);
+    }
 
     this.activePointerId = pointerId;
     this.activePointerType = pointerType;
@@ -152,6 +178,7 @@ export class InteractionController {
     this.dragPreview.x = nx;
     this.dragPreview.y = ny;
     this.dragPreview.isTouch = isTouch;
+    this.dragPreview.fromWoodpile = true;
     this._resetVelSamples(nx, ny, performance.now());
   }
 
@@ -179,7 +206,7 @@ export class InteractionController {
       if (this.activeGesture === 'woodpile-grab') {
         if (Math.hypot(e.clientX - this.downX, e.clientY - this.downY) > 12) {
           this.dragMoved = true;
-          this.beginItemDrag('oak', e.clientX, e.clientY, e.pointerId, e.pointerType);
+          this.beginItemDrag('oak', e.clientX, e.clientY, e.pointerId, e.pointerType, true);
         }
         return;
       }
@@ -249,9 +276,11 @@ export class InteractionController {
         return;
       }
 
-      // 5. Desktop hover cursor cue over interactive scene elements
+      // 5. Desktop hover cursor & subtle woodpile firelight rim cue
       if (!isTouch) {
-        const interactive = this._isOnWoodpile(nx, ny, false) || this._isInsideFireZone(nx, ny, false);
+        const onPile = this._isOnWoodpile(nx, ny, false);
+        this.state.woodpile.hoverTarget = onPile ? 1.0 : 0.0;
+        const interactive = onPile || this._isInsideFireZone(nx, ny, false);
         this.canvas.style.cursor = interactive ? 'pointer' : 'default';
       }
     }, { passive: true });
@@ -363,11 +392,12 @@ export class InteractionController {
           // Cancel only if deliberately dropped back onto bottom dock with no upward flick
           const droppedOnDock = (ny > 0.91 && vy > -0.25);
           if (!droppedOnDock) {
-            this.tossItem(this.dragPreview.itemId, dropX, dropY, vx, vy);
+            this.tossItem(this.dragPreview.itemId, dropX, dropY, vx, vy, true);
           }
         } else if (gesture === 'woodpile-grab' && !this.dragMoved) {
-          // Quick tap on woodpile -> natural toss straight into hearth!
-          this.tossItem('oak', nx, ny, 0.35, -0.55);
+          // Quick tap on woodpile -> physically take top log & toss into hearth!
+          this._triggerWoodpileTake(nx, ny);
+          this.tossItem('oak', nx, ny, 0.35, -0.55, true);
         } else if (gesture === 'roast-move' && !this.dragMoved && (performance.now() - this.downTime) < 320) {
           // Quick touch tap while roasting -> crisp 90-degree flip!
           this.flipRoast(Math.PI * 0.5);

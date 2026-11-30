@@ -196,46 +196,67 @@
       transition: width 0.16s linear;
     }
 
-    /* Compact Diegetic Roasting Pill (only visible while roasting marshmallow / steak) */
+    /* Ergonomic Bottom-Center Roasting Pill (right in front of standing meeting-room user!) */
     #roast-hud {
       position: fixed;
-      right: 26px;
-      bottom: 26px;
+      left: 50%;
+      bottom: 24px;
       z-index: 21;
       display: flex;
       align-items: center;
-      gap: 6px;
-      padding: 7px 11px;
+      gap: 8px;
+      padding: 8px 14px;
       border-radius: 999px;
-      background: rgba(10, 11, 15, 0.62);
-      border: 1px solid rgba(255, 232, 200, 0.15);
+      background: rgba(10, 11, 15, 0.64);
+      border: 1px solid rgba(255, 232, 200, 0.16);
       backdrop-filter: blur(10px);
       -webkit-backdrop-filter: blur(10px);
-      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.48);
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.50);
       touch-action: none;
       opacity: 1;
       visibility: visible;
-      transform: translateY(0);
-      transition: opacity 0.28s ease, transform 0.28s cubic-bezier(0.22, 1, 0.36, 1), visibility 0.28s ease;
+      transform: translate(-50%, 0);
+      transition: opacity 0.28s ease, transform 0.32s cubic-bezier(0.22, 1, 0.36, 1), visibility 0.28s ease, bottom 0.32s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    #roast-hud.dock-open {
+      bottom: 92px;
     }
 
     #roast-hud.hidden {
       opacity: 0;
       visibility: hidden;
-      transform: translateY(14px);
+      transform: translate(-50%, 16px);
       pointer-events: none;
     }
 
+    #btn-roast-blow {
+      display: none;
+      background: rgba(255, 118, 36, 0.30);
+      color: #ffd6a5;
+      box-shadow: 0 0 16px rgba(255, 110, 28, 0.55);
+      animation: blowPulse 0.9s ease-in-out infinite;
+    }
+
+    #btn-roast-blow.visible {
+      display: inline-flex;
+    }
+
+    @keyframes blowPulse {
+      0%, 100% { transform: scale(1.0); box-shadow: 0 0 14px rgba(255, 110, 28, 0.45); }
+      50% { transform: scale(1.08); box-shadow: 0 0 22px rgba(255, 145, 42, 0.80); }
+    }
+
     #roast-ring {
-      width: 34px;
-      height: 34px;
+      width: 36px;
+      height: 36px;
       display: block;
       margin: 0 2px;
       transition: filter 0.3s ease;
     }
 
     #roast-ring.perfect {
-      filter: drop-shadow(0 0 6px rgba(255, 210, 96, 0.85));
+      filter: drop-shadow(0 0 7px rgba(255, 210, 96, 0.90));
     }
 
     /* Large-screen & touch ergonomics: generous 52-56px hit targets */
@@ -257,12 +278,12 @@
       .dock-divider { height: 26px; margin: 0 6px; }
       .heat-filament { width: 56px; height: 6px; }
       #roast-hud {
-        right: 32px;
-        bottom: 32px;
-        gap: 9px;
-        padding: 9px 14px;
+        bottom: 28px;
+        gap: 10px;
+        padding: 10px 16px;
       }
-      #roast-ring { width: 42px; height: 42px; }
+      #roast-hud.dock-open { bottom: 112px; }
+      #roast-ring { width: 44px; height: 44px; }
       #dock-pill { width: 200px; height: 52px; padding-bottom: 14px; }
       #dock-pill::after { width: 64px; height: 5px; }
     }
@@ -283,12 +304,12 @@
     }
     body.touch-mode .dock-divider { height: 26px; margin: 0 6px; }
     body.touch-mode #roast-hud {
-      right: 32px;
-      bottom: 32px;
-      gap: 9px;
-      padding: 9px 14px;
+      bottom: 28px;
+      gap: 11px;
+      padding: 10px 17px;
     }
-    body.touch-mode #roast-ring { width: 44px; height: 44px; }
+    body.touch-mode #roast-hud.dock-open { bottom: 114px; }
+    body.touch-mode #roast-ring { width: 46px; height: 46px; }
 
     #fallback-msg {
       position: fixed;
@@ -388,8 +409,11 @@
       </g>
       <circle cx="18" cy="34" r="1.8" fill="#ff9838"/>
     </svg>
-    <button id="btn-roast-flip" class="dock-btn" type="button" data-tip="翻面 (R)" aria-label="翻面">
+    <button id="btn-roast-flip" class="dock-btn" type="button" data-tip="輕點翻面 / 長按慢轉 (R)" aria-label="翻面或長按慢轉">
       <svg viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>
+    </button>
+    <button id="btn-roast-blow" class="dock-btn" type="button" data-tip="吹熄火焰" aria-label="吹熄火焰">
+      <svg viewBox="0 0 24 24"><path d="M3 12h12a3 3 0 1 0-3-3"/><path d="M3 16h15a2.5 2.5 0 1 1-2.5 2.5"/><path d="M3 8h8"/></svg>
     </button>
     <button id="btn-roast-done" class="dock-btn active" type="button" data-tip="享用 / 收起 (Enter)" aria-label="享用並收起">
       <svg viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"/></svg>

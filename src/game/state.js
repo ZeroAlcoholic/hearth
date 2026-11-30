@@ -58,6 +58,18 @@ export class GameState {
     // Aurora substorm wave (Theme 1)
     this.auroraSubstorm = 0.18;
 
+    // Interactive Woodpile (4 dynamic upper logs over 3 baked base logs; never runs dry, smoothly restocks!)
+    this.woodpile = {
+      count: 4,
+      maxCount: 4,
+      jostle: 0.0,
+      jostlePhase: 0.0,
+      restockTimer: 0.0,
+      restockFade: 1.0,
+      hoverGlow: 0.0,
+      hoverTarget: 0.0
+    };
+
     // Roasting skewer (Marshmallow or Steak) with spring-damped physical motion & smooth flip
     this.roast = {
       tool: 'none',       // 'none' | 'marshmallow' | 'steak'
@@ -65,15 +77,16 @@ export class GameState {
       y: 0.55,            // rendered normalized screen y (0..1, top-down)
       targetX: 0.65,      // input target x (0..1)
       targetY: 0.55,      // input target y (0..1)
-      vx: 0.0,            // rendered velocity for organic sway
+      vx: 0.0,            // rendered velocity for organic sway & flame wind-bend
       vy: 0.0,
       angle: 0.0,         // rendered rotation radians
-      targetAngle: 0.0,   // target rotation radians (tap/click/wheel smoothly animates toward this)
+      targetAngle: 0.0,   // target rotation radians (tap/click/wheel/hold-rotate smoothly animates toward this)
       flipKick: 0.0,      // subtle vertical wrist-flick pulse on 90-degree flip
+      holdRotating: false,// true while holding the Rotate button for hands-free slow rotisserie turn
       sides: [0, 0, 0, 0],// 4 angular quadrants doneness: 0 raw, 0.52-0.86 perfect, >1.08 burnt
       heatRate: 0.0,      // current instantaneous heat
       sizzle: 0.0,        // 0..1 drives sizzling audio & oil/aroma wisps
-      onFire: false,      // marshmallow caught flame! shake fast to extinguish
+      onFire: false,      // marshmallow caught flame! shake fast or tap blow button to extinguish
       fireTimer: 0.0,
       nearIgnition: 0.0,  // 0..1 pre-ignition heat glow cue
       lastTargetX: 0.65,
@@ -153,28 +166,52 @@ export class GameState {
     void vy;
   }
 
+  takeWoodpileLog() {
+    const wp = this.woodpile;
+    const liftedSlot = Math.max(0, wp.count - 1);
+    if (wp.count > 0) {
+      wp.count--;
+    }
+    wp.jostle = 1.0;
+    wp.jostlePhase = 0.0;
+    wp.restockTimer = 0.0;
+    wp.restockFade = 1.0;
+    return liftedSlot;
+  }
+
+  extinguishRoast() {
+    if (!this.roast.onFire) return false;
+    this.roast.onFire = false;
+    this.roast.fireTimer = 0;
+    this.roast.nearIgnition = 0;
+    this.roast.shakeAccum = 0;
+    return true;
+  }
+
   startRoasting(tool) {
     if (this.roast.tool === tool) {
       this.roast.tool = 'none';
       this.roast.onFire = false;
+      this.roast.holdRotating = false;
       this.roast.sizzle = 0;
       this.roast.nearIgnition = 0;
       return;
     }
+    // Glide straight into the golden sweet-spot so standing users don't have to hold their arm up!
     const fp = this.getFireScreenPos();
-    const spawnX = clamp(fp.x + 0.14, 0.20, 0.84);
-    const spawnY = clamp(fp.y - 0.16, 0.25, 0.72);
+    const spawnX = clamp(fp.x + 0.065, 0.22, 0.82);
+    const spawnY = clamp(fp.y - 0.135, 0.24, 0.72);
     this.roast.tool = tool;
     this.roast.targetX = spawnX;
     this.roast.targetY = spawnY;
-    // Start slightly off to the right so the skewer glides smoothly into position
-    this.roast.x = clamp(spawnX + 0.12, 0, 1);
-    this.roast.y = clamp(spawnY + 0.08, 0, 1);
+    this.roast.x = clamp(spawnX + 0.16, 0, 1);
+    this.roast.y = clamp(spawnY + 0.09, 0, 1);
     this.roast.vx = 0;
     this.roast.vy = 0;
     this.roast.angle = 0;
     this.roast.targetAngle = 0;
     this.roast.flipKick = 0;
+    this.roast.holdRotating = false;
     this.roast.sides = [0, 0, 0, 0];
     this.roast.onFire = false;
     this.roast.fireTimer = 0;
@@ -290,8 +327,37 @@ export class GameState {
     const shimmer = 0.08 * (Math.sin(this.time * 0.23) * 0.5 + 0.5);
     this.auroraSubstorm = clamp(0.18 + 0.36 * slowPhase + 0.44 * surge + shimmer, 0.12, 1.0);
 
+    // Dynamic woodpile micro-settle rattle & gentle auto-restock (stays stocked without feeling static!)
+    const wp = this.woodpile;
+    if (wp.jostle > 0.001) {
+      wp.jostle *= Math.exp(-dt * 7.5);
+      wp.jostlePhase += dt * 34.0;
+    } else {
+      wp.jostle = 0;
+    }
+    wp.hoverGlow += (wp.hoverTarget - wp.hoverGlow) * (1.0 - Math.exp(-dt * 8.0));
+    if (wp.restockFade < 1.0) {
+      wp.restockFade = Math.min(1.0, wp.restockFade + dt * 1.8);
+    }
+    if (wp.count < wp.maxCount) {
+      wp.restockTimer += dt;
+      const waitSec = wp.count === 0 ? 9.5 : 13.5;
+      if (wp.restockTimer >= waitSec) {
+        wp.count++;
+        wp.restockTimer = waitSec - 3.8; // Gently restock remaining logs ~3.8s apart
+        wp.restockFade = 0.0;
+        wp.jostle = Math.max(wp.jostle, 0.32);
+        wp.jostlePhase = 0.0;
+      }
+    } else {
+      wp.restockTimer = 0;
+    }
+
     // Roasting stick spring-damped motion, smooth rotation & 4-quadrant angular doneness
     if (this.roast.tool !== 'none') {
+      if (this.roast.holdRotating) {
+        this.roast.targetAngle += dt * 2.25;
+      }
       // Critically-damped smooth follow filters touchscreen jitter while staying ultra-responsive!
       const prevX = this.roast.x;
       const prevY = this.roast.y;

@@ -328,6 +328,49 @@ export class SoundscapeEngine {
     src.onended = () => { src.disconnect(); filt.disconnect(); env.disconnect(); };
   }
 
+  playWoodPickup() {
+    this.ensureInit();
+    if (!this._canPlay()) return;
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    // Crisp hollow dry-timber clack + soft bark rub
+    const osc = ctx.createOscillator();
+    osc.type = 'triangle';
+    const f0 = 230 + Math.random() * 80;
+    osc.frequency.setValueAtTime(f0, now);
+    osc.frequency.exponentialRampToValueAtTime(f0 * 0.42, now + 0.048);
+    const env = ctx.createGain();
+    env.gain.setValueAtTime(0.0001, now);
+    env.gain.linearRampToValueAtTime(0.11, now + 0.004);
+    env.gain.exponentialRampToValueAtTime(0.0001, now + 0.055);
+    osc.connect(env).connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.06);
+    osc.onended = () => { osc.disconnect(); env.disconnect(); };
+    this.playWoodPop(0.55, false, -0.55, 0.015);
+  }
+
+  playExtinguishBlow() {
+    this.ensureInit();
+    if (!this._canPlay() || !this.whiteBuffer) return;
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    const src = ctx.createBufferSource();
+    src.buffer = this.whiteBuffer;
+    const filt = ctx.createBiquadFilter();
+    filt.type = 'bandpass';
+    filt.frequency.setValueAtTime(1150, now);
+    filt.frequency.exponentialRampToValueAtTime(420, now + 0.32);
+    filt.Q.value = 1.4;
+    const env = ctx.createGain();
+    env.gain.setValueAtTime(0.0001, now);
+    env.gain.linearRampToValueAtTime(0.16, now + 0.045);
+    env.gain.exponentialRampToValueAtTime(0.0001, now + 0.34);
+    src.connect(filt).connect(env).connect(this.masterGain);
+    src.start(now, Math.random() * 1.0, 0.36);
+    src.onended = () => { src.disconnect(); filt.disconnect(); env.disconnect(); };
+  }
+
   playThrowSound(itemId) {
     this.ensureInit();
     if (!this._canPlay()) return;

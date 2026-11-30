@@ -65,8 +65,8 @@ float blendWoodpile(
     }
   }
 
-  // 7 organically varied rustic logs (back-to-front, subtle inward perspective, irregular bark & split flats)
-  for (int i = 0; i < 7; i++) {
+  // 3 grounded bottom-row base logs baked into MRT (upper 4 interactive logs rendered dynamically on top!)
+  for (int i = 0; i < 3; i++) {
     float fi = float(i);
     vec2 c;
     vec2 rad;
@@ -74,14 +74,10 @@ float blendWoodpile(
     float splitCut; // >0 flattens one side like a hand-split half-log
     if (i == 0)      { c = vec2(-0.092, -0.044); rad = vec2(0.044, 0.038); tilt =  0.14; splitCut = 0.0; }
     else if (i == 1) { c = vec2(-0.004, -0.048); rad = vec2(0.048, 0.040); tilt = -0.08; splitCut = 1.0; }
-    else if (i == 2) { c = vec2( 0.088, -0.042); rad = vec2(0.043, 0.039); tilt =  0.22; splitCut = 0.0; }
-    else if (i == 3) { c = vec2(-0.056,  0.016); rad = vec2(0.042, 0.036); tilt = -0.18; splitCut = 1.0; }
-    else if (i == 4) { c = vec2( 0.036,  0.018); rad = vec2(0.045, 0.037); tilt =  0.12; splitCut = 0.0; }
-    else if (i == 5) { c = vec2( 0.104,  0.014); rad = vec2(0.032, 0.029); tilt = -0.25; splitCut = 0.0; }
-    else             { c = vec2(-0.008,  0.072); rad = vec2(0.040, 0.034); tilt =  0.09; splitCut = 1.0; }
+    else             { c = vec2( 0.088, -0.042); rad = vec2(0.043, 0.039); tilt =  0.22; splitCut = 0.0; }
 
     float toneVar = 0.74 + 0.42 * hash21(vec2(fi, 2.31));
-    float rowAO = i < 3 ? 0.72 : (i < 6 ? 0.88 : 1.0);
+    float rowAO = 0.78;
 
     // Subtle dark bark rim receding gently into depth (natural straight-on 1-point perspective!)
     vec2 lp = p - c;
@@ -138,9 +134,9 @@ float blendWoodpile(
       float vertShade = 0.62 + 0.38 * smoothstep(-rad.y * 0.8, rad.y * 0.6, lp.y);
       woodCol *= sideShade * vertShade * rowAO;
 
-      if (snowAmount > 0.01 && i >= 3) {
-        float topDust = smoothstep(rad.y * 0.42, rad.y * 0.92, lp.y) * snowAmount;
-        woodCol = mix(woodCol, vec3(0.32, 0.42, 0.52), topDust * 0.55);
+      if (snowAmount > 0.01) {
+        float topDust = smoothstep(rad.y * 0.45, rad.y * 0.94, lp.y) * snowAmount;
+        woodCol = mix(woodCol, vec3(0.32, 0.42, 0.52), topDust * 0.42);
       }
 
       vec2 faceNorm = normalize(rlp / rad + vec2(0.0001)) * (0.28 + 0.40 * barkCollar) + vec2(0.22, 0.05);

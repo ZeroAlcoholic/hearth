@@ -53,6 +53,7 @@ const fuelGroupEl = document.getElementById('fuel-group');
 const roastHudEl = document.getElementById('roast-hud');
 const roastRingEl = document.getElementById('roast-ring');
 const roastQuadsGroupEl = document.getElementById('roast-quads');
+const btnRoastBlow = document.getElementById('btn-roast-blow');
 const roastQuadEls = [
   document.getElementById('roast-q0'),
   document.getElementById('roast-q1'),
@@ -76,13 +77,21 @@ function isDockVisible() {
   return !dockEl.classList.contains('hidden');
 }
 
+function syncDockOverlap() {
+  const dockOpen = !dockEl.classList.contains('hidden');
+  roastHudEl.classList.toggle('dock-open', dockOpen);
+  // Keep bottom reveal pill hidden while roast HUD occupies bottom-center cleanly
+  const roasting = state.roast.tool !== 'none';
+  dockPillEl.classList.toggle('hidden', dockOpen || roasting);
+}
+
 function showDock(touchPersist = false) {
   if (uiHideTimer) {
     clearTimeout(uiHideTimer);
     uiHideTimer = null;
   }
   dockEl.classList.remove('hidden');
-  dockPillEl.classList.add('hidden');
+  syncDockOverlap();
   if (touchPersist || isTouchSession) {
     scheduleDockHide(DOCK_TOUCH_HIDE_MS);
   }
@@ -96,7 +105,7 @@ function hideDockImmediate() {
   pointerOverDock = false;
   pointerInRevealZone = false;
   dockEl.classList.add('hidden');
-  dockPillEl.classList.remove('hidden');
+  syncDockOverlap();
 }
 
 function scheduleDockHide(delayMs = DOCK_LEAVE_HIDE_MS) {
@@ -104,7 +113,7 @@ function scheduleDockHide(delayMs = DOCK_LEAVE_HIDE_MS) {
   uiHideTimer = setTimeout(() => {
     if (!pointerOverDock && !pointerInRevealZone && !interactions.dragPreview.active) {
       dockEl.classList.add('hidden');
-      dockPillEl.classList.remove('hidden');
+      syncDockOverlap();
     }
   }, delayMs);
 }
@@ -197,6 +206,7 @@ function syncRoastRing() {
   roastQuadsGroupEl.style.transform = `rotate(${deg}deg)`;
   const summary = state.getRoastSummary();
   roastRingEl.classList.toggle('perfect', summary.stage === 'perfect' && !state.roast.onFire);
+  btnRoastBlow.classList.toggle('visible', Boolean(state.roast.onFire));
 }
 
 function updateRoastUI() {
@@ -207,7 +217,11 @@ function updateRoastUI() {
   uiCanvas.style.cursor = (tool !== 'none' && !isTouchSession) ? 'none' : 'default';
   if (tool !== 'none') {
     syncRoastRing();
-    if (isTouchSession) hideDockImmediate();
+    hideDockImmediate();
+  } else {
+    state.roast.holdRotating = false;
+    btnRoastBlow.classList.remove('visible');
+    syncDockOverlap();
   }
 }
 
@@ -339,12 +353,50 @@ document.getElementById('btn-steak').addEventListener('click', (e) => {
   updateRoastUI();
 });
 
-// Roast HUD pill actions (touch & desktop one-tap flip / enjoy)
-document.getElementById('btn-roast-flip').addEventListener('pointerdown', (e) => {
+// Roast HUD pill actions:
+// - Flip button: quick tap = crisp 90-deg flip; press & hold (>220ms) = smooth hands-free rotisserie turn!
+const btnRoastFlip = document.getElementById('btn-roast-flip');
+let flipHoldTimer = null;
+let flipPointerId = null;
+let flipUsedHold = false;
+
+btnRoastFlip.addEventListener('pointerdown', (e) => {
   e.preventDefault();
   e.stopPropagation();
   markActive(e.pointerType);
-  interactions.flipRoast(Math.PI * 0.5);
+  flipPointerId = e.pointerId;
+  flipUsedHold = false;
+  try { btnRoastFlip.setPointerCapture(e.pointerId); } catch (_) {}
+  if (flipHoldTimer) clearTimeout(flipHoldTimer);
+  flipHoldTimer = setTimeout(() => {
+    flipUsedHold = true;
+    state.roast.holdRotating = true;
+  }, 220);
+  e.currentTarget.blur();
+});
+
+const endFlipHold = (e, cancelled) => {
+  if (flipPointerId === null || e.pointerId !== flipPointerId) return;
+  try { btnRoastFlip.releasePointerCapture(flipPointerId); } catch (_) {}
+  flipPointerId = null;
+  if (flipHoldTimer) {
+    clearTimeout(flipHoldTimer);
+    flipHoldTimer = null;
+  }
+  state.roast.holdRotating = false;
+  if (!cancelled && !flipUsedHold) {
+    interactions.flipRoast(Math.PI * 0.5);
+  }
+};
+window.addEventListener('pointerup', (e) => endFlipHold(e, false));
+window.addEventListener('pointercancel', (e) => endFlipHold(e, true));
+
+btnRoastBlow.addEventListener('pointerdown', (e) => {
+  e.preventDefault();
+  e.stopPropagation();
+  markActive(e.pointerType);
+  interactions.extinguishRoast();
+  syncRoastRing();
   e.currentTarget.blur();
 });
 
@@ -530,6 +582,11 @@ function frameLoop(now) {
     } else {
       slowFrameSec = Math.max(0, slowFrameSec - rawDt * 0.5);
     }
+  }
+
+  // Instant reaction when marshmallow catches flame (0ms latency for blow-out button!)
+  if (state.roast.tool !== 'none') {
+    btnRoastBlow.classList.toggle('visible', Boolean(state.roast.onFire));
   }
 
   if (now - lastUiMeterUpdate > 140) {
