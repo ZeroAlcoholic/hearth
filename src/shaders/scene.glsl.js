@@ -315,7 +315,7 @@ void compositeForegroundBoulders(
     vec2 outDir = normalize(sc + vec2(0.0001));
     vec2 shP = sp - vec2(outDir.x * 0.016, -0.013);
     float shD = length(shP / vec2(rW * 1.26, rH * 0.72)) - 1.0;
-    float shMask = invSmooth(-0.12, 0.42, shD) * smoothstep(0.012, -0.012, sp.y);
+    float shMask = invSmooth(-0.12, 0.42, shD) * invSmooth(-0.012, 0.012, sp.y);
     scene *= (1.0 - (isSnow ? 0.56 : 0.62) * shMask);
 
     // Chiseled angular superellipse + geological fracture ridges (zero oval bean look!)
@@ -354,7 +354,7 @@ void compositeForegroundBoulders(
       // Subtle snow/frost dusting clinging to outer cold side (Aurora) or fine sand dusting at bottom (Beach)
       float baseEmbed = smoothstep(-rH * 1.02, -rH * 0.42, sp.y + (h0 - 0.5) * rH * 0.45);
       if (isSnow) {
-        float coldSide = (1.0 - innerFace) * smoothstep(rH * 0.05, -rH * 0.78, sp.y) * smoothstep(0.38, 0.74, h0);
+        float coldSide = (1.0 - innerFace) * invSmooth(-rH * 0.78, rH * 0.05, sp.y) * smoothstep(0.38, 0.74, h0);
         baseRock = mix(baseRock, vec3(0.075, 0.135, 0.188), coldSide * 0.55);
       }
 
@@ -595,7 +595,7 @@ vec3 renderAuroraDynamic(vec2 uv, float aspect, float t, float effFire, float em
     // Delicate shimmering vertical warm amber reflections beneath the two distant Norwegian rorbuer cabins!
     for (int c = 0; c < 2; c++) {
       float cx = c == 0 ? 0.742 : 0.768;
-      float cabReflX = exp(-pow(((midUv.x - cx) + rippleOff.x * 0.45) * aspect * 135.0, 2.0));
+      float cabReflX = exp(-sq(((midUv.x - cx) + rippleOff.x * 0.45) * aspect * 135.0));
       float cabReflY = smoothstep(shoreH + 0.012, lakeTop, midUv.y);
       float cabShimmer = 0.45 + 0.55 * sin(midUv.y * 230.0 - t * 3.2 + float(c) * 2.4 + rippleOff.y * 65.0);
       waterCol += vec3(1.15, 0.58, 0.20) * cabReflX * cabReflY * cabShimmer * 0.48;
@@ -633,19 +633,17 @@ vec3 renderAuroraDynamic(vec2 uv, float aspect, float t, float effFire, float em
     float occNoise = fbm3(fpMid * 9.5 + vec2(1.7, 3.1));
     float stoneShadow = 1.0 - 0.34 * smoothstep(0.21, 0.27, rDist) * invSmooth(0.32, 0.50, rDist) * (0.55 + 0.45 * occNoise);
 
-    vec3 warmBounce = fireLightCol * atten * flicker * stoneShadow * (0.32 + 1.38 * NdotL) * exposure;
-    // Living aurora emerald-cyan sky-bounce sculpting every snowdrift crest & trough!
-    vec3 auroraSkyBounce = vec3(0.10, 0.42, 0.34) * (0.18 + 0.34 * uAuroraSubstorm) * max(N.y, 0.20) * (1.0 - atten * 0.65);
-    // Razor-sharp 1px diamond micro snow-crystal sparkle catching both campfire amber & aurora mint!
+    // Powdery snow subsurface wrap-diffuse + broad velvety satin sheen (ZERO artificial blinking dot sparkles!)
     float onSnow = invSmooth(shoreH - 0.008, shoreH + 0.002, midUv.y);
-    vec2 spGrid = vec2(mx * 340.0, midUv.y * 420.0);
-    vec2 spId = floor(spGrid);
-    vec2 spF = fract(spGrid) - 0.5;
-    float spRnd = hash21(spId);
-    float spDot = step(0.985, spRnd) * invSmooth(0.0, 0.30, length(spF));
-    float microSpec = spDot * (0.45 + 0.55 * sin(t * 4.2 + spRnd * 80.0)) * onSnow;
-    vec3 glintCol = mix(vec3(0.45, 0.92, 0.85) * (0.28 + 0.35 * uAuroraSubstorm), fireLightCol * 1.25, clamp(atten * 2.2, 0.0, 1.0));
-    scene += albedo * (warmBounce * 3.15 + auroraSkyBounce * onSnow) + glintCol * microSpec * flicker;
+    float wrapNdotL = clamp((dot(N, L) + 0.28) / 1.28, 0.0, 1.0);
+    vec3 Vsnow = vec3(0.0, 0.24, 0.97);
+    vec3 Hsnow = normalize(L + Vsnow);
+    float satinSheen = pow(max(dot(N, Hsnow), 0.0), mix(14.0, 6.0, rough)) * gloss * 0.34 * onSnow;
+
+    vec3 warmBounce = fireLightCol * atten * flicker * stoneShadow * (0.24 + 1.48 * wrapNdotL) * exposure;
+    // Living aurora emerald-cyan sky-bounce sculpting every wind-carved snowdrift crest vs deep cobalt trough!
+    vec3 auroraSkyBounce = vec3(0.06, 0.36, 0.30) * (0.16 + 0.32 * uAuroraSubstorm) * smoothstep(-0.15, 0.85, N.y) * (1.0 - atten * 0.65);
+    scene += albedo * (warmBounce * 3.10 + auroraSkyBounce * onSnow) + fireLightCol * satinSheen * atten * flicker * stoneShadow;
   }
 
   // 5. Campfire atmospheric warm halo, burning charred logs & 3D FOREGROUND stone ring!
@@ -760,7 +758,7 @@ vec3 renderBeachDynamic(vec2 uv, float aspect, float t, float effFire, float emb
     vec3 deepSea = mix(vec3(0.004, 0.012, 0.025), vec3(0.008, 0.020, 0.038), nearShore);
     vec3 skyRefl = mix(vec3(0.014, 0.032, 0.062), vec3(0.005, 0.013, 0.034), clamp(Nw.z * 0.8 + nearShore * 0.7, 0.0, 1.0));
     // Subtle reflected Milky Way sheen across mid-ocean ripples
-    float mwRefl = exp(-pow((midUv.x - 0.56 + wSlope.x * 0.25) * 3.4, 2.0)) * 0.032;
+    float mwRefl = exp(-sq((midUv.x - 0.56 + wSlope.x * 0.25) * 3.4)) * 0.032;
     skyRefl += vec3(0.32, 0.44, 0.68) * mwRefl;
 
     vec3 waterCol = mix(deepSea, skyRefl, clamp(fresnel * 1.15 + 0.14, 0.0, 0.88));
@@ -773,23 +771,23 @@ vec3 renderBeachDynamic(vec2 uv, float aspect, float t, float effFire, float emb
     float a2 = alphaG * alphaG;
     float denom = NdotH * NdotH * (a2 - 1.0) + 1.0;
     float ggx = a2 / (3.14159 * denom * denom + 1e-5);
-    float moonAxis = exp(-pow((midUv.x - moonX) * aspect * 4.2, 2.0));
+    float moonAxis = exp(-sq((midUv.x - moonX) * aspect * 4.2));
     float moonGlitter = min(ggx * 0.016, 1.35) * moonAxis * smoothstep(0.0, 0.015, viewDepth);
     waterCol += vec3(0.76, 0.86, 1.0) * moonGlitter;
 
     // Approaching breaking wave crest roll just behind the shoreline swash
     float dFromSwash = midUv.y - swashY;
-    float breakerBand = exp(-pow((dFromSwash - 0.036) / 0.016, 2.0)) * (0.28 + 0.92 * crestE);
+    float breakerBand = exp(-sq((dFromSwash - 0.036) / 0.016)) * (0.28 + 0.92 * crestE);
     float breakerTex = texture(uNoiseTex, vec2(mx * 3.2 - t * 0.03, midUv.y * 22.0 + t * 0.32)).b;
     float breakerFoam = breakerBand * smoothstep(0.36, 0.74, breakerTex + crestE * 0.20);
     // Secondary distant swell white-glint line
-    float farSwellLine = exp(-pow((dFromSwash - 0.088) / 0.012, 2.0)) * smoothstep(0.54, 0.84, wS0 * 0.6 + breakerTex * 0.4) * 0.26;
+    float farSwellLine = exp(-sq((dFromSwash - 0.088) / 0.012)) * smoothstep(0.54, 0.84, wS0 * 0.6 + breakerTex * 0.4) * 0.26;
     float seaFoam = clamp(breakerFoam * 0.72 + farSwellLine, 0.0, 0.88);
     vec3 foamShade = vec3(0.36, 0.46, 0.62) + fireLightCol * exp(-abs((midUv.x - fireUv.x) * aspect) * 4.2) * flicker * 0.42;
     waterCol = mix(waterCol, foamShade, seaFoam);
 
     // Warm campfire (and sea-salt copper teal/violet!) reflection column dancing on near-shore waves
-    float fireWaterX = exp(-pow((midUv.x - fireUv.x) * aspect * 4.6, 2.0));
+    float fireWaterX = exp(-sq((midUv.x - fireUv.x) * aspect * 4.6));
     float fireWaterY = invSmooth(swashY, horizonY - 0.06, midUv.y);
     float waveGlintF = 0.40 + 0.60 * smoothstep(-0.18, 0.32, wSlope.y * 1.4 + (wC0 - 0.5));
     waterCol += fireLightCol * fireWaterX * fireWaterY * flicker * waveGlintF * 0.56;
@@ -848,9 +846,9 @@ vec3 renderBeachDynamic(vec2 uv, float aspect, float t, float effFire, float emb
       float sandRipple = (texture(uNoiseTex, vec2(mx * 4.5, midUv.y * 26.0)).a - 0.5) * 0.22;
       vec3 mirrorSky = vec3(0.024, 0.048, 0.094) * (0.86 + 0.28 * sandRipple);
       // Shimmering vertical silver moon reflection column across the glossy wet sand film
-      float moonMirror = exp(-pow((midUv.x - moonX + sandRipple * 0.035) * aspect * 5.2, 2.0));
+      float moonMirror = exp(-sq((midUv.x - moonX + sandRipple * 0.035) * aspect * 5.2));
       // Vivid foreground campfire & copper-salt teal/violet mirror streak across the wet sand!
-      float fireMirror = exp(-pow((midUv.x - fireUv.x + sandRipple * 0.03) * aspect * 3.2, 2.0))
+      float fireMirror = exp(-sq((midUv.x - fireUv.x + sandRipple * 0.03) * aspect * 3.2))
                        * invSmooth(0.140, 0.255, midUv.y);
       // Crisp 1px pinpoint reflected star/sand-grain glints on glossy wet-sand film (ZERO square blocks!)
       vec2 wsG = vec2(mx * 310.0, midUv.y * 380.0);
@@ -879,13 +877,13 @@ vec3 renderBeachDynamic(vec2 uv, float aspect, float t, float effFire, float emb
     float lace = clamp(laceWeb - bubbleHoles * (1.0 - smoothstep(-0.002, 0.006, -abs(dSwash))), 0.0, 1.0);
 
     // Crisp leading whitewater curl right at swash edge + receding lacy sheet behind it
-    float leadingLip = exp(-pow(dSwash / 0.0055, 2.0)) * (0.55 + 0.65 * fTex1) * (0.45 + 0.75 * max(foamE, crestE));
+    float leadingLip = exp(-sq(dSwash / 0.0055)) * (0.55 + 0.65 * fTex1) * (0.45 + 0.75 * max(foamE, crestE));
     float surfTrail  = smoothstep(-0.002, 0.004, dSwash) * invSmooth(0.012, 0.052, dSwash) * lace * (0.32 + 0.72 * foamE);
     float sandCling  = smoothstep(-0.018, -0.001, dSwash) * invSmooth(0.000, 0.004, dSwash) * lace * (0.25 + 0.65 * foamE);
 
     float foamMask = clamp(leadingLip * 0.92 + surfTrail * 0.76 + sandCling * 0.55, 0.0, 0.94);
     if (foamMask > 0.005) {
-      float fireFoamProx = exp(-pow((midUv.x - fireUv.x) * aspect * 2.6, 2.0));
+      float fireFoamProx = exp(-sq((midUv.x - fireUv.x) * aspect * 2.6));
       vec3 foamCol = vec3(0.46, 0.56, 0.72) * (0.78 + 0.22 * fTex2)
                    + fireLightCol * fireFoamProx * flicker * (0.68 + 0.30 * uFlameChemMix);
       scene = mix(scene, foamCol, foamMask);

@@ -17,6 +17,10 @@ void main() {
 `;
 
 export const COMMON_GLSL = `
+float sq(float x) {
+  return x * x;
+}
+
 float invSmooth(float lo, float hi, float x) {
   return 1.0 - smoothstep(lo, hi, x);
 }
@@ -216,7 +220,7 @@ vec2 evalLofotenPeaks(float uvx, float mx) {
 
 // Shared organic sweeping Arctic fjord cove shoreline (eliminates straight horizontal ruler line!)
 float evalAuroraShore(float uvx, float mx) {
-  float cove = -0.015 * exp(-pow((uvx - 0.52) * 3.1, 2.0));
+  float cove = -0.015 * exp(-sq((uvx - 0.52) * 3.1));
   float banks = 0.014 * smoothstep(0.18, 0.46, abs(uvx - 0.52));
   float meander = 0.008 * sin(mx * 2.1 - 0.6) + 0.004 * cos(mx * 4.8 + 1.3) + 0.003 * (tNoise(vec2(mx * 5.2, 2.4)) - 0.5);
   return 0.194 + cove + banks + meander;
