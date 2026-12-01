@@ -189,26 +189,28 @@ float evalTriPeak(float x, float center, float width, float height) {
 }
 
 vec2 evalLofotenPeaks(float uvx, float mx) {
-  // Dramatic asymmetrical Reinebringen / Olstinden pyramidal alpine spires framing an open central aurora fjord!
+  // Dramatic serrated Reinebringen / Olstinden alpine granite massif framing an open central aurora fjord!
   float farSpires =
-      evalTriPeak(uvx, 0.06, 0.22, 0.195)
-    + evalTriPeak(uvx, 0.22, 0.20, 0.168)
-    + evalTriPeak(uvx, 0.36, 0.16, 0.072)
-    + evalTriPeak(uvx, 0.52, 0.18, 0.048)
-    + evalTriPeak(uvx, 0.69, 0.18, 0.118)
-    + evalTriPeak(uvx, 0.85, 0.22, 0.215)
-    + evalTriPeak(uvx, 0.98, 0.18, 0.145);
-  float farCrag = (ridgedFbm(vec2(mx * 2.15 + 0.85, 0.42)) - 0.35) * 0.056;
-  float farPeak = 0.284 + farSpires + farCrag * (0.45 + 0.55 * smoothstep(0.05, 0.30, abs(uvx - 0.49)));
+      evalTriPeak(uvx, 0.05, 0.21, 0.205)
+    + evalTriPeak(uvx, 0.21, 0.19, 0.178)
+    + evalTriPeak(uvx, 0.36, 0.15, 0.078)
+    + evalTriPeak(uvx, 0.52, 0.17, 0.052)
+    + evalTriPeak(uvx, 0.69, 0.17, 0.125)
+    + evalTriPeak(uvx, 0.85, 0.21, 0.222)
+    + evalTriPeak(uvx, 0.98, 0.17, 0.152);
+  float farCrag = (ridgedFbm(vec2(mx * 2.55 + 0.85, 0.42)) - 0.36) * 0.062
+                + (ridgedFbm(vec2(mx * 6.40 - 1.30, 1.15)) - 0.42) * 0.018;
+  float farPeak = 0.284 + farSpires + farCrag * (0.48 + 0.52 * smoothstep(0.05, 0.28, abs(uvx - 0.49)));
 
   float nearSpires =
-      evalTriPeak(uvx, 0.02, 0.18, 0.162)
-    + evalTriPeak(uvx, 0.16, 0.17, 0.132)
-    + evalTriPeak(uvx, 0.30, 0.14, 0.056)
-    + evalTriPeak(uvx, 0.77, 0.16, 0.125)
-    + evalTriPeak(uvx, 0.93, 0.20, 0.178);
-  float nearCrag = (ridgedFbm(vec2(mx * 3.10 - 1.95, 1.72)) - 0.38) * 0.042;
-  float nearPeak = 0.272 + nearSpires + nearCrag * smoothstep(0.08, 0.30, abs(uvx - 0.50));
+      evalTriPeak(uvx, 0.02, 0.17, 0.168)
+    + evalTriPeak(uvx, 0.16, 0.16, 0.138)
+    + evalTriPeak(uvx, 0.30, 0.13, 0.062)
+    + evalTriPeak(uvx, 0.77, 0.15, 0.130)
+    + evalTriPeak(uvx, 0.93, 0.19, 0.184);
+  float nearCrag = (ridgedFbm(vec2(mx * 3.45 - 1.95, 1.72)) - 0.38) * 0.048
+                 + (ridgedFbm(vec2(mx * 7.80 + 2.40, 0.78)) - 0.42) * 0.015;
+  float nearPeak = 0.272 + nearSpires + nearCrag * smoothstep(0.08, 0.28, abs(uvx - 0.50));
   return vec2(farPeak, nearPeak);
 }
 

@@ -633,68 +633,76 @@ void bakeLofotenAurora(vec2 uv, float aspect) {
     albedo += evalRealConstellations(uv, aspect, skyFade * 0.78, 1.0);
   }
 
-  // 2. Photographic Lofoten / Reinefjord Glacial Granite Massif
-  //    Uses curved descending ridge-spine warping (ZERO vertical origami creases!) + diagonal glacial erosion & soft snow aprons!
+  // 2. Photographic Lofoten / Reinefjord Serrated Glacial Granite Massif
+  //    High-definition rocky crags, branching snow-filled couloirs, curved alpine spurs & polar valley mist!
   vec2 peaks = evalLofotenPeaks(uv.x, mx);
   float farPeak = peaks.x;
   float nearPeak = peaks.y;
-  float epsM = 0.014;
+  float epsM = 0.011;
 
-  // Far soaring glacial alpine range with natural diagonal ridge spurs & atmospheric valley depth
-  float farMask = invSmooth(farPeak - 0.0018, farPeak + 0.0018, uv.y);
+  // Far soaring glacial alpine range with fine rocky scree, curved ridge lighting & misty polar depth
+  float farMask = invSmooth(farPeak - 0.0016, farPeak + 0.0016, uv.y);
   if (farMask > 0.001) {
-    float farRel = clamp((farPeak - uv.y) / 0.20, 0.0, 1.0);
-    // Warp horizontal sample organically along descending diagonal glacial ridges (eliminates straight vertical seams!)
-    float spineWarp = (fbm3(vec2(mx * 3.8 + 1.2, uv.y * 5.2)) - 0.5) * 0.09 + farRel * 0.045 * sin(mx * 2.8 + 0.9);
+    float farRel = clamp((farPeak - uv.y) / 0.21, 0.0, 1.0);
+    float spineWarp = (fbm3(vec2(mx * 4.2 + 1.2, uv.y * 5.8)) - 0.5) * 0.075 + farRel * 0.042 * sin(mx * 3.0 + 0.9);
     float wx = uv.x + spineWarp;
     float fL = evalLofotenPeaks(wx - epsM, (wx - epsM) * aspect).x;
     float fR = evalLofotenPeaks(wx + epsM, (wx + epsM) * aspect).x;
     float farSlope = (fR - fL) / (2.0 * epsM);
 
-    // Organic diagonal geological rock strata & alpine snow gullies
-    float diagRidges = fbm4(vec2(mx * 6.8 + farRel * 1.6, uv.y * 12.5 - mx * 1.2));
-    float cragDetail = fbm3(vec2(mx * 26.0, uv.y * 34.0));
-    float litFace = smoothstep(-0.95, 0.95, farSlope * 0.72 + (diagRidges - 0.5) * 1.35);
+    // Crisp multi-scale granite ledges & fine branching snow couloirs (zero airbrushed smoothness!)
+    float gullies = ridgedFbm(vec2(mx * 11.5 + farRel * 2.4, uv.y * 14.0 - mx * 1.6));
+    float rockStrata = fbm4(vec2(mx * 24.0, uv.y * 36.0 + gullies * 1.4));
+    float microCrag = fbm3(vec2(mx * 52.0, uv.y * 68.0));
+    float litFace = smoothstep(-0.75, 0.80, farSlope * 0.78 + (gullies - 0.48) * 1.25 + (rockStrata - 0.5) * 0.55);
 
-    float snowBlanket = smoothstep(farPeak - 0.14, farPeak - 0.006, uv.y) * smoothstep(0.26, 0.76, litFace * 0.55 + diagRidges * 0.65);
-    float snowGully = smoothstep(0.54, 0.78, diagRidges) * (0.35 + 0.45 * litFace);
-    float snowAmt = clamp(max(snowBlanket, snowGully * 0.65), 0.0, 1.0);
+    float snowChute = pow(clamp(gullies, 0.0, 1.0), 1.65) * (0.45 + 0.65 * litFace);
+    float snowApron = smoothstep(farPeak - 0.15, farPeak - 0.004, uv.y) * smoothstep(0.26, 0.72, litFace * 0.55 + rockStrata * 0.55);
+    float snowAmt = clamp(max(snowApron, snowChute * 0.85) * (0.65 + 0.35 * microCrag), 0.0, 1.0);
 
-    vec3 farRock = mix(vec3(0.011, 0.025, 0.048), vec3(0.026, 0.052, 0.088), cragDetail * 0.55 + litFace * 0.45);
-    vec3 farGlacier = mix(vec3(0.046, 0.104, 0.156), vec3(0.118, 0.228, 0.298), 0.28 + 0.72 * litFace);
+    vec3 farRock = mix(vec3(0.009, 0.022, 0.044), vec3(0.028, 0.056, 0.094), microCrag * 0.55 + litFace * 0.45);
+    vec3 farGlacier = mix(vec3(0.044, 0.100, 0.152), vec3(0.128, 0.242, 0.312), 0.25 + 0.75 * litFace);
     vec3 farCol = mix(farRock, farGlacier, snowAmt);
-    farCol += vec3(0.028, 0.165, 0.172) * smoothstep(farPeak - 0.014, farPeak, uv.y) * (0.32 + 0.42 * litFace);
-    // Luminous misty fjord air separating far alpine peaks from near foreground massif
-    farCol = mix(farCol, vec3(0.026, 0.068, 0.108), smoothstep(0.15, 0.92, farRel) * 0.52);
+    farCol += vec3(0.032, 0.180, 0.185) * smoothstep(farPeak - 0.011, farPeak, uv.y) * (0.35 + 0.45 * litFace);
+    // Luminous polar fjord valley haze cleanly separating distant massif from near dark walls
+    farCol = mix(farCol, vec3(0.028, 0.072, 0.114), smoothstep(0.16, 0.92, farRel) * 0.54);
     albedo = mix(albedo, farCol, farMask);
   }
 
-  // Near jagged dark Lofoten granite slopes, organic diagonal snow chutes & fjord waterline mist
-  float nearMask = invSmooth(nearPeak - 0.0018, nearPeak + 0.0018, uv.y);
+  // Near dramatic dark Lofoten granite walls, etched snow ravines & forested lower slopes
+  float nearMask = invSmooth(nearPeak - 0.0016, nearPeak + 0.0016, uv.y);
   if (nearMask > 0.001) {
-    float nearRel = clamp((nearPeak - uv.y) / 0.18, 0.0, 1.0);
-    float ridgeRim = smoothstep(nearPeak - 0.016, nearPeak, uv.y);
-    float spineWarpN = (fbm3(vec2(mx * 4.4 - 2.3, uv.y * 6.0)) - 0.5) * 0.085 - nearRel * 0.042 * cos(mx * 3.1);
+    float nearRel = clamp((nearPeak - uv.y) / 0.19, 0.0, 1.0);
+    float ridgeRim = smoothstep(nearPeak - 0.013, nearPeak, uv.y);
+    float spineWarpN = (fbm3(vec2(mx * 4.8 - 2.3, uv.y * 6.5)) - 0.5) * 0.072 - nearRel * 0.038 * cos(mx * 3.2);
     float wxN = uv.x + spineWarpN;
     float nL = evalLofotenPeaks(wxN - epsM, (wxN - epsM) * aspect).y;
     float nR = evalLofotenPeaks(wxN + epsM, (wxN + epsM) * aspect).y;
     float nearSlope = (nR - nL) / (2.0 * epsM);
 
-    float strata = fbm4(vec2(mx * 9.2 - nearRel * 2.1, uv.y * 15.5 + mx * 1.4));
-    float rockMicro = fbm3(vec2(mx * 36.0, uv.y * 46.0));
-    float litFacet = smoothstep(-0.95, 0.95, nearSlope * 0.75 + (strata - 0.5) * 1.40);
+    float ravines = ridgedFbm(vec2(mx * 14.5 - nearRel * 2.6, uv.y * 16.5 + mx * 1.8));
+    float cliffFace = fbm4(vec2(mx * 28.0, uv.y * 42.0 - ravines * 1.2));
+    float rockMicro = fbm3(vec2(mx * 64.0, uv.y * 78.0));
+    float litFacet = smoothstep(-0.72, 0.78, nearSlope * 0.80 + (ravines - 0.48) * 1.35 + (cliffFace - 0.5) * 0.55);
 
-    float snowChute = smoothstep(0.52, 0.78, strata * 0.70 + rockMicro * 0.30) * (0.42 + 0.58 * litFacet);
-    float snowCrest = smoothstep(nearPeak - 0.082, nearPeak - 0.004, uv.y) * smoothstep(0.30, 0.74, litFacet * 0.62 + strata * 0.48);
-    float snowMask = clamp(max(snowChute * 0.80, snowCrest), 0.0, 1.0);
+    float snowChute = pow(clamp(ravines, 0.0, 1.0), 1.80) * (0.48 + 0.62 * litFacet);
+    float snowCrest = smoothstep(nearPeak - 0.088, nearPeak - 0.003, uv.y) * smoothstep(0.28, 0.72, litFacet * 0.62 + cliffFace * 0.48);
+    float snowMask = clamp(max(snowChute * 0.88, snowCrest) * (0.68 + 0.32 * rockMicro), 0.0, 1.0);
 
-    vec3 darkGranite = mix(vec3(0.005, 0.013, 0.026), vec3(0.022, 0.042, 0.068), rockMicro * 0.55 + litFacet * 0.45);
-    vec3 alpineSnow = mix(vec3(0.044, 0.104, 0.152), vec3(0.112, 0.222, 0.288), litFacet);
+    vec3 darkGranite = mix(vec3(0.004, 0.011, 0.023), vec3(0.022, 0.044, 0.072), rockMicro * 0.52 + litFacet * 0.48);
+    vec3 alpineSnow = mix(vec3(0.042, 0.100, 0.148), vec3(0.116, 0.232, 0.298), litFacet);
     vec3 nearCol = mix(darkGranite, alpineSnow, snowMask);
-    nearCol += vec3(0.032, 0.195, 0.185) * ridgeRim * (0.35 + 0.40 * litFacet);
-    // Soft Nordic fjord mist hugging the waterline
-    float baseMist = invSmooth(0.270, 0.334, uv.y) * (0.50 + 0.50 * fbm3(vec2(mx * 4.2, uv.y * 11.0)));
-    nearCol = mix(nearCol, vec3(0.040, 0.098, 0.144), baseMist * 0.48);
+    nearCol += vec3(0.036, 0.205, 0.195) * ridgeRim * (0.36 + 0.44 * litFacet);
+
+    // Dark boreal timberline foothills carpeting the lowest mountain skirt above the far fjord bank
+    float foothillLine = 0.282 + 0.036 * fbm3(vec2(mx * 8.5 + 1.4, 2.2)) * smoothstep(0.06, 0.28, abs(uv.x - 0.50));
+    float foothillM = invSmooth(foothillLine - 0.012, foothillLine + 0.008, uv.y);
+    float pineTex = fbm3(vec2(mx * 48.0, uv.y * 56.0));
+    nearCol = mix(nearCol, mix(vec3(0.006, 0.016, 0.028), vec3(0.024, 0.052, 0.072), pineTex * 0.55), foothillM * 0.76);
+
+    // Soft Nordic polar mist ribbon floating just above the far fjord waterline
+    float baseMist = invSmooth(0.272, 0.336, uv.y) * (0.48 + 0.52 * fbm3(vec2(mx * 4.5, uv.y * 12.0)));
+    nearCol = mix(nearCol, vec3(0.042, 0.104, 0.150), baseMist * 0.48);
     albedo = mix(albedo, nearCol, nearMask);
   }
 
@@ -769,7 +777,8 @@ void bakeLofotenAurora(vec2 uv, float aspect) {
 
         float treeShore = evalAuroraShore(treeUvX, centerX);
         float baseShift = (row == 0 ? 0.002 : (row == 1 ? -0.004 : -0.011)) + (seed - 0.5) * 0.005;
-        float h = (0.068 + 0.165 * hRnd * (0.45 + 0.55 * clump)) * localZone * cabinClear * (row == 0 ? 0.66 : (row == 1 ? 0.96 : 1.24));
+        float edgeWing = 1.0 + 0.34 * smoothstep(0.32, 0.48, abs(treeUvX - 0.52));
+        float h = (0.072 + 0.168 * hRnd * (0.45 + 0.55 * clump)) * localZone * cabinClear * edgeWing * (row == 0 ? 0.68 : (row == 1 ? 0.98 : 1.26));
         if (h < 0.050) continue;
         float w = h * (0.25 + 0.11 * wRnd);
         vec2 lp = vec2(mx - centerX, uv.y - (treeShore + baseShift));
@@ -863,42 +872,63 @@ void bakeLofotenAurora(vec2 uv, float aspect) {
     float shorePebble = fbm3(vec2(mx * 38.0, uv.y * 60.0));
     coldSnow = mix(coldSnow, vec3(0.010, 0.022, 0.036) * (0.7 + 0.6 * shorePebble), shoreLip * 0.68);
 
-    // Melted-snow dark wet-earth/gravel depression directly beneath the campfire stone ring
+    // Organic irregular melted-snow gravel & slush basin directly under firepit (zero circular brown pancake!)
     vec2 cf = vec2((uv.x - fireUv.x) * aspect, (uv.y - (fireUv.y - 0.008)) * 2.55);
-    float meltNoise = (fbm3(cf * 5.0) - 0.5) * 0.055;
-    float meltRing = invSmooth(0.155, 0.270, length(cf) + meltNoise);
-    vec3 wetEarth = mix(vec3(0.009, 0.009, 0.011), vec3(0.030, 0.023, 0.019), fbm3(cf * 14.0));
-    vec3 groundCol = mix(coldSnow, wetEarth, meltRing * 0.94);
+    float meltNoise = (fbm3(cf * 5.2 + vec2(1.3, 2.7)) - 0.5) * 0.085 + (fbm3(cf * 13.0) - 0.5) * 0.032;
+    float meltInner = invSmooth(0.115, 0.205, length(cf) + meltNoise);
+    float slushHalo = invSmooth(0.170, 0.285, length(cf) + meltNoise * 1.25) * 0.42;
+    vec3 wetGravel = mix(vec3(0.007, 0.008, 0.010), vec3(0.024, 0.021, 0.020), fbm3(cf * 18.0));
+    vec3 slushSnow = mix(coldSnow * 0.62, vec3(0.028, 0.044, 0.058), 0.55);
+    vec3 groundCol = mix(coldSnow, slushSnow, slushHalo);
+    groundCol = mix(groundCol, wetGravel, meltInner * 0.94);
 
     albedo = mix(albedo, groundCol, groundMask);
-    normalXY = mix(normalXY, mix(snowNorm, vec2(0.0, 0.8), meltRing), groundMask);
-    rough = mix(rough, mix(0.58, 0.44, meltRing), groundMask);
-    gloss = mix(gloss, mix(0.28 + crest * 0.22, 0.35, meltRing), groundMask);
+    normalXY = mix(normalXY, mix(snowNorm, vec2(0.0, 0.8), meltInner), groundMask);
+    rough = mix(rough, mix(0.58, 0.48, meltInner), groundMask);
+    gloss = mix(gloss, mix(0.28 + crest * 0.22, 0.32, meltInner), groundMask);
     exposure = mix(exposure, 0.96, groundMask);
   }
 
-  // 7. Back Half of Sculpted Campfire Stone Ring (behind the logs; front stones render OVER logs in scene.glsl.js!)
+  // 7. Back Half of Sculpted Angular Granite Campfire Boulders (behind logs; front boulders render OVER logs in scene.glsl.js!)
   float campScale = 0.62;
   vec2 fp = vec2((uv.x - fireUv.x) * aspect, uv.y - fireUv.y) / campScale;
-  if (length(fp) < 0.38) {
-    for (int i = 0; i < 7; i++) {
+  if (length(fp) < 0.44) {
+    for (int i = 0; i < 8; i++) {
       float fi = float(i);
-      float ang = 0.18 + fi * 0.465;
-      vec2 sc = vec2(cos(ang) * 0.235, sin(ang) * 0.058 - 0.018);
+      float jitA = (hash21(vec2(fi, 17.3)) - 0.5) * 0.24;
+      float ang = 0.14 + fi * 0.405 + jitA;
+      float radX = 0.228 + (hash21(vec2(fi, 5.1)) - 0.5) * 0.044;
+      float radY = 0.056 + (hash21(vec2(fi, 9.7)) - 0.5) * 0.018;
+      vec2 sc = vec2(cos(ang) * radX, sin(ang) * radY - 0.016);
       vec2 sp = fp - sc;
-      float rJit = 0.034 + 0.010 * hash21(vec2(fi, 5.1));
-      float rockBump = (tNoise(sp * 22.0 + fi * 3.7) - 0.5) * 0.009;
-      float rdStone = length(sp * vec2(0.82, 1.32)) - rJit + rockBump;
-      if (rdStone < 0.006) {
-        float sm = invSmooth(-0.004, 0.006, rdStone);
-        float rTex = fbm3(sp * 22.0 + fi * 3.1);
-        vec3 rockCol = mix(vec3(0.020, 0.028, 0.040), vec3(0.058, 0.068, 0.082), rTex);
-        rockCol *= smoothstep(-rJit * 0.85, rJit * 0.45, sp.y);
-        vec2 stNorm = normalize(vec2(sp.x * 0.8, sp.y - 0.015) + vec2(0.0001)) * 0.82;
+      float tilt = (hash21(vec2(fi, 11.2)) - 0.5) * 0.72;
+      vec2 rsp = rot2(tilt) * sp;
+      float rW = 0.034 + 0.022 * hash21(vec2(fi, 3.3));
+      float rH = 0.024 + 0.015 * hash21(vec2(fi, 7.9));
+      if (abs(rsp.x) > rW * 1.9 || abs(rsp.y) > rH * 1.9) continue;
+      // Angular chiseled granite facet silhouette (NOT smooth oval!)
+      float facet = (ridgedFbm(rsp * 18.0 + fi * 4.3) - 0.45) * 0.28 + (fbm3(rsp * 32.0 + fi * 2.1) - 0.5) * 0.14;
+      float dBox = length(pow(abs(rsp / vec2(rW, rH)), vec2(1.45))) - 1.0 + facet;
+      // Soft ground contact shadow behind boulder
+      float shD = length((sp - vec2(cos(ang) * 0.018, -0.014)) / vec2(rW * 1.25, rH * 0.85)) - 1.0;
+      albedo *= (1.0 - 0.48 * invSmooth(-0.1, 0.35, shD));
+      if (dBox < 0.12) {
+        float sm = invSmooth(-0.08, 0.12, dBox);
+        float h0 = ridgedFbm(rsp * 26.0 + fi * 3.1) * 0.65 + fbm3(rsp * 54.0 + fi) * 0.35;
+        float hX = ridgedFbm((rsp + vec2(0.004, 0.0)) * 26.0 + fi * 3.1) * 0.65 + fbm3((rsp + vec2(0.004, 0.0)) * 54.0 + fi) * 0.35;
+        float hY = ridgedFbm((rsp + vec2(0.0, 0.004)) * 26.0 + fi * 3.1) * 0.65 + fbm3((rsp + vec2(0.0, 0.004)) * 54.0 + fi) * 0.35;
+        vec2 domeN = clamp(rsp / vec2(rW, rH) * 0.68, vec2(-0.8), vec2(0.8));
+        vec2 bumpN = vec2((h0 - hX), (h0 - hY)) * 3.2;
+        vec2 stNorm = clamp(domeN + bumpN, vec2(-0.92), vec2(0.92));
+        // Scorched soot on inner fire-facing base + cool frosted Nordic granite on upper outer rock!
+        float soot = invSmooth(-rH * 0.7, rH * 0.4, sp.y) * 0.45;
+        vec3 rockCol = mix(vec3(0.014, 0.020, 0.030), vec3(0.056, 0.066, 0.080), h0) * (1.0 - soot);
+        float frostCap = smoothstep(rH * 0.35, rH * 0.85, rsp.y) * smoothstep(0.45, 0.78, h0);
+        rockCol = mix(rockCol, vec3(0.085, 0.145, 0.195), frostCap * 0.42);
         albedo = mix(albedo, rockCol, sm);
         normalXY = mix(normalXY, stNorm, sm);
-        rough = mix(rough, 0.76, sm);
-        gloss = mix(gloss, 0.20, sm);
+        rough = mix(rough, 0.78, sm);
+        gloss = mix(gloss, 0.18, sm);
         exposure = mix(exposure, 1.0, sm);
       }
     }
@@ -1077,27 +1107,35 @@ void bakeStarryBeach(vec2 uv, float aspect) {
     exposure = mix(exposure, 0.96, sandMask);
   }
 
-  // 5. Back Half of Irregular Dark Coastal Basalt Cobble Pit (behind logs; front cobbles render OVER logs in scene.glsl.js!)
+  // 5. Back Half of Irregular Faceted Coastal Basalt Campfire Boulders (embedded naturally into beach sand!)
   float campScale = 0.54;
   vec2 fp = vec2((uv.x - fireUv.x) * aspect, uv.y - fireUv.y) / campScale;
-  if (length(fp) < 0.38) {
-    for (int i = 0; i < 7; i++) {
+  if (length(fp) < 0.44) {
+    for (int i = 0; i < 8; i++) {
       float fi = float(i);
-      float jitA = (hash21(vec2(fi, 11.4)) - 0.5) * 0.16;
-      float ang = 0.20 + fi * 0.46 + jitA;
-      float radX = 0.232 + (hash21(vec2(fi, 3.3)) - 0.5) * 0.030;
-      float radY = 0.058 + (hash21(vec2(fi, 7.9)) - 0.5) * 0.014;
-      vec2 sc = vec2(cos(ang) * radX, sin(ang) * radY - 0.018);
+      float jitA = (hash21(vec2(fi, 11.4)) - 0.5) * 0.24;
+      float ang = 0.14 + fi * 0.405 + jitA;
+      float radX = 0.228 + (hash21(vec2(fi, 3.3)) - 0.5) * 0.042;
+      float radY = 0.056 + (hash21(vec2(fi, 7.9)) - 0.5) * 0.018;
+      vec2 sc = vec2(cos(ang) * radX, sin(ang) * radY - 0.016);
       vec2 sp = fp - sc;
-      float rJit = 0.033 + 0.013 * hash21(vec2(fi, 5.7));
-      float rockFacet = (fbm3(sp * 24.0 + fi * 3.9) - 0.5) * 0.014;
-      float rdStone = length(sp * vec2(0.80, 1.36)) - rJit + rockFacet;
-      if (rdStone < 0.006) {
-        float sm = invSmooth(-0.0035, 0.006, rdStone);
-        float rTex = fbm3(sp * 26.0 + fi * 2.9);
-        vec3 rockCol = mix(vec3(0.014, 0.017, 0.022), vec3(0.044, 0.046, 0.052), rTex);
-        rockCol *= smoothstep(-rJit * 0.85, rJit * 0.45, sp.y);
-        vec2 stNorm = normalize(vec2(sp.x * 0.8, sp.y - 0.015) + vec2(0.0001)) * 0.82;
+      float tilt = (hash21(vec2(fi, 19.1)) - 0.5) * 0.68;
+      vec2 rsp = rot2(tilt) * sp;
+      float rW = 0.033 + 0.022 * hash21(vec2(fi, 5.7));
+      float rH = 0.023 + 0.014 * hash21(vec2(fi, 13.2));
+      if (abs(rsp.x) > rW * 1.9 || abs(rsp.y) > rH * 1.9) continue;
+      float facet = (ridgedFbm(rsp * 18.0 + fi * 3.9) - 0.45) * 0.26 + (fbm3(rsp * 34.0 + fi * 1.7) - 0.5) * 0.14;
+      float dBox = length(pow(abs(rsp / vec2(rW, rH)), vec2(1.42))) - 1.0 + facet;
+      float shD = length((sp - vec2(cos(ang) * 0.018, -0.014)) / vec2(rW * 1.25, rH * 0.85)) - 1.0;
+      albedo *= (1.0 - 0.48 * invSmooth(-0.1, 0.35, shD));
+      if (dBox < 0.12) {
+        float sm = invSmooth(-0.08, 0.12, dBox);
+        float h0 = ridgedFbm(rsp * 26.0 + fi * 2.9) * 0.60 + fbm3(rsp * 52.0 + fi) * 0.40;
+        float hX = ridgedFbm((rsp + vec2(0.004, 0.0)) * 26.0 + fi * 2.9) * 0.60 + fbm3((rsp + vec2(0.004, 0.0)) * 52.0 + fi) * 0.40;
+        float hY = ridgedFbm((rsp + vec2(0.0, 0.004)) * 26.0 + fi * 2.9) * 0.60 + fbm3((rsp + vec2(0.0, 0.004)) * 52.0 + fi) * 0.40;
+        vec2 domeN = clamp(rsp / vec2(rW, rH) * 0.68, vec2(-0.8), vec2(0.8));
+        vec2 stNorm = clamp(domeN + vec2(h0 - hX, h0 - hY) * 3.0, vec2(-0.92), vec2(0.92));
+        vec3 rockCol = mix(vec3(0.010, 0.013, 0.018), vec3(0.042, 0.045, 0.052), h0);
         albedo = mix(albedo, rockCol, sm);
         normalXY = mix(normalXY, stNorm, sm);
         rough = mix(rough, 0.72, sm);

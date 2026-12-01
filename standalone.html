@@ -663,26 +663,28 @@ float evalTriPeak(float x, float center, float width, float height) {
 }
 
 vec2 evalLofotenPeaks(float uvx, float mx) {
-  // Dramatic asymmetrical Reinebringen / Olstinden pyramidal alpine spires framing an open central aurora fjord!
+  // Dramatic serrated Reinebringen / Olstinden alpine granite massif framing an open central aurora fjord!
   float farSpires =
-      evalTriPeak(uvx, 0.06, 0.22, 0.195)
-    + evalTriPeak(uvx, 0.22, 0.20, 0.168)
-    + evalTriPeak(uvx, 0.36, 0.16, 0.072)
-    + evalTriPeak(uvx, 0.52, 0.18, 0.048)
-    + evalTriPeak(uvx, 0.69, 0.18, 0.118)
-    + evalTriPeak(uvx, 0.85, 0.22, 0.215)
-    + evalTriPeak(uvx, 0.98, 0.18, 0.145);
-  float farCrag = (ridgedFbm(vec2(mx * 2.15 + 0.85, 0.42)) - 0.35) * 0.056;
-  float farPeak = 0.284 + farSpires + farCrag * (0.45 + 0.55 * smoothstep(0.05, 0.30, abs(uvx - 0.49)));
+      evalTriPeak(uvx, 0.05, 0.21, 0.205)
+    + evalTriPeak(uvx, 0.21, 0.19, 0.178)
+    + evalTriPeak(uvx, 0.36, 0.15, 0.078)
+    + evalTriPeak(uvx, 0.52, 0.17, 0.052)
+    + evalTriPeak(uvx, 0.69, 0.17, 0.125)
+    + evalTriPeak(uvx, 0.85, 0.21, 0.222)
+    + evalTriPeak(uvx, 0.98, 0.17, 0.152);
+  float farCrag = (ridgedFbm(vec2(mx * 2.55 + 0.85, 0.42)) - 0.36) * 0.062
+                + (ridgedFbm(vec2(mx * 6.40 - 1.30, 1.15)) - 0.42) * 0.018;
+  float farPeak = 0.284 + farSpires + farCrag * (0.48 + 0.52 * smoothstep(0.05, 0.28, abs(uvx - 0.49)));
 
   float nearSpires =
-      evalTriPeak(uvx, 0.02, 0.18, 0.162)
-    + evalTriPeak(uvx, 0.16, 0.17, 0.132)
-    + evalTriPeak(uvx, 0.30, 0.14, 0.056)
-    + evalTriPeak(uvx, 0.77, 0.16, 0.125)
-    + evalTriPeak(uvx, 0.93, 0.20, 0.178);
-  float nearCrag = (ridgedFbm(vec2(mx * 3.10 - 1.95, 1.72)) - 0.38) * 0.042;
-  float nearPeak = 0.272 + nearSpires + nearCrag * smoothstep(0.08, 0.30, abs(uvx - 0.50));
+      evalTriPeak(uvx, 0.02, 0.17, 0.168)
+    + evalTriPeak(uvx, 0.16, 0.16, 0.138)
+    + evalTriPeak(uvx, 0.30, 0.13, 0.062)
+    + evalTriPeak(uvx, 0.77, 0.15, 0.130)
+    + evalTriPeak(uvx, 0.93, 0.19, 0.184);
+  float nearCrag = (ridgedFbm(vec2(mx * 3.45 - 1.95, 1.72)) - 0.38) * 0.048
+                 + (ridgedFbm(vec2(mx * 7.80 + 2.40, 0.78)) - 0.42) * 0.015;
+  float nearPeak = 0.272 + nearSpires + nearCrag * smoothstep(0.08, 0.28, abs(uvx - 0.50));
   return vec2(farPeak, nearPeak);
 }
 
@@ -1334,68 +1336,76 @@ void bakeLofotenAurora(vec2 uv, float aspect) {
     albedo += evalRealConstellations(uv, aspect, skyFade * 0.78, 1.0);
   }
 
-  // 2. Photographic Lofoten / Reinefjord Glacial Granite Massif
-  //    Uses curved descending ridge-spine warping (ZERO vertical origami creases!) + diagonal glacial erosion & soft snow aprons!
+  // 2. Photographic Lofoten / Reinefjord Serrated Glacial Granite Massif
+  //    High-definition rocky crags, branching snow-filled couloirs, curved alpine spurs & polar valley mist!
   vec2 peaks = evalLofotenPeaks(uv.x, mx);
   float farPeak = peaks.x;
   float nearPeak = peaks.y;
-  float epsM = 0.014;
+  float epsM = 0.011;
 
-  // Far soaring glacial alpine range with natural diagonal ridge spurs & atmospheric valley depth
-  float farMask = invSmooth(farPeak - 0.0018, farPeak + 0.0018, uv.y);
+  // Far soaring glacial alpine range with fine rocky scree, curved ridge lighting & misty polar depth
+  float farMask = invSmooth(farPeak - 0.0016, farPeak + 0.0016, uv.y);
   if (farMask > 0.001) {
-    float farRel = clamp((farPeak - uv.y) / 0.20, 0.0, 1.0);
-    // Warp horizontal sample organically along descending diagonal glacial ridges (eliminates straight vertical seams!)
-    float spineWarp = (fbm3(vec2(mx * 3.8 + 1.2, uv.y * 5.2)) - 0.5) * 0.09 + farRel * 0.045 * sin(mx * 2.8 + 0.9);
+    float farRel = clamp((farPeak - uv.y) / 0.21, 0.0, 1.0);
+    float spineWarp = (fbm3(vec2(mx * 4.2 + 1.2, uv.y * 5.8)) - 0.5) * 0.075 + farRel * 0.042 * sin(mx * 3.0 + 0.9);
     float wx = uv.x + spineWarp;
     float fL = evalLofotenPeaks(wx - epsM, (wx - epsM) * aspect).x;
     float fR = evalLofotenPeaks(wx + epsM, (wx + epsM) * aspect).x;
     float farSlope = (fR - fL) / (2.0 * epsM);
 
-    // Organic diagonal geological rock strata & alpine snow gullies
-    float diagRidges = fbm4(vec2(mx * 6.8 + farRel * 1.6, uv.y * 12.5 - mx * 1.2));
-    float cragDetail = fbm3(vec2(mx * 26.0, uv.y * 34.0));
-    float litFace = smoothstep(-0.95, 0.95, farSlope * 0.72 + (diagRidges - 0.5) * 1.35);
+    // Crisp multi-scale granite ledges & fine branching snow couloirs (zero airbrushed smoothness!)
+    float gullies = ridgedFbm(vec2(mx * 11.5 + farRel * 2.4, uv.y * 14.0 - mx * 1.6));
+    float rockStrata = fbm4(vec2(mx * 24.0, uv.y * 36.0 + gullies * 1.4));
+    float microCrag = fbm3(vec2(mx * 52.0, uv.y * 68.0));
+    float litFace = smoothstep(-0.75, 0.80, farSlope * 0.78 + (gullies - 0.48) * 1.25 + (rockStrata - 0.5) * 0.55);
 
-    float snowBlanket = smoothstep(farPeak - 0.14, farPeak - 0.006, uv.y) * smoothstep(0.26, 0.76, litFace * 0.55 + diagRidges * 0.65);
-    float snowGully = smoothstep(0.54, 0.78, diagRidges) * (0.35 + 0.45 * litFace);
-    float snowAmt = clamp(max(snowBlanket, snowGully * 0.65), 0.0, 1.0);
+    float snowChute = pow(clamp(gullies, 0.0, 1.0), 1.65) * (0.45 + 0.65 * litFace);
+    float snowApron = smoothstep(farPeak - 0.15, farPeak - 0.004, uv.y) * smoothstep(0.26, 0.72, litFace * 0.55 + rockStrata * 0.55);
+    float snowAmt = clamp(max(snowApron, snowChute * 0.85) * (0.65 + 0.35 * microCrag), 0.0, 1.0);
 
-    vec3 farRock = mix(vec3(0.011, 0.025, 0.048), vec3(0.026, 0.052, 0.088), cragDetail * 0.55 + litFace * 0.45);
-    vec3 farGlacier = mix(vec3(0.046, 0.104, 0.156), vec3(0.118, 0.228, 0.298), 0.28 + 0.72 * litFace);
+    vec3 farRock = mix(vec3(0.009, 0.022, 0.044), vec3(0.028, 0.056, 0.094), microCrag * 0.55 + litFace * 0.45);
+    vec3 farGlacier = mix(vec3(0.044, 0.100, 0.152), vec3(0.128, 0.242, 0.312), 0.25 + 0.75 * litFace);
     vec3 farCol = mix(farRock, farGlacier, snowAmt);
-    farCol += vec3(0.028, 0.165, 0.172) * smoothstep(farPeak - 0.014, farPeak, uv.y) * (0.32 + 0.42 * litFace);
-    // Luminous misty fjord air separating far alpine peaks from near foreground massif
-    farCol = mix(farCol, vec3(0.026, 0.068, 0.108), smoothstep(0.15, 0.92, farRel) * 0.52);
+    farCol += vec3(0.032, 0.180, 0.185) * smoothstep(farPeak - 0.011, farPeak, uv.y) * (0.35 + 0.45 * litFace);
+    // Luminous polar fjord valley haze cleanly separating distant massif from near dark walls
+    farCol = mix(farCol, vec3(0.028, 0.072, 0.114), smoothstep(0.16, 0.92, farRel) * 0.54);
     albedo = mix(albedo, farCol, farMask);
   }
 
-  // Near jagged dark Lofoten granite slopes, organic diagonal snow chutes & fjord waterline mist
-  float nearMask = invSmooth(nearPeak - 0.0018, nearPeak + 0.0018, uv.y);
+  // Near dramatic dark Lofoten granite walls, etched snow ravines & forested lower slopes
+  float nearMask = invSmooth(nearPeak - 0.0016, nearPeak + 0.0016, uv.y);
   if (nearMask > 0.001) {
-    float nearRel = clamp((nearPeak - uv.y) / 0.18, 0.0, 1.0);
-    float ridgeRim = smoothstep(nearPeak - 0.016, nearPeak, uv.y);
-    float spineWarpN = (fbm3(vec2(mx * 4.4 - 2.3, uv.y * 6.0)) - 0.5) * 0.085 - nearRel * 0.042 * cos(mx * 3.1);
+    float nearRel = clamp((nearPeak - uv.y) / 0.19, 0.0, 1.0);
+    float ridgeRim = smoothstep(nearPeak - 0.013, nearPeak, uv.y);
+    float spineWarpN = (fbm3(vec2(mx * 4.8 - 2.3, uv.y * 6.5)) - 0.5) * 0.072 - nearRel * 0.038 * cos(mx * 3.2);
     float wxN = uv.x + spineWarpN;
     float nL = evalLofotenPeaks(wxN - epsM, (wxN - epsM) * aspect).y;
     float nR = evalLofotenPeaks(wxN + epsM, (wxN + epsM) * aspect).y;
     float nearSlope = (nR - nL) / (2.0 * epsM);
 
-    float strata = fbm4(vec2(mx * 9.2 - nearRel * 2.1, uv.y * 15.5 + mx * 1.4));
-    float rockMicro = fbm3(vec2(mx * 36.0, uv.y * 46.0));
-    float litFacet = smoothstep(-0.95, 0.95, nearSlope * 0.75 + (strata - 0.5) * 1.40);
+    float ravines = ridgedFbm(vec2(mx * 14.5 - nearRel * 2.6, uv.y * 16.5 + mx * 1.8));
+    float cliffFace = fbm4(vec2(mx * 28.0, uv.y * 42.0 - ravines * 1.2));
+    float rockMicro = fbm3(vec2(mx * 64.0, uv.y * 78.0));
+    float litFacet = smoothstep(-0.72, 0.78, nearSlope * 0.80 + (ravines - 0.48) * 1.35 + (cliffFace - 0.5) * 0.55);
 
-    float snowChute = smoothstep(0.52, 0.78, strata * 0.70 + rockMicro * 0.30) * (0.42 + 0.58 * litFacet);
-    float snowCrest = smoothstep(nearPeak - 0.082, nearPeak - 0.004, uv.y) * smoothstep(0.30, 0.74, litFacet * 0.62 + strata * 0.48);
-    float snowMask = clamp(max(snowChute * 0.80, snowCrest), 0.0, 1.0);
+    float snowChute = pow(clamp(ravines, 0.0, 1.0), 1.80) * (0.48 + 0.62 * litFacet);
+    float snowCrest = smoothstep(nearPeak - 0.088, nearPeak - 0.003, uv.y) * smoothstep(0.28, 0.72, litFacet * 0.62 + cliffFace * 0.48);
+    float snowMask = clamp(max(snowChute * 0.88, snowCrest) * (0.68 + 0.32 * rockMicro), 0.0, 1.0);
 
-    vec3 darkGranite = mix(vec3(0.005, 0.013, 0.026), vec3(0.022, 0.042, 0.068), rockMicro * 0.55 + litFacet * 0.45);
-    vec3 alpineSnow = mix(vec3(0.044, 0.104, 0.152), vec3(0.112, 0.222, 0.288), litFacet);
+    vec3 darkGranite = mix(vec3(0.004, 0.011, 0.023), vec3(0.022, 0.044, 0.072), rockMicro * 0.52 + litFacet * 0.48);
+    vec3 alpineSnow = mix(vec3(0.042, 0.100, 0.148), vec3(0.116, 0.232, 0.298), litFacet);
     vec3 nearCol = mix(darkGranite, alpineSnow, snowMask);
-    nearCol += vec3(0.032, 0.195, 0.185) * ridgeRim * (0.35 + 0.40 * litFacet);
-    // Soft Nordic fjord mist hugging the waterline
-    float baseMist = invSmooth(0.270, 0.334, uv.y) * (0.50 + 0.50 * fbm3(vec2(mx * 4.2, uv.y * 11.0)));
-    nearCol = mix(nearCol, vec3(0.040, 0.098, 0.144), baseMist * 0.48);
+    nearCol += vec3(0.036, 0.205, 0.195) * ridgeRim * (0.36 + 0.44 * litFacet);
+
+    // Dark boreal timberline foothills carpeting the lowest mountain skirt above the far fjord bank
+    float foothillLine = 0.282 + 0.036 * fbm3(vec2(mx * 8.5 + 1.4, 2.2)) * smoothstep(0.06, 0.28, abs(uv.x - 0.50));
+    float foothillM = invSmooth(foothillLine - 0.012, foothillLine + 0.008, uv.y);
+    float pineTex = fbm3(vec2(mx * 48.0, uv.y * 56.0));
+    nearCol = mix(nearCol, mix(vec3(0.006, 0.016, 0.028), vec3(0.024, 0.052, 0.072), pineTex * 0.55), foothillM * 0.76);
+
+    // Soft Nordic polar mist ribbon floating just above the far fjord waterline
+    float baseMist = invSmooth(0.272, 0.336, uv.y) * (0.48 + 0.52 * fbm3(vec2(mx * 4.5, uv.y * 12.0)));
+    nearCol = mix(nearCol, vec3(0.042, 0.104, 0.150), baseMist * 0.48);
     albedo = mix(albedo, nearCol, nearMask);
   }
 
@@ -1470,7 +1480,8 @@ void bakeLofotenAurora(vec2 uv, float aspect) {
 
         float treeShore = evalAuroraShore(treeUvX, centerX);
         float baseShift = (row == 0 ? 0.002 : (row == 1 ? -0.004 : -0.011)) + (seed - 0.5) * 0.005;
-        float h = (0.068 + 0.165 * hRnd * (0.45 + 0.55 * clump)) * localZone * cabinClear * (row == 0 ? 0.66 : (row == 1 ? 0.96 : 1.24));
+        float edgeWing = 1.0 + 0.34 * smoothstep(0.32, 0.48, abs(treeUvX - 0.52));
+        float h = (0.072 + 0.168 * hRnd * (0.45 + 0.55 * clump)) * localZone * cabinClear * edgeWing * (row == 0 ? 0.68 : (row == 1 ? 0.98 : 1.26));
         if (h < 0.050) continue;
         float w = h * (0.25 + 0.11 * wRnd);
         vec2 lp = vec2(mx - centerX, uv.y - (treeShore + baseShift));
@@ -1564,42 +1575,63 @@ void bakeLofotenAurora(vec2 uv, float aspect) {
     float shorePebble = fbm3(vec2(mx * 38.0, uv.y * 60.0));
     coldSnow = mix(coldSnow, vec3(0.010, 0.022, 0.036) * (0.7 + 0.6 * shorePebble), shoreLip * 0.68);
 
-    // Melted-snow dark wet-earth/gravel depression directly beneath the campfire stone ring
+    // Organic irregular melted-snow gravel & slush basin directly under firepit (zero circular brown pancake!)
     vec2 cf = vec2((uv.x - fireUv.x) * aspect, (uv.y - (fireUv.y - 0.008)) * 2.55);
-    float meltNoise = (fbm3(cf * 5.0) - 0.5) * 0.055;
-    float meltRing = invSmooth(0.155, 0.270, length(cf) + meltNoise);
-    vec3 wetEarth = mix(vec3(0.009, 0.009, 0.011), vec3(0.030, 0.023, 0.019), fbm3(cf * 14.0));
-    vec3 groundCol = mix(coldSnow, wetEarth, meltRing * 0.94);
+    float meltNoise = (fbm3(cf * 5.2 + vec2(1.3, 2.7)) - 0.5) * 0.085 + (fbm3(cf * 13.0) - 0.5) * 0.032;
+    float meltInner = invSmooth(0.115, 0.205, length(cf) + meltNoise);
+    float slushHalo = invSmooth(0.170, 0.285, length(cf) + meltNoise * 1.25) * 0.42;
+    vec3 wetGravel = mix(vec3(0.007, 0.008, 0.010), vec3(0.024, 0.021, 0.020), fbm3(cf * 18.0));
+    vec3 slushSnow = mix(coldSnow * 0.62, vec3(0.028, 0.044, 0.058), 0.55);
+    vec3 groundCol = mix(coldSnow, slushSnow, slushHalo);
+    groundCol = mix(groundCol, wetGravel, meltInner * 0.94);
 
     albedo = mix(albedo, groundCol, groundMask);
-    normalXY = mix(normalXY, mix(snowNorm, vec2(0.0, 0.8), meltRing), groundMask);
-    rough = mix(rough, mix(0.58, 0.44, meltRing), groundMask);
-    gloss = mix(gloss, mix(0.28 + crest * 0.22, 0.35, meltRing), groundMask);
+    normalXY = mix(normalXY, mix(snowNorm, vec2(0.0, 0.8), meltInner), groundMask);
+    rough = mix(rough, mix(0.58, 0.48, meltInner), groundMask);
+    gloss = mix(gloss, mix(0.28 + crest * 0.22, 0.32, meltInner), groundMask);
     exposure = mix(exposure, 0.96, groundMask);
   }
 
-  // 7. Back Half of Sculpted Campfire Stone Ring (behind the logs; front stones render OVER logs in scene.glsl.js!)
+  // 7. Back Half of Sculpted Angular Granite Campfire Boulders (behind logs; front boulders render OVER logs in scene.glsl.js!)
   float campScale = 0.62;
   vec2 fp = vec2((uv.x - fireUv.x) * aspect, uv.y - fireUv.y) / campScale;
-  if (length(fp) < 0.38) {
-    for (int i = 0; i < 7; i++) {
+  if (length(fp) < 0.44) {
+    for (int i = 0; i < 8; i++) {
       float fi = float(i);
-      float ang = 0.18 + fi * 0.465;
-      vec2 sc = vec2(cos(ang) * 0.235, sin(ang) * 0.058 - 0.018);
+      float jitA = (hash21(vec2(fi, 17.3)) - 0.5) * 0.24;
+      float ang = 0.14 + fi * 0.405 + jitA;
+      float radX = 0.228 + (hash21(vec2(fi, 5.1)) - 0.5) * 0.044;
+      float radY = 0.056 + (hash21(vec2(fi, 9.7)) - 0.5) * 0.018;
+      vec2 sc = vec2(cos(ang) * radX, sin(ang) * radY - 0.016);
       vec2 sp = fp - sc;
-      float rJit = 0.034 + 0.010 * hash21(vec2(fi, 5.1));
-      float rockBump = (tNoise(sp * 22.0 + fi * 3.7) - 0.5) * 0.009;
-      float rdStone = length(sp * vec2(0.82, 1.32)) - rJit + rockBump;
-      if (rdStone < 0.006) {
-        float sm = invSmooth(-0.004, 0.006, rdStone);
-        float rTex = fbm3(sp * 22.0 + fi * 3.1);
-        vec3 rockCol = mix(vec3(0.020, 0.028, 0.040), vec3(0.058, 0.068, 0.082), rTex);
-        rockCol *= smoothstep(-rJit * 0.85, rJit * 0.45, sp.y);
-        vec2 stNorm = normalize(vec2(sp.x * 0.8, sp.y - 0.015) + vec2(0.0001)) * 0.82;
+      float tilt = (hash21(vec2(fi, 11.2)) - 0.5) * 0.72;
+      vec2 rsp = rot2(tilt) * sp;
+      float rW = 0.034 + 0.022 * hash21(vec2(fi, 3.3));
+      float rH = 0.024 + 0.015 * hash21(vec2(fi, 7.9));
+      if (abs(rsp.x) > rW * 1.9 || abs(rsp.y) > rH * 1.9) continue;
+      // Angular chiseled granite facet silhouette (NOT smooth oval!)
+      float facet = (ridgedFbm(rsp * 18.0 + fi * 4.3) - 0.45) * 0.28 + (fbm3(rsp * 32.0 + fi * 2.1) - 0.5) * 0.14;
+      float dBox = length(pow(abs(rsp / vec2(rW, rH)), vec2(1.45))) - 1.0 + facet;
+      // Soft ground contact shadow behind boulder
+      float shD = length((sp - vec2(cos(ang) * 0.018, -0.014)) / vec2(rW * 1.25, rH * 0.85)) - 1.0;
+      albedo *= (1.0 - 0.48 * invSmooth(-0.1, 0.35, shD));
+      if (dBox < 0.12) {
+        float sm = invSmooth(-0.08, 0.12, dBox);
+        float h0 = ridgedFbm(rsp * 26.0 + fi * 3.1) * 0.65 + fbm3(rsp * 54.0 + fi) * 0.35;
+        float hX = ridgedFbm((rsp + vec2(0.004, 0.0)) * 26.0 + fi * 3.1) * 0.65 + fbm3((rsp + vec2(0.004, 0.0)) * 54.0 + fi) * 0.35;
+        float hY = ridgedFbm((rsp + vec2(0.0, 0.004)) * 26.0 + fi * 3.1) * 0.65 + fbm3((rsp + vec2(0.0, 0.004)) * 54.0 + fi) * 0.35;
+        vec2 domeN = clamp(rsp / vec2(rW, rH) * 0.68, vec2(-0.8), vec2(0.8));
+        vec2 bumpN = vec2((h0 - hX), (h0 - hY)) * 3.2;
+        vec2 stNorm = clamp(domeN + bumpN, vec2(-0.92), vec2(0.92));
+        // Scorched soot on inner fire-facing base + cool frosted Nordic granite on upper outer rock!
+        float soot = invSmooth(-rH * 0.7, rH * 0.4, sp.y) * 0.45;
+        vec3 rockCol = mix(vec3(0.014, 0.020, 0.030), vec3(0.056, 0.066, 0.080), h0) * (1.0 - soot);
+        float frostCap = smoothstep(rH * 0.35, rH * 0.85, rsp.y) * smoothstep(0.45, 0.78, h0);
+        rockCol = mix(rockCol, vec3(0.085, 0.145, 0.195), frostCap * 0.42);
         albedo = mix(albedo, rockCol, sm);
         normalXY = mix(normalXY, stNorm, sm);
-        rough = mix(rough, 0.76, sm);
-        gloss = mix(gloss, 0.20, sm);
+        rough = mix(rough, 0.78, sm);
+        gloss = mix(gloss, 0.18, sm);
         exposure = mix(exposure, 1.0, sm);
       }
     }
@@ -1778,27 +1810,35 @@ void bakeStarryBeach(vec2 uv, float aspect) {
     exposure = mix(exposure, 0.96, sandMask);
   }
 
-  // 5. Back Half of Irregular Dark Coastal Basalt Cobble Pit (behind logs; front cobbles render OVER logs in scene.glsl.js!)
+  // 5. Back Half of Irregular Faceted Coastal Basalt Campfire Boulders (embedded naturally into beach sand!)
   float campScale = 0.54;
   vec2 fp = vec2((uv.x - fireUv.x) * aspect, uv.y - fireUv.y) / campScale;
-  if (length(fp) < 0.38) {
-    for (int i = 0; i < 7; i++) {
+  if (length(fp) < 0.44) {
+    for (int i = 0; i < 8; i++) {
       float fi = float(i);
-      float jitA = (hash21(vec2(fi, 11.4)) - 0.5) * 0.16;
-      float ang = 0.20 + fi * 0.46 + jitA;
-      float radX = 0.232 + (hash21(vec2(fi, 3.3)) - 0.5) * 0.030;
-      float radY = 0.058 + (hash21(vec2(fi, 7.9)) - 0.5) * 0.014;
-      vec2 sc = vec2(cos(ang) * radX, sin(ang) * radY - 0.018);
+      float jitA = (hash21(vec2(fi, 11.4)) - 0.5) * 0.24;
+      float ang = 0.14 + fi * 0.405 + jitA;
+      float radX = 0.228 + (hash21(vec2(fi, 3.3)) - 0.5) * 0.042;
+      float radY = 0.056 + (hash21(vec2(fi, 7.9)) - 0.5) * 0.018;
+      vec2 sc = vec2(cos(ang) * radX, sin(ang) * radY - 0.016);
       vec2 sp = fp - sc;
-      float rJit = 0.033 + 0.013 * hash21(vec2(fi, 5.7));
-      float rockFacet = (fbm3(sp * 24.0 + fi * 3.9) - 0.5) * 0.014;
-      float rdStone = length(sp * vec2(0.80, 1.36)) - rJit + rockFacet;
-      if (rdStone < 0.006) {
-        float sm = invSmooth(-0.0035, 0.006, rdStone);
-        float rTex = fbm3(sp * 26.0 + fi * 2.9);
-        vec3 rockCol = mix(vec3(0.014, 0.017, 0.022), vec3(0.044, 0.046, 0.052), rTex);
-        rockCol *= smoothstep(-rJit * 0.85, rJit * 0.45, sp.y);
-        vec2 stNorm = normalize(vec2(sp.x * 0.8, sp.y - 0.015) + vec2(0.0001)) * 0.82;
+      float tilt = (hash21(vec2(fi, 19.1)) - 0.5) * 0.68;
+      vec2 rsp = rot2(tilt) * sp;
+      float rW = 0.033 + 0.022 * hash21(vec2(fi, 5.7));
+      float rH = 0.023 + 0.014 * hash21(vec2(fi, 13.2));
+      if (abs(rsp.x) > rW * 1.9 || abs(rsp.y) > rH * 1.9) continue;
+      float facet = (ridgedFbm(rsp * 18.0 + fi * 3.9) - 0.45) * 0.26 + (fbm3(rsp * 34.0 + fi * 1.7) - 0.5) * 0.14;
+      float dBox = length(pow(abs(rsp / vec2(rW, rH)), vec2(1.42))) - 1.0 + facet;
+      float shD = length((sp - vec2(cos(ang) * 0.018, -0.014)) / vec2(rW * 1.25, rH * 0.85)) - 1.0;
+      albedo *= (1.0 - 0.48 * invSmooth(-0.1, 0.35, shD));
+      if (dBox < 0.12) {
+        float sm = invSmooth(-0.08, 0.12, dBox);
+        float h0 = ridgedFbm(rsp * 26.0 + fi * 2.9) * 0.60 + fbm3(rsp * 52.0 + fi) * 0.40;
+        float hX = ridgedFbm((rsp + vec2(0.004, 0.0)) * 26.0 + fi * 2.9) * 0.60 + fbm3((rsp + vec2(0.004, 0.0)) * 52.0 + fi) * 0.40;
+        float hY = ridgedFbm((rsp + vec2(0.0, 0.004)) * 26.0 + fi * 2.9) * 0.60 + fbm3((rsp + vec2(0.0, 0.004)) * 52.0 + fi) * 0.40;
+        vec2 domeN = clamp(rsp / vec2(rW, rH) * 0.68, vec2(-0.8), vec2(0.8));
+        vec2 stNorm = clamp(domeN + vec2(h0 - hX, h0 - hY) * 3.0, vec2(-0.92), vec2(0.92));
+        vec3 rockCol = mix(vec3(0.010, 0.013, 0.018), vec3(0.042, 0.045, 0.052), h0);
         albedo = mix(albedo, rockCol, sm);
         normalXY = mix(normalXY, stNorm, sm);
         rough = mix(rough, 0.72, sm);
@@ -2015,7 +2055,7 @@ uniform vec2 uParallax;       // -1 .. 1
 uniform vec3 uFlameTint;      // chemistry flame tint (e.g. copper peacock teal / violet)
 uniform float uFlameChemMix;  // 0 .. 1
 uniform float uAuroraSubstorm;// 0.12 .. 1.0 subtle living emerald sky-bounce on snow
-uniform int uWoodpileCount;   // 0 .. 6 dynamic upper logs over 5 grounded base logs (total 5..11)
+uniform int uWoodpileCount;   // 0 .. 10 dynamic logs over 1 grounded base log (full 11 -> 1 depletion range!)
 uniform vec3 uWoodpileAnim;   // x = jostle (0..1), y = jostlePhase, z = restockFade (0..1)
 uniform float uWoodpileHover; // 0 .. 1 subtle warm firelight rim kiss when hovered
 uniform int uUseFloatHDR;     // 1 = RGBA16F, 0 = RGBM fallback
@@ -2048,7 +2088,7 @@ vec4 renderNativeWoodpile(
   bool isAurora = (woodMode == 1);
   bool isDriftwood = (woodMode == 2);
 
-  int totalLogs = 5 + clamp(uWoodpileCount, 0, 6);
+  int totalLogs = 1 + clamp(uWoodpileCount, 0, 10);
   float jostle = uWoodpileAnim.x;
   float jPhase = uWoodpileAnim.y;
   float restockFade = clamp(uWoodpileAnim.z, 0.0, 1.0);
@@ -2073,10 +2113,10 @@ vec4 renderNativeWoodpile(
     vec2 rad;
     float tilt;
     float splitCut;
-    // Row 0 (grounded base, 4 sturdy logs)
-    if (i == 0)      { c = vec2(-0.145, -0.056); rad = vec2(0.044, 0.038); tilt =  0.14; splitCut = 0.0; }
-    else if (i == 1) { c = vec2(-0.052, -0.060); rad = vec2(0.048, 0.040); tilt = -0.09; splitCut = 1.0; }
-    else if (i == 2) { c = vec2( 0.044, -0.058); rad = vec2(0.046, 0.039); tilt =  0.18; splitCut = 0.0; }
+    // Row 0 (grounded base: center-left & center-right first so 1-2 remaining logs look naturally centered!)
+    if (i == 0)      { c = vec2(-0.052, -0.060); rad = vec2(0.048, 0.040); tilt = -0.09; splitCut = 1.0; }
+    else if (i == 1) { c = vec2( 0.044, -0.058); rad = vec2(0.046, 0.039); tilt =  0.18; splitCut = 0.0; }
+    else if (i == 2) { c = vec2(-0.145, -0.056); rad = vec2(0.044, 0.038); tilt =  0.14; splitCut = 0.0; }
     else if (i == 3) { c = vec2( 0.138, -0.054); rad = vec2(0.043, 0.037); tilt = -0.15; splitCut = 1.0; }
     // Row 1 (mid-low, 3 logs)
     else if (i == 4) { c = vec2(-0.104, -0.002); rad = vec2(0.042, 0.036); tilt = -0.18; splitCut = 1.0; }
@@ -2090,14 +2130,14 @@ vec4 renderNativeWoodpile(
     else             { c = vec2(-0.014,  0.102); rad = vec2(0.039, 0.033); tilt =  0.08; splitCut = 1.0; }
 
     bool isTopmost = (i == totalLogs - 1);
-    bool isRestocking = isTopmost && (i >= 5) && (restockFade < 0.999);
+    bool isRestocking = isTopmost && (i >= 1) && (restockFade < 0.999);
     float logVis = isRestocking ? restockFade : 1.0;
 
     // Physical micro-settle jostle when a log is lifted off the stack!
-    float jAmt = jostle * (i >= 5 ? (isTopmost ? 0.0055 : 0.0032) : 0.0010);
+    float jAmt = jostle * (i >= 4 ? (isTopmost ? 0.0055 : 0.0032) : (isTopmost ? 0.0042 : 0.0014));
     vec2 cAnim = c + vec2(sin(jPhase + fi * 1.7) * jAmt, abs(cos(jPhase * 0.8 + fi * 1.1)) * jAmt * 0.55);
     if (isRestocking) cAnim.y += (1.0 - restockFade) * 0.028;
-    float tiltAnim = tilt + sin(jPhase + fi * 2.1) * jostle * (i >= 5 ? 0.045 : 0.012);
+    float tiltAnim = tilt + sin(jPhase + fi * 2.1) * jostle * (i >= 4 ? 0.045 : 0.018);
 
     vec2 lp = p - cAnim;
     // Fast per-log bounding reject
@@ -2162,7 +2202,7 @@ vec4 renderNativeWoodpile(
       if (isAurora) woodCol *= vec3(0.55, 0.64, 0.78);
       if (isDriftwood) woodCol *= vec3(0.88, 0.92, 0.98);
 
-      if (snowAmount > 0.01 && (i >= 5 || totalLogs <= 5)) {
+      if (snowAmount > 0.01 && (i >= 4 || isTopmost)) {
         float topDust = smoothstep(rad.y * 0.42, rad.y * 0.92, lp.y) * snowAmount;
         woodCol = mix(woodCol, vec3(0.32, 0.42, 0.52), topDust * 0.55);
       }
@@ -2266,6 +2306,96 @@ vec4 renderBurningLogs(vec2 p, float t, float effFire, float emberBoost, float f
     }
   }
   return vec4(col, alpha);
+}
+
+// ---------- Photorealistic 3D Normal-Mapped Foreground Campfire Boulders ----------
+// Shared angular chiseled granite (Aurora) & dark basalt (Beach) boulder ring with:
+//   - Irregular overlapping rock sizes, tilts & geological fracture facets (ZERO smooth bean-ring!)
+//   - Per-pixel 3D heightfield bump normals + directional inner firelight & specular mineral glints
+//   - Authentic charcoal soot patina on fire-facing edges + outer ground contact shadow & snow/sand collar!
+void compositeForegroundBoulders(
+  inout vec3 scene, vec2 fp, float flicker, vec3 fireLightCol, bool isSnow, float seedOff
+) {
+  if (length(fp) > 0.46 || fp.y > 0.058) return;
+
+  // 9 irregular overlapping natural boulders across the front semicircle
+  for (int i = 0; i < 9; i++) {
+    float fi = float(i);
+    float jitA = (hash21(vec2(fi + seedOff, 8.3)) - 0.5) * 0.22;
+    float ang = -3.02 + fi * 0.365 + jitA;
+    float radX = 0.226 + (hash21(vec2(fi + seedOff, 4.1)) - 0.5) * 0.046;
+    float radY = 0.062 + (hash21(vec2(fi + seedOff, 6.7)) - 0.5) * 0.020;
+    vec2 sc = vec2(cos(ang) * radX, sin(ang) * radY - 0.020);
+    vec2 sp = fp - sc;
+
+    float rW = 0.030 + 0.024 * hash21(vec2(fi + seedOff, 2.7));
+    float rH = 0.021 + 0.014 * hash21(vec2(fi + seedOff, 9.2));
+    if (abs(sp.x) > rW * 2.1 || abs(sp.y) > rH * 2.1) continue;
+
+    float tilt = (hash21(vec2(fi + seedOff, 14.5)) - 0.5) * 0.65;
+    vec2 rsp = rot2(tilt) * sp;
+
+    // Grounding cast shadow extending outward away from the campfire beneath each individual boulder!
+    vec2 outDir = normalize(sc + vec2(0.0001));
+    vec2 shP = sp - vec2(outDir.x * 0.016, -0.013);
+    float shD = length(shP / vec2(rW * 1.26, rH * 0.72)) - 1.0;
+    float shMask = invSmooth(-0.12, 0.42, shD) * smoothstep(0.012, -0.012, sp.y);
+    scene *= (1.0 - (isSnow ? 0.56 : 0.62) * shMask);
+
+    // Chiseled angular superellipse + geological fracture ridges (zero oval bean look!)
+    float facet = (ridgedFbm(rsp * 19.0 + (fi + seedOff) * 4.3) - 0.45) * 0.28
+                + (fbm3(rsp * 36.0 + (fi + seedOff) * 2.1) - 0.5) * 0.14;
+    float dRock = length(pow(abs(rsp / vec2(rW, rH)), vec2(1.44))) - 1.0 + facet;
+    if (dRock < 0.11) {
+      float sm = invSmooth(-0.075, 0.11, dRock);
+      // 3D analytical rock heightfield normal (macro boulder dome + sharp chiseled bump!)
+      float eR = 0.0038;
+      float h0 = ridgedFbm(rsp * 26.0 + (fi + seedOff) * 3.1) * 0.62 + fbm3(rsp * 54.0 + fi) * 0.38;
+      float hX = ridgedFbm((rsp + vec2(eR, 0.0)) * 26.0 + (fi + seedOff) * 3.1) * 0.62 + fbm3((rsp + vec2(eR, 0.0)) * 54.0 + fi) * 0.38;
+      float hY = ridgedFbm((rsp + vec2(0.0, eR)) * 26.0 + (fi + seedOff) * 3.1) * 0.62 + fbm3((rsp + vec2(0.0, eR)) * 54.0 + fi) * 0.38;
+      vec2 domeN = clamp(rsp / vec2(rW, rH) * 0.72, vec2(-0.82), vec2(0.82));
+      vec2 bumpN = vec2(h0 - hX, h0 - hY) * 4.2;
+      vec2 nXY = clamp(rot2(-tilt) * (domeN + bumpN), vec2(-0.92), vec2(0.92));
+      vec3 N = normalize(vec3(nXY, sqrt(max(1.0 - dot(nXY, nXY), 0.14))));
+
+      // True 3D directional firelight from ember/flame core (-sc, slightly elevated!)
+      vec3 Lfire = normalize(vec3(-sc.x, -sc.y + 0.055, 0.16));
+      vec3 V = vec3(0.0, 0.15, 0.988);
+      vec3 H = normalize(Lfire + V);
+      float NdotL = max(dot(N, Lfire), 0.0);
+      float spec = pow(max(dot(N, H), 0.0), isSnow ? 18.0 : 28.0) * (0.28 + 0.55 * h0);
+
+      // Authentic rock albedo: cold Nordic speckled granite vs wet dark coastal basalt
+      vec3 baseRock = isSnow
+        ? mix(vec3(0.012, 0.018, 0.028), vec3(0.048, 0.058, 0.072), h0)
+        : mix(vec3(0.007, 0.009, 0.013), vec3(0.028, 0.031, 0.037), h0);
+
+      // Blackened charcoal heat soot on inner rim facing fire + crisp grazing amber highlight right on top bevel!
+      float innerFace = smoothstep(-0.15, 0.75, dot(normalize(sp + vec2(0.0001)), normalize(-sc + vec2(0.0, 0.03))));
+      float topBevel = smoothstep(-rH * 0.05, rH * 0.80, sp.y);
+      baseRock *= (1.0 - 0.42 * innerFace * (1.0 - topBevel * 0.5));
+
+      // Subtle snow/frost dusting clinging to outer cold side (Aurora) or fine sand dusting at bottom (Beach)
+      float baseEmbed = smoothstep(-rH * 1.02, -rH * 0.42, sp.y + (h0 - 0.5) * rH * 0.45);
+      if (isSnow) {
+        float coldSide = (1.0 - innerFace) * smoothstep(rH * 0.05, -rH * 0.78, sp.y) * smoothstep(0.38, 0.74, h0);
+        baseRock = mix(baseRock, vec3(0.075, 0.135, 0.188), coldSide * 0.55);
+      }
+
+      // Cool sky/aurora ambient + razor-crisp flickering directional firelight & mineral specular!
+      vec3 skyAmb = isSnow
+        ? (vec3(0.048, 0.092, 0.138) + vec3(0.025, 0.125, 0.105) * uAuroraSubstorm) * max(N.y * 0.7 + 0.35, 0.15)
+        : vec3(0.036, 0.054, 0.088) * max(N.y * 0.7 + 0.30, 0.15);
+
+      float contactAO = 0.26 + 0.74 * smoothstep(-rH * 0.95, rH * 0.10, sp.y);
+      vec3 stoneCol = baseRock * (skyAmb * 1.35 + contactAO * 0.45)
+                    + baseRock * fireLightCol * (0.20 + 2.35 * NdotL + 1.15 * topBevel * innerFace) * flicker
+                    + fireLightCol * (spec * 0.42 + topBevel * innerFace * 0.22) * flicker;
+
+      // Softly nestle lower edge into surrounding snow/sand so boulder feels genuinely buried!
+      scene = mix(scene, stoneCol, sm * mix(0.35, 1.0, baseEmbed));
+    }
+  }
 }
 
 // Aurora is rendered into dedicated Half-Rate 0.5x FBO (aurora.glsl.js) and sampled via uAuroraTex!
@@ -2478,11 +2608,22 @@ vec3 renderAuroraDynamic(vec2 uv, float aspect, float t, float effFire, float em
     float r1 = (texture(uNoiseTex, vec2(mx * 1.4, midUv.y * 8.5 + t * 0.08)).b - 0.5);
     float r2 = (texture(uNoiseTex, vec2(mx * 3.1 - t * 0.05, midUv.y * 16.0 - t * 0.11)).a - 0.5);
     vec2 rippleOff = vec2(r1 * 0.018 + r2 * 0.008, r1 * 0.042 + r2 * 0.022);
-    // Vertically mirror sky aurora across lakeTop into the calm fjord water
+    // Vertically mirror sky aurora + subtle dark mountain shadow + warm red-cabin lantern streaks into calm fjord water!
     vec2 reflUv = clamp(vec2(uv.x + rippleOff.x, lakeTop + (lakeTop - midUv.y) * 3.8 + 0.06 + rippleOff.y), 0.002, 0.998);
     vec3 aurRefl = decodeHDR(texture(uAuroraTex, reflUv).rgb, uUseFloatHDR == 1);
     float fresnel = mix(0.36, 0.64, invSmooth(shoreH, lakeTop, midUv.y));
-    vec3 waterCol = scene + aurRefl * fresnel;
+    // Subtle dark reflection of flanking Lofoten mountain walls near far shore
+    float mtnReflMask = smoothstep(0.14, 0.38, abs(midUv.x - 0.50)) * smoothstep(shoreH, lakeTop, midUv.y);
+    vec3 waterCol = scene * (1.0 - 0.38 * mtnReflMask) + aurRefl * fresnel * (1.0 - 0.48 * mtnReflMask);
+
+    // Delicate shimmering vertical warm amber reflections beneath the two distant Norwegian rorbuer cabins!
+    for (int c = 0; c < 2; c++) {
+      float cx = c == 0 ? 0.742 : 0.768;
+      float cabReflX = exp(-pow(((midUv.x - cx) + rippleOff.x * 0.45) * aspect * 135.0, 2.0));
+      float cabReflY = smoothstep(shoreH + 0.012, lakeTop, midUv.y);
+      float cabShimmer = 0.45 + 0.55 * sin(midUv.y * 230.0 - t * 3.2 + float(c) * 2.4 + rippleOff.y * 65.0);
+      waterCol += vec3(1.15, 0.58, 0.20) * cabReflX * cabReflY * cabShimmer * 0.48;
+    }
 
     // Shimmering campfire reflection column on dark fjord water
     float fireRefl = exp(-abs((midUv.x - fireUv.x) * aspect) * 6.2) * invSmooth(shoreH, lakeTop, midUv.y);
@@ -2544,36 +2685,8 @@ vec3 renderAuroraDynamic(vec2 uv, float aspect, float t, float effFire, float em
   vec4 pile = renderNativeWoodpile(midUv, aspect, vec2(0.215, 0.112), 0.56, 0.78, fireUv, flicker, fireLightCol, 1);
   scene = mix(scene, pile.rgb, pile.a);
 
-  // Foreground irregular faceted granite fjord boulders nestled into snowbank (zero uniform bean-ring!)
-  if (length(fp) < 0.40 && fp.y < 0.045) {
-    for (int i = 0; i < 7; i++) {
-      float fi = float(i);
-      float jitA = (hash21(vec2(fi, 8.3)) - 0.5) * 0.19;
-      float ang = -2.96 + fi * 0.475 + jitA;
-      float radX = 0.232 + (hash21(vec2(fi, 4.1)) - 0.5) * 0.036;
-      float radY = 0.064 + (hash21(vec2(fi, 6.7)) - 0.5) * 0.016;
-      vec2 sc = vec2(cos(ang) * radX, sin(ang) * radY - 0.022);
-      vec2 sp = fp - sc;
-      float rJit = 0.034 + 0.017 * hash21(vec2(fi, 2.7));
-      float aspectS = 0.68 + 0.34 * hash21(vec2(fi, 9.2));
-      float rockFacet = (fbm3(sp * 24.0 + fi * 4.3) - 0.5) * 0.018;
-      float rdStone = length(sp * vec2(aspectS, 1.38)) - rJit + rockFacet;
-      if (rdStone < 0.006) {
-        float sm = invSmooth(-0.0035, 0.006, rdStone);
-        float rTex = fbm3(sp * 28.0 + fi * 3.1);
-        vec3 coldRock = mix(vec3(0.010, 0.016, 0.026), vec3(0.034, 0.044, 0.058), rTex);
-        // Subtle snow-drift dusting on the cold outer base facing away from fire
-        float snowCap = smoothstep(-rJit * 0.1, -rJit * 0.85, sp.y) * smoothstep(0.40, 0.72, rTex);
-        coldRock = mix(coldRock, vec3(0.065, 0.115, 0.160), snowCap * 0.55);
-        float topRim = smoothstep(-rJit * 0.10, rJit * 0.76, sp.y);
-        float innerRim = smoothstep(0.0, 0.030, dot(normalize(-sc), normalize(sp + vec2(0.0001))));
-        float contactAO = smoothstep(-rJit * 0.95, -rJit * 0.12, sp.y);
-        vec3 stoneCol = coldRock * (0.36 + 0.64 * contactAO);
-        stoneCol += fireLightCol * (0.32 * topRim + 0.24 * innerRim) * flicker * (0.50 + 0.50 * rTex);
-        scene = mix(scene, stoneCol, sm);
-      }
-    }
-  }
+  // Foreground 3D normal-mapped angular granite boulders nestled deeply into Arctic snowbank!
+  compositeForegroundBoulders(scene, fp, flicker, fireLightCol, true, 0.0);
 
   return scene;
 }
@@ -2819,33 +2932,8 @@ vec3 renderBeachDynamic(vec2 uv, float aspect, float t, float effFire, float emb
     vec4 pile = renderNativeWoodpile(midUv, aspect, vec2(0.200, 0.110), 0.54, 0.0, fireUv, flicker, fireLightCol, 2);
     scene = mix(scene, pile.rgb, pile.a);
 
-    // Foreground irregular faceted dark coastal basalt cobbles framing the beach bonfire
-    if (length(fp) < 0.40 && fp.y < 0.045) {
-      for (int i = 0; i < 7; i++) {
-        float fi = float(i);
-        float jitA = (hash21(vec2(fi, 13.7)) - 0.5) * 0.18;
-        float ang = -2.96 + fi * 0.475 + jitA;
-        float radX = 0.232 + (hash21(vec2(fi, 5.1)) - 0.5) * 0.034;
-        float radY = 0.064 + (hash21(vec2(fi, 8.3)) - 0.5) * 0.016;
-        vec2 sc = vec2(cos(ang) * radX, sin(ang) * radY - 0.022);
-        vec2 sp = fp - sc;
-        float rJit = 0.033 + 0.016 * hash21(vec2(fi, 3.7));
-        float aspectS = 0.70 + 0.32 * hash21(vec2(fi, 9.8));
-        float rockFacet = (fbm3(sp * 24.0 + fi * 4.7) - 0.5) * 0.016;
-        float rdStone = length(sp * vec2(aspectS, 1.38)) - rJit + rockFacet;
-        if (rdStone < 0.006) {
-          float sm = invSmooth(-0.0035, 0.006, rdStone);
-          float rTex = fbm3(sp * 28.0 + fi * 3.5);
-          vec3 basalt = mix(vec3(0.008, 0.010, 0.014), vec3(0.025, 0.028, 0.034), rTex);
-          float topRim = smoothstep(0.02 * rJit, rJit * 0.84, sp.y);
-          float innerRim = smoothstep(0.0, 0.032, dot(normalize(-sc), normalize(sp + vec2(0.0001))));
-          float contactAO = smoothstep(-rJit * 0.90, rJit * 0.05, sp.y);
-          vec3 stoneCol = basalt * (0.28 + 0.72 * contactAO);
-          stoneCol += fireLightCol * (0.22 * topRim + 0.20 * innerRim) * flicker * (0.45 + 0.55 * rTex);
-          scene = mix(scene, stoneCol, sm * smoothstep(-rJit * 0.85, -rJit * 0.30, sp.y));
-        }
-      }
-    }
+    // Foreground 3D normal-mapped dark coastal basalt boulders embedded naturally in beach sand!
+    compositeForegroundBoulders(scene, fp, flicker, fireLightCol, false, 11.0);
   }
 
   return scene;
@@ -4257,7 +4345,7 @@ class WebGL2Renderer {
       gl.uniform3f(uniforms.uFlameTint, params.flameTint[0], params.flameTint[1], params.flameTint[2]);
       gl.uniform1f(uniforms.uFlameChemMix, params.flameChemMix);
       gl.uniform1f(uniforms.uAuroraSubstorm, params.auroraSubstorm);
-      gl.uniform1i(uniforms.uWoodpileCount, params.woodpileCount ?? 6);
+      gl.uniform1i(uniforms.uWoodpileCount, params.woodpileCount ?? 10);
       gl.uniform3f(uniforms.uWoodpileAnim, params.woodpileJostle ?? 0, params.woodpileJostlePhase ?? 0, params.woodpileRestockFade ?? 1);
       gl.uniform1f(uniforms.uWoodpileHover, params.woodpileHover ?? 0);
       gl.uniform1i(uniforms.uUseFloatHDR, hdrFlag);
@@ -4470,10 +4558,10 @@ class GameState {
       stereoSweep: 0.0      // -1..1 gentle lateral wave approach angle
     };
 
-    // Interactive Woodpile (6 dynamic upper logs over 5 grounded base logs = 11 lush logs; smoothly restocks!)
+    // Interactive Woodpile (10 dynamic logs over 1 grounded base log = 11->1 full dynamic range; gently restocks!)
     this.woodpile = {
-      count: 6,
-      maxCount: 6,
+      count: 10,
+      maxCount: 10,
       jostle: 0.0,
       jostlePhase: 0.0,
       restockTimer: 0.0,
@@ -4886,10 +4974,10 @@ class GameState {
     }
     if (wp.count < wp.maxCount) {
       wp.restockTimer += dt;
-      const waitSec = wp.count === 0 ? 9.5 : 13.5;
+      const waitSec = wp.count <= 1 ? 10.0 : 14.5;
       if (wp.restockTimer >= waitSec) {
         wp.count++;
-        wp.restockTimer = waitSec - 3.8; // Gently restock remaining logs ~3.8s apart
+        wp.restockTimer = waitSec - 3.6; // Gently restock remaining logs ~3.6s apart when idle
         wp.restockFade = 0.0;
         wp.jostle = Math.max(wp.jostle, 0.32);
         wp.jostlePhase = 0.0;
@@ -4909,26 +4997,26 @@ class GameState {
       if (this.roast.eating) {
         this.roast.eatProgress += dt / 1.35;
         const ep = Math.min(1.0, this.roast.eatProgress);
-        if (ep < 0.22) {
-          // Pull eagerly toward center-right closer to viewer
-          const t = 1 - Math.pow(1 - ep / 0.22, 3);
-          this.roast.x = this.roast.eatStartX + (0.63 - this.roast.eatStartX) * t;
-          this.roast.y = this.roast.eatStartY + (0.47 - this.roast.eatStartY) * t;
-        } else if (ep < 0.72) {
-          // Hold poised through Bite 1 (0.22) -> Bite 2 (0.56) with crisp tactile recoil on each bite!
-          const b1 = Math.max(0, 1 - Math.abs(ep - 0.26) / 0.08);
-          const b2 = Math.max(0, 1 - Math.abs(ep - 0.60) / 0.08);
-          const recoil = Math.max(b1, b2);
-          this.roast.x = 0.63 + Math.sin(recoil * Math.PI * 0.5) * 0.018;
-          this.roast.y = 0.47 + Math.sin(recoil * Math.PI * 0.5) * 0.025;
+        if (ep < 0.30) {
+          // Natural wrist arc: lift food out of the heat smoothly toward lower-right foreground (toward viewer!)
+          const t = 1 - Math.pow(1 - ep / 0.30, 3);
+          const liftArc = Math.sin(t * Math.PI) * 0.045;
+          this.roast.x = this.roast.eatStartX + (0.74 - this.roast.eatStartX) * t;
+          this.roast.y = this.roast.eatStartY + (0.68 - this.roast.eatStartY) * t - liftArc;
+        } else if (ep < 0.68) {
+          // Gentle tactile slide-off pause near foreground (food slides smoothly off the skewer tip toward viewer)
+          const t = (ep - 0.30) / 0.38;
+          const settle = Math.sin(t * Math.PI) * 0.014;
+          this.roast.x = 0.74 + t * 0.04 + settle;
+          this.roast.y = 0.68 + t * 0.05 + settle * 0.6;
         } else {
-          // Gleaming bare steel fork / charred wooden twig glides smoothly off bottom-right
-          const t = Math.pow((ep - 0.72) / 0.28, 2);
-          this.roast.x = 0.63 + (1.08 - 0.63) * t;
-          this.roast.y = 0.47 + (1.04 - 0.47) * t;
+          // Bare steaming wooden twig / gleaming steel fork glides cleanly off bottom-right
+          const t = Math.pow((ep - 0.68) / 0.32, 2);
+          this.roast.x = 0.78 + (1.08 - 0.78) * t;
+          this.roast.y = 0.73 + (1.04 - 0.73) * t;
         }
-        if (ep >= 0.22 && this.roast.eatBites < 1) this.roast.eatBites = 1;
-        if (ep >= 0.56 && this.roast.eatBites < 2) this.roast.eatBites = 2;
+        if (ep >= 0.24 && this.roast.eatBites < 1) this.roast.eatBites = 1;
+        if (ep >= 0.58 && this.roast.eatBites < 2) this.roast.eatBites = 2;
         this.roast.sizzle = 0;
         this.roast.heatRate = 0;
         if (ep >= 1.0) {
@@ -5381,21 +5469,20 @@ class ParticleSystem {
   }
 
   spawnEnjoyBurst(x, y, isPerfect, biteIdx = 1) {
-    const count = isPerfect ? 8 : 5;
+    // Realistic warm culinary steam & subtle rising aroma curls ONLY (zero unrealistic firework sparks on food!)
+    const count = isPerfect ? 6 : 4;
     for (let i = 0; i < count; i++) {
       this.spawnPuff(
-        x + (Math.random() - 0.5) * 0.032,
-        y + (Math.random() - 0.5) * 0.022,
-        (Math.random() - 0.5) * 0.06,
-        -(0.05 + Math.random() * 0.065),
-        1.0 + Math.random() * 0.75,
-        10 + Math.random() * 12,
+        x + (Math.random() - 0.5) * 0.024,
+        y - 0.008 + (Math.random() - 0.5) * 0.016,
+        (Math.random() - 0.5) * 0.032,
+        -(0.042 + Math.random() * 0.048),
+        1.15 + Math.random() * 0.80,
+        9 + Math.random() * 11,
         isPerfect ? 1 : 2
       );
     }
-    // Crisp flying toasted crumbs / golden aroma sparks on each bite!
-    const sparkCount = isPerfect ? (biteIdx === 2 ? 14 : 7) : 4;
-    this.spawnSparkBurst(x, y, sparkCount, isPerfect ? 0.65 : 0.40, 0, 0);
+    void biteIdx;
   }
 
   spawnThrownItem(itemId, startX, startY, targetX, targetY, flickVx = 0, flickVy = 0) {
@@ -6788,6 +6875,117 @@ function makeOakLogTextures() {
   return [makeLog(false), makeLog(true)];
 }
 
+/**
+ * Pre-bake 3 photographic pixel-level 3D Marshmallow textures ONCE at startup (144x108):
+ *   - Stage 0: Powdery cornstarch-dusted matte raw ivory pillow cylinder with soft end-cap & skewer dimple
+ *   - Stage 1: Puffed golden-honey & toasted caramel Maillard crust with organic sugar blisters & warm sheen
+ *   - Stage 2: Deeply charred blistered espresso-black crust
+ * Eliminates flat 2D vector outline look so marshmallow matches the WebGL fire & Ribeye Steak seamlessly!
+ */
+function makeMarshmallowTextures() {
+  const W = 144;
+  const H = 108;
+  const cx = W * 0.48;
+  const cy = H * 0.50;
+
+  const makeStage = (stage) => {
+    const c = document.createElement('canvas');
+    c.width = W;
+    c.height = H;
+    const ctx = c.getContext('2d');
+    const img = ctx.createImageData(W, H);
+    const data = img.data;
+
+    for (let y = 0; y < H; y++) {
+      for (let x = 0; x < W; x++) {
+        // Normalized cylinder coords: x in [-1..1] along length, y in [-1..1] across diameter
+        const puffScale = stage === 0 ? 1.0 : (stage === 1 ? 1.07 : 1.05);
+        const nx = (x - cx) / (46.0 * puffScale);
+        const ny = (y - cy) / (33.0 * puffScale);
+
+        // Soft organic pillowed cylinder silhouette (slight barrel bulge + subtle toasted blister warp!)
+        const blisterWarp = stage > 0
+          ? (fbm2(nx * 5.2 + 2.7, ny * 5.2 - 1.4, 3) - 0.5) * (stage === 1 ? 0.08 : 0.12)
+          : (fbm2(nx * 4.0 + 1.1, ny * 4.0, 2) - 0.5) * 0.025;
+        const barrel = 1.0 + 0.09 * Math.cos(Math.min(1.0, Math.abs(nx)) * Math.PI * 0.5);
+        const qx = Math.max(0, Math.abs(nx) - 0.72);
+        const qy = Math.max(0, Math.abs(ny) / barrel - 0.64);
+        const dBody = Math.hypot(qx, qy) - 0.30 + blisterWarp;
+        if (dBody > 0.045) continue;
+        const cov = Math.max(0, Math.min(1, (0.045 - dBody) / 0.085));
+
+        // Perspective right end-cap ellipse (shows authentic cylindrical 3D depth + tiny skewer dimple)
+        const ex = (nx - 0.80) / 0.19;
+        const ey = ny / 0.92;
+        const endDist = Math.hypot(ex, ey);
+        const inEndCap = Math.max(0, Math.min(1, (1.02 - endDist) / 0.14)) * (nx > 0.56 ? 1.0 : 0.0);
+
+        // Multi-scale organic sugar skin & Maillard crust fields
+        const coarse = fbm2(nx * 4.6 + 3.1, ny * 4.6 + 1.9, 4);
+        const med = fbm2(nx * 10.5 - 1.7, ny * 10.5 + 4.3, 3);
+        const fine = fbm2(nx * 28.0 + 5.2, ny * 28.0 - 2.8, 3);
+
+        // Smooth cylindrical 3D illumination (soft studio top-front + warm hearth bounce on lower belly!)
+        const cylNy = Math.max(-1, Math.min(1, ny * 0.92));
+        const cylShade = 0.66 + 0.36 * Math.sqrt(Math.max(0.04, 1.0 - cylNy * cylNy * 0.72)) - cylNy * 0.12;
+        const microBump = (coarse - 0.5) * 0.14 + (med - 0.5) * 0.10 + (fine - 0.5) * 0.06;
+        const shade = Math.max(0.42, Math.min(1.16, cylShade + microBump * (stage === 0 ? 0.35 : 1.05)));
+
+        let r, g, b;
+        if (stage === 0) {
+          // Stage 0: Powdery velvety matte vanilla-ivory marshmallow (subtle warm cream depth, zero plastic shine)
+          const powder = 0.95 + 0.05 * fine;
+          r = lerp(234, 250, coarse * 0.5 + 0.5) * shade * powder;
+          g = lerp(226, 244, coarse * 0.5 + 0.5) * shade * powder;
+          b = lerp(214, 234, coarse * 0.5 + 0.5) * shade * powder;
+        } else if (stage === 1) {
+          // Stage 1: Appetizing Golden-Honey -> Caramelized Amber Maillard Toast (uneven organic blister crust!)
+          const toast = Math.max(0, Math.min(1, coarse * 0.58 + med * 0.28 + (0.28 - Math.abs(ny - 0.12) * 0.45)));
+          const deepCaramel = Math.max(0, Math.min(1, (toast - 0.44) * 2.4));
+          // Delicate puffed pale-cream stretch fissure peeking through golden sugar crust
+          const crack = Math.pow(Math.max(0, 1.0 - Math.abs(fbm2(nx * 8.5 + 1.2, ny * 6.0 - 2.4, 3) * 2.0 - 1.0)), 14.0);
+          r = lerp(lerp(240, 206, toast), 122, deepCaramel) * shade;
+          g = lerp(lerp(208, 128, toast), 56, deepCaramel) * shade;
+          b = lerp(lerp(154, 54, toast), 18, deepCaramel) * shade;
+          // Glossy caramelized sugar highlight along puffed upper ridge
+          const glaze = Math.pow(Math.max(0, 1.0 - Math.abs(ny + 0.28) * 1.9), 3.4) * (0.4 + 0.6 * med);
+          r = lerp(r + glaze * 34, 248, crack * 0.62);
+          g = lerp(g + glaze * 24, 238, crack * 0.62);
+          b = lerp(b + glaze * 12, 216, crack * 0.62);
+        } else {
+          // Stage 2: Blistered Charcoal-Espresso Over-Charred Crust
+          const blister = coarse * 0.55 + med * 0.30 + fine * 0.15;
+          r = lerp(42, 16, blister) * shade;
+          g = lerp(20, 10, blister) * shade;
+          b = lerp(13, 9, blister) * shade;
+        }
+
+        // Subtle shaded cylindrical end-cap + dark skewer puncture dimple
+        if (inEndCap > 0.01) {
+          const capDim = 0.86 + 0.10 * (1.0 - endDist);
+          const hole = Math.exp(-endDist * endDist * 26.0);
+          const er = r * capDim * (1.0 - hole * 0.68);
+          const eg = g * capDim * (1.0 - hole * 0.72);
+          const eb = b * capDim * (1.0 - hole * 0.74);
+          r = lerp(r, er, inEndCap * 0.85);
+          g = lerp(g, eg, inEndCap * 0.85);
+          b = lerp(b, eb, inEndCap * 0.85);
+        }
+
+        const idx = (y * W + x) * 4;
+        data[idx]     = Math.max(0, Math.min(255, r | 0));
+        data[idx + 1] = Math.max(0, Math.min(255, g | 0));
+        data[idx + 2] = Math.max(0, Math.min(255, b | 0));
+        data[idx + 3] = Math.max(0, Math.min(255, (cov * 255) | 0));
+      }
+    }
+    ctx.putImageData(img, 0, 0);
+    return c;
+  };
+
+  return [makeStage(0), makeStage(1), makeStage(2)];
+}
+
 class Overlay2D {
   constructor(canvas) {
     this.canvas = canvas;
@@ -6812,6 +7010,7 @@ class Overlay2D {
       snowWarm:  makeRadialSprite(255, 178, 108, 0.95, 0.45, 32),
       grainTile: makeOrganicGrainTile(128),
       oakLog:    makeOakLogTextures(),
+      marshmallow: makeMarshmallowTextures(),
       ribeye:    makeRibeyeTextures(),
       ribeyeEdge: makeRibeyeEdgeTextures()
     };
@@ -7487,11 +7686,14 @@ class Overlay2D {
     const tx = r.x * w;
     const ty = r.y * h + kickY;
     // Anchor handle naturally off bottom-right
-    const handleX = w * 0.95;
-    const handleY = h * 0.99;
+    const handleX = w * 0.96;
+    const handleY = h * 1.01;
     const dx = tx - handleX;
     const dy = ty - handleY;
-    const swayTilt = Math.max(-0.15, Math.min(0.15, (r.vx || 0) * 0.06));
+    const len = Math.max(1, Math.hypot(dx, dy));
+    const nx = -dy / len; // perpendicular toward fire/upward
+    const ny = dx / len;
+    const swayTilt = Math.max(-0.14, Math.min(0.14, (r.vx || 0) * 0.055));
     const stickAngle = Math.atan2(dy, dx) + swayTilt;
 
     // Proximity to fire drives warm rim-light & subsurface glow intensity
@@ -7499,62 +7701,105 @@ class Overlay2D {
     const rimAmt = Math.min(1, Math.exp(-dFire * dFire * 0.85) * light.flicker);
 
     ctx.save();
-    // 1. Forged blackened-iron roasting fork shaft (steak) or natural peeled birch twig (marshmallow)
+    // 1. Tapered 3D-Shaded Campfire Skewer (deep dark shadow underside + warm fire-facing edge!)
     if (r.tool === 'steak') {
+      const rBase = 5.4 * uiScale;
+      const rTip  = 2.2 * uiScale;
       const ironGrad = ctx.createLinearGradient(handleX, handleY, tx, ty);
-      ironGrad.addColorStop(0, '#24140a');
-      ironGrad.addColorStop(0.27, '#4f2e18'); // Turned walnut handle
-      ironGrad.addColorStop(0.285, '#8a6838');// Brass ferrule collar
-      ironGrad.addColorStop(0.30, '#1e1e22'); // Hammered blackened steel shaft
-      ironGrad.addColorStop(0.80, '#3a393f');
-      ironGrad.addColorStop(1, rgbStr(lerp(96, light.r, rimAmt * 0.72), lerp(92, light.g, rimAmt * 0.72), lerp(96, light.b, rimAmt * 0.72)));
-      ctx.strokeStyle = ironGrad;
-      ctx.lineWidth = 6.0 * uiScale;
-      ctx.lineCap = 'round';
+      ironGrad.addColorStop(0, '#160b05');
+      ironGrad.addColorStop(0.26, '#3a2010'); // Turned oiled walnut handle
+      ironGrad.addColorStop(0.28, '#8a6634'); // Burnished brass ferrule
+      ironGrad.addColorStop(0.30, '#121216'); // Hammered blackened steel shaft
+      ironGrad.addColorStop(0.82, '#28272d');
+      ironGrad.addColorStop(1, rgbStr(lerp(72, light.r, rimAmt * 0.65), lerp(70, light.g, rimAmt * 0.65), lerp(74, light.b, rimAmt * 0.65)));
+      ctx.fillStyle = ironGrad;
       ctx.beginPath();
-      ctx.moveTo(handleX, handleY);
-      ctx.lineTo(tx, ty);
-      ctx.stroke();
+      ctx.moveTo(handleX + nx * rBase, handleY + ny * rBase);
+      ctx.lineTo(tx + nx * rTip, ty + ny * rTip);
+      ctx.lineTo(tx - nx * rTip, ty - ny * rTip);
+      ctx.lineTo(handleX - nx * rBase, handleY - ny * rBase);
+      ctx.closePath();
+      ctx.fill();
 
-      // Warm metallic edge specular catching hearth light
-      ctx.strokeStyle = rgbStr(light.r, light.g, light.b, rimAmt * 0.40);
-      ctx.lineWidth = 1.4 * uiScale;
+      // Crisp warm metallic edge specular catching hearth light on fire-facing side
+      ctx.strokeStyle = rgbStr(light.r, light.g, light.b, 0.14 + rimAmt * 0.42);
+      ctx.lineWidth = 1.25 * uiScale;
       ctx.beginPath();
-      ctx.moveTo(lerp(handleX, tx, 0.32), lerp(handleY, ty, 0.32) - 1.6);
-      ctx.lineTo(tx, ty - 1.6);
+      ctx.moveTo(lerp(handleX, tx, 0.28) + nx * (rBase * 0.52), lerp(handleY, ty, 0.28) + ny * (rBase * 0.52));
+      ctx.lineTo(tx + nx * (rTip * 0.85), ty + ny * (rTip * 0.85));
       ctx.stroke();
     } else {
-      // Natural peeled hazel/birch twig with organic subtle bend & bark warmth
-      const midX = lerp(handleX, tx, 0.52) - dy * 0.018;
-      const midY = lerp(handleY, ty, 0.52) + dx * 0.018;
+      // Tapered hand-whittled birch/hazel campfire twig (thick dark bark handle -> slender pale peeled tip!)
+      const rBase = 4.6 * uiScale;
+      const rTip  = 1.65 * uiScale;
+      const midX = lerp(handleX, tx, 0.52) - dy * 0.015;
+      const midY = lerp(handleY, ty, 0.52) + dx * 0.015;
+      const rMid = (rBase + rTip) * 0.48;
+
       const shaftGrad = ctx.createLinearGradient(handleX, handleY, tx, ty);
-      shaftGrad.addColorStop(0, '#26170d');
-      shaftGrad.addColorStop(0.55, '#5b3c22');
-      shaftGrad.addColorStop(0.86, '#a8845a'); // Peeled pale sapwood near roasting tip
-      shaftGrad.addColorStop(1, rgbStr(lerp(135, light.r, rimAmt * 0.65), lerp(98, light.g, rimAmt * 0.65), lerp(62, light.b, rimAmt * 0.65)));
-      ctx.strokeStyle = shaftGrad;
-      ctx.lineWidth = 5.2 * uiScale;
-      ctx.lineCap = 'round';
+      shaftGrad.addColorStop(0, '#140b06');
+      shaftGrad.addColorStop(0.42, '#2d1c10');
+      shaftGrad.addColorStop(0.76, '#5a3d24');
+      shaftGrad.addColorStop(0.90, '#9a7852'); // Whittled pale sapwood near roasting tip
+      shaftGrad.addColorStop(1, rgbStr(lerp(116, light.r, rimAmt * 0.52), lerp(86, light.g, rimAmt * 0.52), lerp(56, light.b, rimAmt * 0.52)));
+      ctx.fillStyle = shaftGrad;
       ctx.beginPath();
-      ctx.moveTo(handleX, handleY);
-      ctx.quadraticCurveTo(midX, midY, tx, ty);
+      ctx.moveTo(handleX + nx * rBase, handleY + ny * rBase);
+      ctx.quadraticCurveTo(midX + nx * rMid, midY + ny * rMid, tx + nx * rTip, ty + ny * rTip);
+      ctx.lineTo(tx - nx * rTip, ty - ny * rTip);
+      ctx.quadraticCurveTo(midX - nx * rMid, midY - ny * rMid, handleX - nx * rBase, handleY - ny * rBase);
+      ctx.closePath();
+      ctx.fill();
+
+      // Deep dark shadow underside so twig blends organically into the dimly-lit room
+      ctx.strokeStyle = 'rgba(8, 5, 3, 0.65)';
+      ctx.lineWidth = 1.4 * uiScale;
+      ctx.beginPath();
+      ctx.moveTo(handleX - nx * (rBase * 0.85), handleY - ny * (rBase * 0.85));
+      ctx.quadraticCurveTo(midX - nx * (rMid * 0.85), midY - ny * (rMid * 0.85), tx - nx * (rTip * 0.85), ty - ny * (rTip * 0.85));
       ctx.stroke();
 
-      // Subtle twig bark highlight & tiny trimmed branch knot
-      ctx.strokeStyle = rgbStr(light.r, light.g, light.b, rimAmt * 0.28);
-      ctx.lineWidth = 1.2 * uiScale;
+      // Subtle flickering warm firelight rim along fire-facing bark edge
+      ctx.strokeStyle = rgbStr(light.r, light.g, light.b, 0.08 + rimAmt * 0.34);
+      ctx.lineWidth = 1.15 * uiScale;
       ctx.beginPath();
-      ctx.moveTo(lerp(handleX, tx, 0.4), lerp(handleY, ty, 0.4) - 1.4);
-      ctx.lineTo(tx, ty - 1.4);
+      ctx.moveTo(lerp(handleX, tx, 0.35) + nx * (rMid * 0.9), lerp(handleY, ty, 0.35) + ny * (rMid * 0.9));
+      ctx.quadraticCurveTo(midX + nx * (rMid * 0.9), midY + ny * (rMid * 0.9), tx + nx * (rTip * 0.85), ty + ny * (rTip * 0.85));
       ctx.stroke();
     }
 
-    // 2. Render food at skewer tip (zooms gently closer during 2-bite eating animation!)
+    // 2. Render food at skewer tip (natural foreground slide-off enjoyment — ZERO ghost bites / cartoon cutouts!)
     ctx.translate(tx, ty);
     ctx.rotate(stickAngle);
-    const eatZoom = r.eating ? (1.0 + 0.24 * Math.sin(Math.min(1, r.eatProgress / 0.56) * Math.PI * 0.5)) : 1.0;
-    const foodScale = uiScale * 1.32 * eatZoom;
+    const eatSlideRaw = r.eating ? Math.max(0, Math.min(1, (r.eatProgress - 0.24) / 0.38)) : 0;
+    const eatSlide = eatSlideRaw * eatSlideRaw * (3 - 2 * eatSlideRaw); // smoothstep 0..1
+    const foodAlpha = r.eating ? Math.max(0, 1.0 - Math.pow(eatSlide, 1.35)) : 1.0;
+    const eatZoom = r.eating ? (1.0 + 0.16 * Math.min(1, r.eatProgress / 0.30) + 0.20 * eatSlide) : 1.0;
+    const foodScale = uiScale * 1.28 * eatZoom;
     ctx.scale(foodScale, foodScale);
+
+    // Helper to blend 3-stage pre-baked photographic textures (raw -> golden/seared -> charred)
+    const drawBlended = (texArr, done, x, y, width, height, baseAlpha = 1.0) => {
+      if (baseAlpha <= 0.005) return;
+      if (done < 0.78) {
+        const t = Math.max(0, Math.min(1, done / 0.78));
+        ctx.globalAlpha = baseAlpha;
+        ctx.drawImage(texArr[0], x, y, width, height);
+        if (t > 0.01) {
+          ctx.globalAlpha = baseAlpha * t;
+          ctx.drawImage(texArr[1], x, y, width, height);
+        }
+      } else {
+        const t = Math.max(0, Math.min(1, (done - 0.78) / 0.44));
+        ctx.globalAlpha = baseAlpha;
+        ctx.drawImage(texArr[1], x, y, width, height);
+        if (t > 0.01) {
+          ctx.globalAlpha = baseAlpha * t;
+          ctx.drawImage(texArr[2], x, y, width, height);
+        }
+      }
+      ctx.globalAlpha = 1.0;
+    };
 
     // Determine visible top/mid/bottom quadrants based on current rotation angle
     const normAng = ((r.angle % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
@@ -7567,412 +7812,193 @@ class Overlay2D {
     const topDone = lerp(r.sides[q2], r.sides[(q2 + 1) % 4], frac);
     const avgDone = (r.sides[0] + r.sides[1] + r.sides[2] + r.sides[3]) * 0.25;
     const maxDone = Math.max(r.sides[0], r.sides[1], r.sides[2], r.sides[3]);
-    const rollShift = Math.sin(r.angle * 2.0) * 4.4;
 
     if (r.tool === 'marshmallow') {
-      // Plump sculptural 3D marshmallow that puffs, cracks slightly & sags warmly as it caramelizes!
-      const puff = 1.0 + Math.min(0.22, avgDone * 0.22);
-      const meltSag = Math.min(3.4, Math.max(0, avgDone - 0.30) * 4.4);
-      const mw = 31 * puff;
-      const mh = 21.5 * puff;
+      const puff = 1.0 + Math.min(0.18, avgDone * 0.18);
+      const meltSag = Math.min(2.6, Math.max(0, avgDone - 0.34) * 3.6);
+      const mw = 48 * puff;
+      const mh = 36 * puff;
 
-      // Tapered charred tip of wooden twig (always visible — remains cleanly bare after Bite 2!)
-      ctx.strokeStyle = avgDone > 0.45 ? '#2c180b' : '#b89468';
-      ctx.lineWidth = 2.4;
+      // Tapered charred tip of wooden twig (always visible underneath; cleanly bare once marshmallow slides off!)
+      ctx.strokeStyle = avgDone > 0.45 ? '#261409' : '#9e7c54';
+      ctx.lineWidth = 2.2;
       ctx.lineCap = 'round';
       ctx.beginPath();
-      ctx.moveTo(-mw * 0.38, 0);
-      ctx.lineTo(mw * 0.58, 0);
+      ctx.moveTo(-mw * 0.34, 0);
+      ctx.lineTo(mw * 0.48, 0);
       ctx.stroke();
 
-      // After Bite 2: only the bare charred wooden twig with tiny melted sugar smear remains!
-      if (r.eating && r.eatBites >= 2) {
-        ctx.fillStyle = 'rgba(248, 240, 224, 0.55)';
+      // Subtle glossy melted sugar trace clinging to the bare twig after marshmallow slides off
+      if (r.eating && eatSlide > 0.35) {
+        ctx.fillStyle = `rgba(246, 236, 218, ${(Math.min(1, (eatSlide - 0.35) * 1.8) * 0.48).toFixed(3)})`;
         ctx.beginPath();
-        ctx.ellipse(2, 0, 5, 1.8, 0, 0, Math.PI * 2);
+        ctx.ellipse(4, 0.5, 6.5, 1.8, 0, 0, Math.PI * 2);
         ctx.fill();
-        ctx.restore();
-        return;
       }
 
-      // Bite 1 physical scalloped bite-mark clipping (reveals gooey bright cream center!)
-      if (r.eating && r.eatBites === 1) {
+      if (foodAlpha > 0.01) {
         ctx.save();
-        ctx.beginPath();
-        ctx.moveTo(-mw * 0.7, -mh * 0.9);
-        ctx.lineTo(mw * 0.04, -mh * 0.9);
-        ctx.quadraticCurveTo(-mw * 0.14, -mh * 0.25, mw * 0.02, 0);
-        ctx.quadraticCurveTo(-mw * 0.14,  mh * 0.28, mw * 0.04, mh * 0.95);
-        ctx.lineTo(-mw * 0.7, mh * 0.95);
-        ctx.closePath();
-        ctx.clip();
-      }
+        // Smoothly slides forward off the tip of the wooden skewer toward the viewer during enjoy!
+        ctx.translate(eatSlide * 36.0, meltSag * 0.35 + eatSlide * 6.0);
+        // Subtle 3D cylindrical roll micro-shift when rotating
+        const rollY = Math.sin(r.angle * 2.0) * 1.4;
+        const visDone = lerp(topDone, botDone, 0.55);
+        drawBlended(this.sprites.marshmallow, visDone, -mw * 0.50, -mh * 0.50 + rollY, mw, mh, foodAlpha);
 
-      // Marshmallow held in mid-air over fire (zero artificial floating drop-shadow bubble!)
-
-      const traceMarshmallow = () => {
-        ctx.beginPath();
-        ctx.moveTo(-mw * 0.45, -mh * 0.48);
-        ctx.quadraticCurveTo(0, -mh * 0.56, mw * 0.44, -mh * 0.46);
-        ctx.quadraticCurveTo(mw * 0.55, meltSag * 0.35, mw * 0.44, mh * 0.48 + meltSag);
-        ctx.quadraticCurveTo(0, mh * 0.58 + meltSag * 1.25, -mw * 0.45, mh * 0.47 + meltSag * 0.72);
-        ctx.quadraticCurveTo(-mw * 0.55, 0, -mw * 0.45, -mh * 0.48);
-        ctx.closePath();
-      };
-
-      const cTop = marshmallowColor(topDone);
-      const cBot = marshmallowColor(botDone);
-      const mGrad = ctx.createLinearGradient(0, -mh * 0.56, 0, mh * 0.58 + meltSag);
-      mGrad.addColorStop(0, rgbStr(cTop[0], cTop[1], cTop[2]));
-      mGrad.addColorStop(0.28, rgbStr(lerp(cTop[0], 255, 0.14 * (1 - Math.min(1, topDone))), lerp(cTop[1], 250, 0.12 * (1 - Math.min(1, topDone))), lerp(cTop[2], 242, 0.10 * (1 - Math.min(1, topDone)))));
-      mGrad.addColorStop(0.58, rgbStr(lerp(cTop[0], cBot[0], 0.52), lerp(cTop[1], cBot[1], 0.52), lerp(cTop[2], cBot[2], 0.52)));
-      mGrad.addColorStop(0.88, rgbStr(cBot[0], cBot[1], cBot[2]));
-      mGrad.addColorStop(1, rgbStr(
-        lerp(cBot[0], light.r, rimAmt * 0.54),
-        lerp(cBot[1], light.g, rimAmt * 0.54),
-        lerp(cBot[2], light.b, rimAmt * 0.54)
-      ));
-
-      ctx.save();
-      traceMarshmallow();
-      ctx.fillStyle = mGrad;
-      ctx.fill();
-      ctx.clip();
-
-      // Subtle organic micro-grain texture stamped inside marshmallow skin
-      if (avgDone > 0.18) {
-        ctx.globalAlpha = Math.min(0.42, (avgDone - 0.18) * 0.55);
-        ctx.drawImage(this.sprites.grainTile, -mw * 0.6, -mh * 0.6 + rollShift * 0.7, mw * 1.25, mh * 1.3);
-        ctx.globalAlpha = 1.0;
-      }
-
-      // Subtle warm firelight bounce on underside (never makes raw white marshmallow glow neon orange!)
-      const subG = ctx.createRadialGradient(0, mh * 0.48, 1, 0, mh * 0.48, mh * 0.62);
-      const subAlpha = rimAmt * (0.095 * (1 - Math.min(0.85, botDone * 0.70)));
-      subG.addColorStop(0, rgbStr(light.r, light.g, light.b, subAlpha));
-      subG.addColorStop(1, rgbStr(light.r, light.g, light.b, 0));
-      ctx.fillStyle = subG;
-      ctx.fillRect(-mw * 0.6, -mh * 0.6, mw * 1.2, mh * 1.4);
-
-      // True 3D cylindrical roll: 4 soft organic toasted-caramel bands physically wrap over the marshmallow!
-      const bandSeeds = [
-        [-mw * 0.16, 10.5, 5.2,  0.10],
-        [ mw * 0.14,  9.5, 4.8, -0.14],
-        [-mw * 0.02, 11.2, 5.4,  0.06],
-        [ mw * 0.18,  8.6, 4.4, -0.10]
-      ];
-      for (let q = 0; q < 4; q++) {
-        const qDone = r.sides[q];
-        if (qDone < 0.28) continue;
-        const bAng = r.angle - q * (Math.PI * 0.5);
-        const visCos = Math.cos(bAng);
-        if (visCos < -0.15) continue;
-        const by = mh * 0.42 * Math.sin(bAng);
-        const fore = Math.max(0.24, Math.abs(visCos));
-        const toastAmt = Math.min(1, (qDone - 0.28) / 0.50);
-        const charF = Math.max(0, Math.min(1, (qDone - 1.04) / 0.32));
-        const [bx, rx, ry, rot] = bandSeeds[q];
-        // Soft feathered radial caramel crust (looks authentically fire-toasted, zero hard oval sticker spots!)
-        const bg = ctx.createRadialGradient(bx, by, 1.0, bx, by, rx);
-        if (charF > 0.45) {
-          bg.addColorStop(0, `rgba(24, 13, 8, ${(0.78 * toastAmt * fore).toFixed(3)})`);
-          bg.addColorStop(0.65, `rgba(74, 34, 14, ${(0.45 * toastAmt * fore).toFixed(3)})`);
-          bg.addColorStop(1, 'rgba(74, 34, 14, 0)');
-        } else {
-          bg.addColorStop(0, `rgba(156, 78, 22, ${(0.52 * toastAmt * fore).toFixed(3)})`);
-          bg.addColorStop(0.55, `rgba(208, 126, 42, ${(0.34 * toastAmt * fore).toFixed(3)})`);
-          bg.addColorStop(1, 'rgba(208, 126, 42, 0)');
-        }
-        ctx.fillStyle = bg;
-        ctx.beginPath();
-        ctx.ellipse(bx, by, rx, ry * fore, rot, 0, Math.PI * 2);
-        ctx.fill();
-        // Subtle molten gooey crack on golden toasted side
-        if (qDone > 0.58 && qDone < 1.15 && fore > 0.45) {
-          ctx.strokeStyle = `rgba(255, 246, 224, ${(0.46 * fore).toFixed(3)})`;
-          ctx.lineWidth = 1.1;
-          ctx.lineCap = 'round';
+        // Directional lower-face golden caramel & warm hearth firelight bounce (live optical integration!)
+        if (!r.eating && (rimAmt > 0.06 || botDone > 0.25)) {
+          ctx.save();
+          ctx.globalCompositeOperation = 'lighter';
+          const bounceA = Math.min(0.28, rimAmt * 0.16 * (1.0 - Math.min(0.75, visDone * 0.6)));
+          const bG = ctx.createRadialGradient(0, mh * 0.24, 1, 0, mh * 0.22, mw * 0.42);
+          bG.addColorStop(0, rgbStr(light.r, light.g, light.b, bounceA));
+          bG.addColorStop(1, rgbStr(light.r, light.g, light.b, 0));
+          ctx.fillStyle = bG;
           ctx.beginPath();
-          ctx.moveTo(bx - rx * 0.38, by);
-          ctx.quadraticCurveTo(bx, by + 1.4 * fore, bx + rx * 0.38, by - 0.5);
+          ctx.ellipse(0, mh * 0.20, mw * 0.40, mh * 0.24, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        }
+
+        // Pre-ignition heat warning glow ONLY right before catching fire (>65% ignition timer)
+        if (!r.eating && r.nearIgnition > 0.65 && !r.onFire) {
+          const ignPulse = ((r.nearIgnition - 0.65) / 0.35) * (0.65 + 0.35 * Math.sin(state.time * 22.0));
+          ctx.strokeStyle = `rgba(255, 108, 22, ${(ignPulse * 0.62).toFixed(3)})`;
+          ctx.lineWidth = 1.8;
+          ctx.beginPath();
+          ctx.moveTo(-mw * 0.26, mh * 0.28);
+          ctx.quadraticCurveTo(0, mh * 0.36, mw * 0.22, mh * 0.28);
           ctx.stroke();
         }
-      }
 
-      // Live orange fire reflection painted onto marshmallow crust ONLY when actively burning!
-      if (r.fireLevel > 0.08) {
-        const flGlow = r.fireLevel * (0.65 + 0.35 * Math.sin(state.time * 24.0));
-        ctx.fillStyle = `rgba(255, 118, 22, ${(0.32 * flGlow).toFixed(3)})`;
-        ctx.fillRect(-mw * 0.6, -mh * 0.6, mw * 1.2, mh * 1.3);
-      }
+        // Glowing ember fissures ONLY when actively burning or truly blackened (>1.22)
+        if (!r.eating && (r.fireLevel > 0.25 || maxDone > 1.22)) {
+          const emberPulse = 0.62 + 0.38 * Math.sin(state.time * 16.0);
+          const emberA = Math.max(r.fireLevel * 0.85, Math.min(0.75, (maxDone - 1.22) * 3.8)) * emberPulse;
+          ctx.strokeStyle = `rgba(255, 92, 18, ${emberA.toFixed(3)})`;
+          ctx.lineWidth = 1.45;
+          ctx.beginPath();
+          ctx.moveTo(-mw * 0.22, mh * 0.14);
+          ctx.quadraticCurveTo(-mw * 0.04, mh * 0.22, mw * 0.18, mh * 0.10);
+          ctx.stroke();
+        }
 
-      // Glowing ember cracks ONLY after crust is truly blackened (>1.22) or actively on fire!
-      if (r.fireLevel > 0.25 || maxDone > 1.22) {
-        const emberPulse = 0.62 + 0.38 * Math.sin(state.time * 16.0);
-        const emberA = Math.max(r.fireLevel * 0.85, Math.min(0.75, (maxDone - 1.22) * 3.8)) * emberPulse;
-        ctx.strokeStyle = `rgba(255, 92, 18, ${emberA.toFixed(3)})`;
-        ctx.lineWidth = 1.6;
-        ctx.beginPath();
-        ctx.moveTo(-mw * 0.30, mh * 0.24);
-        ctx.quadraticCurveTo(-mw * 0.05, mh * 0.34, mw * 0.24, mh * 0.20);
-        ctx.moveTo(-mw * 0.12, -mh * 0.16);
-        ctx.quadraticCurveTo(mw * 0.08, -mh * 0.04, mw * 0.28, -mh * 0.14);
-        ctx.stroke();
-      }
-      ctx.restore();
-
-      // Soft powdery end-cap perspective ellipse (with wooden skewer puncture shadow!)
-      ctx.fillStyle = rgbStr(lerp(cTop[0], 232, 0.24), lerp(cTop[1], 220, 0.24), lerp(cTop[2], 204, 0.24), 0.82);
-      ctx.beginPath();
-      ctx.ellipse(mw * 0.42, meltSag * 0.2, 4.2, mh * 0.44, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.strokeStyle = 'rgba(0, 0, 0, 0.16)';
-      ctx.lineWidth = 0.85;
-      ctx.stroke();
-      ctx.fillStyle = 'rgba(42, 22, 10, 0.55)';
-      ctx.beginPath();
-      ctx.ellipse(mw * 0.42, 0, 1.8, 2.2, 0, 0, Math.PI * 2);
-      ctx.fill();
-
-      // Restrained firelight rim along bottom curve (only intensifies right before real ignition!)
-      const ignPulse = r.nearIgnition > 0.62 && !r.onFire
-        ? (((r.nearIgnition - 0.62) / 0.38) * (0.65 + 0.35 * Math.sin(state.time * 22.0)))
-        : 0;
-      ctx.strokeStyle = rgbStr(
-        lerp(light.r, 255, ignPulse),
-        lerp(light.g, 110, ignPulse),
-        lerp(light.b, 20, ignPulse),
-        Math.min(0.88, rimAmt * 0.34 + ignPulse * 0.52)
-      );
-      ctx.lineWidth = 1.45 + ignPulse * 1.3;
-      ctx.beginPath();
-      ctx.moveTo(-mw * 0.36, mh * 0.46 + meltSag * 0.8);
-      ctx.quadraticCurveTo(0, mh * 0.56 + meltSag * 1.15, mw * 0.34, mh * 0.46 + meltSag * 0.8);
-      ctx.stroke();
-
-      // Perfect golden caramel specular sheen + delicate appetizing warm sparkle glints!
-      const summary = state.getRoastSummary();
-      if (summary.stage === 'perfect' && !r.onFire) {
-        const glint = 0.58 + 0.42 * Math.sin(state.time * 5.2);
-        ctx.fillStyle = `rgba(255, 246, 204, ${(glint * 0.88).toFixed(3)})`;
-        ctx.beginPath();
-        ctx.ellipse(-6, -5, 5.6, 1.9, -0.18, 0, Math.PI * 2);
-        ctx.fill();
-        // Delicate culinary sparkle star cue on peak golden marshmallow
-        const spA = (0.45 + 0.55 * Math.sin(state.time * 6.4)) * 0.85;
-        ctx.save();
-        ctx.translate(-mw * 0.22, -mh * 0.34);
-        ctx.strokeStyle = `rgba(255, 244, 192, ${spA.toFixed(3)})`;
-        ctx.lineWidth = 1.25;
-        ctx.beginPath();
-        ctx.moveTo(-4.2, 0); ctx.lineTo(4.2, 0);
-        ctx.moveTo(0, -4.2); ctx.lineTo(0, 4.2);
-        ctx.stroke();
+        // Subtle diegetic thermal shimmer directly beneath marshmallow in optimal heat sweet-spot
+        if (!r.eating && r.heatRate > 0.32 && !r.onFire) {
+          const heatVis = Math.min(1, (r.heatRate - 0.32) * 1.45);
+          ctx.save();
+          ctx.globalCompositeOperation = 'lighter';
+          ctx.globalAlpha = heatVis * 0.19 * (0.76 + 0.24 * Math.sin(state.time * 9.5));
+          ctx.drawImage(this.sprites.flameHalo, -mw * 0.56, mh * 0.06, mw * 1.12, mh * 0.72);
+          ctx.restore();
+        }
         ctx.restore();
-      }
-      // Subtle diegetic sweet-spot thermal shimmer directly under food when roasting cleanly!
-      if (!r.eating && r.heatRate > 0.30 && !r.onFire) {
-        const heatVis = Math.min(1, (r.heatRate - 0.30) * 1.6);
-        ctx.save();
-        ctx.globalCompositeOperation = 'lighter';
-        ctx.globalAlpha = heatVis * 0.24 * (0.75 + 0.25 * Math.sin(state.time * 9.5));
-        ctx.drawImage(this.sprites.flameHalo, -mw * 0.72, mh * 0.14, mw * 1.44, mh * 0.95);
-        ctx.restore();
-      }
-
-      // Close Bite 1 clip and expose fluffy creamy interior + delicate stretchy melted marshmallow threads!
-      if (r.eating && r.eatBites === 1) {
-        ctx.restore();
-        ctx.strokeStyle = 'rgba(255, 252, 242, 0.96)';
-        ctx.lineWidth = 4.2;
-        ctx.lineCap = 'round';
-        ctx.beginPath();
-        ctx.moveTo(mw * 0.02, -mh * 0.42);
-        ctx.quadraticCurveTo(-mw * 0.11, -mh * 0.18, mw * 0.00, 0);
-        ctx.quadraticCurveTo(-mw * 0.11,  mh * 0.22, mw * 0.02, mh * 0.45);
-        ctx.stroke();
-        // Delicate gooey melted sugar strands pulling gently off the bite curve
-        ctx.strokeStyle = 'rgba(255, 250, 236, 0.72)';
-        ctx.lineWidth = 1.25;
-        ctx.beginPath();
-        ctx.moveTo(-mw * 0.04, -mh * 0.20); ctx.quadraticCurveTo(mw * 0.10, -mh * 0.16, mw * 0.20, -mh * 0.08);
-        ctx.moveTo(-mw * 0.02,  mh * 0.14); ctx.quadraticCurveTo(mw * 0.12,  mh * 0.20, mw * 0.22,  mh * 0.12);
-        ctx.stroke();
       }
     } else if (r.tool === 'steak') {
       // TRUE 3D THICK-SLAB 180-DEG ROTATION!
-      // As the face foreshortens (|cos| -> 0), the chunky 1.5-inch seared side edge EXPANDS (|sin| -> 1)!
-      // NEVER flattens into a paper-thin sheet!
       const cosAng = Math.cos(r.angle);
       const sinAng = Math.sin(r.angle);
       const absCos = Math.abs(cosAng);
       const absSin = Math.abs(sinAng);
       const visibleDone = cosAng >= 0 ? r.sides[2] : r.sides[0];
 
-      // 2a) Forged blackened-steel double-prong campfire fork (ALWAYS visible; gleams cleanly empty after Bite 2!)
-      ctx.strokeStyle = '#5c5a64';
-      ctx.lineWidth = 2.8;
+      // 2a) Forged blackened-steel double-prong campfire fork (gleams cleanly empty once steak slides off!)
+      ctx.strokeStyle = '#52505a';
+      ctx.lineWidth = 2.6;
       ctx.lineCap = 'round';
       ctx.beginPath();
       ctx.moveTo(-48, 0); ctx.quadraticCurveTo(-39, -8.5, -28, -8.5);
       ctx.moveTo(-48, 0); ctx.quadraticCurveTo(-39,  8.5, -28,  8.5);
-      if (r.eating && r.eatBites >= 2) {
+      if (r.eating && eatSlide > 0.15) {
         ctx.moveTo(-28, -8.5); ctx.lineTo(42, -6.5);
         ctx.moveTo(-28,  8.5); ctx.lineTo(42,  6.5);
       }
       ctx.stroke();
 
-      if (r.eating && r.eatBites >= 2) {
-        ctx.strokeStyle = rgbStr(light.r, light.g, light.b, rimAmt * 0.55);
-        ctx.lineWidth = 1.1;
+      if (r.eating && eatSlide > 0.55) {
+        ctx.strokeStyle = rgbStr(light.r, light.g, light.b, 0.14 + rimAmt * 0.42);
+        ctx.lineWidth = 1.0;
         ctx.beginPath();
         ctx.moveTo(-24, -9.2); ctx.lineTo(40, -7.2);
         ctx.moveTo(-24,  7.8); ctx.lineTo(40,  5.8);
         ctx.stroke();
-        ctx.restore();
-        return;
       }
 
-      // Bite 1 physical scalloped bite-mark clipping (applies uniformly to both 3D slab edge & top face!)
-      if (r.eating && r.eatBites === 1) {
+      if (foodAlpha > 0.01) {
         ctx.save();
-        ctx.beginPath();
-        ctx.moveTo(-56, -48);
-        ctx.lineTo(6, -48);
-        ctx.quadraticCurveTo(-10, -14, 4, 2);
-        ctx.quadraticCurveTo(-12, 18, 6, 48);
-        ctx.lineTo(-56, 48);
-        ctx.closePath();
-        ctx.clip();
-      }
+        // Smoothly slides forward off the double steel fork prongs toward the viewer during enjoy!
+        ctx.translate(eatSlide * 46.0, eatSlide * 7.0);
 
-      const [rawTex, searTex, burntTex] = this.sprites.ribeye;
-      const [rawEdge, searEdge, burntEdge] = this.sprites.ribeyeEdge;
-      const sw = 102;
-      const sh = 76;
+        const sw = 102;
+        const sh = 76;
 
-      // Helper to blend raw -> seared -> burnt textures cleanly
-      const drawBlended = (texArr, done, x, y, width, height) => {
-        if (done < 0.78) {
-          const t = Math.max(0, Math.min(1, done / 0.78));
-          ctx.globalAlpha = 1.0;
-          ctx.drawImage(texArr[0], x, y, width, height);
-          if (t > 0.01) {
-            ctx.globalAlpha = t;
-            ctx.drawImage(texArr[1], x, y, width, height);
-          }
-        } else {
-          const t = Math.max(0, Math.min(1, (done - 0.78) / 0.45));
-          ctx.globalAlpha = 1.0;
-          ctx.drawImage(texArr[1], x, y, width, height);
-          if (t > 0.01) {
-            ctx.globalAlpha = t;
-            ctx.drawImage(texArr[2], x, y, width, height);
-          }
-        }
-        ctx.globalAlpha = 1.0;
-      };
+        // 2b) Chunky 1.5-inch 3D Seared Side-Wall Slab (expands smoothly up to 28px tall at 90-deg mid-flip!)
+        const edgeW = 92;
+        const edgeH = 9 + 21 * absSin;
+        const edgeOffsetY = (sinAng >= 0 ? 1 : -1) * (absCos * 14.0);
+        drawBlended(this.sprites.ribeyeEdge, avgDone, -edgeW * 0.50, -edgeH * 0.50 + edgeOffsetY * 0.45, edgeW, edgeH, foodAlpha);
 
-      // 2b) Chunky 1.5-inch 3D Seared Side-Wall Slab (expands smoothly up to 28px tall at 90-deg mid-flip!)
-      const edgeW = 92;
-      const edgeH = 9 + 21 * absSin;
-      const edgeOffsetY = (sinAng >= 0 ? 1 : -1) * (absCos * 14.0);
-      drawBlended(this.sprites.ribeyeEdge, avgDone, -edgeW * 0.50, -edgeH * 0.50 + edgeOffsetY * 0.45, edgeW, edgeH);
-
-      // 2c) Top / Bottom Photographic Prime Ribeye Face (anchored smoothly onto the thick 3D slab!)
-      if (absCos > 0.04) {
-        ctx.save();
-        const faceOffsetY = -(sinAng >= 0 ? 1 : -1) * (absSin * 7.5);
-        ctx.translate(0, faceOffsetY);
-        ctx.scale(1.0, absCos);
-        drawBlended(this.sprites.ribeye, visibleDone, -sw * 0.50, -sh * 0.46, sw, sh);
-
-        // Live flickering warm hearth firelight bounce + glistening sizzling tallow sheen across the cut!
-        if (rimAmt > 0.05 || r.sizzle > 0.16) {
+        // 2c) Top / Bottom Photographic 240x180 Prime Ribeye Face
+        if (absCos > 0.04) {
           ctx.save();
-          ctx.globalCompositeOperation = 'lighter';
-          const glowA = Math.min(0.42, rimAmt * 0.30 + r.sizzle * 0.16);
-          const hG = ctx.createRadialGradient(-4, 14, 2, -2, 10, 38);
-          hG.addColorStop(0, rgbStr(light.r, light.g, light.b, glowA));
-          hG.addColorStop(0.65, rgbStr(light.r, light.g, light.b, glowA * 0.30));
-          hG.addColorStop(1, rgbStr(light.r, light.g, light.b, 0));
-          ctx.fillStyle = hG;
-          ctx.beginPath();
-          ctx.ellipse(-2, 10, 36, 18, -0.06, 0, Math.PI * 2);
-          ctx.fill();
+          const faceOffsetY = -(sinAng >= 0 ? 1 : -1) * (absSin * 7.5);
+          ctx.translate(0, faceOffsetY);
+          ctx.scale(1.0, absCos);
+          drawBlended(this.sprites.ribeye, visibleDone, -sw * 0.50, -sh * 0.46, sw, sh, foodAlpha);
 
-          if (r.sizzle > 0.18) {
-            const shine = r.sizzle * (0.55 + 0.45 * Math.sin(state.time * 13.5));
-            const shG = ctx.createRadialGradient(-8, -4, 1, -6, -3, 24);
-            shG.addColorStop(0, `rgba(255, 228, 168, ${(shine * 0.42).toFixed(3)})`);
-            shG.addColorStop(1, 'rgba(255, 180, 90, 0)');
-            ctx.fillStyle = shG;
+          // Live flickering warm hearth firelight bounce + glistening sizzling tallow micro-bubbles!
+          if (!r.eating && (rimAmt > 0.05 || r.sizzle > 0.16)) {
+            ctx.save();
+            ctx.globalCompositeOperation = 'lighter';
+            const glowA = Math.min(0.42, rimAmt * 0.28 + r.sizzle * 0.16) * foodAlpha;
+            const hG = ctx.createRadialGradient(-4, 14, 2, -2, 10, 38);
+            hG.addColorStop(0, rgbStr(light.r, light.g, light.b, glowA));
+            hG.addColorStop(0.65, rgbStr(light.r, light.g, light.b, glowA * 0.30));
+            hG.addColorStop(1, rgbStr(light.r, light.g, light.b, 0));
+            ctx.fillStyle = hG;
             ctx.beginPath();
-            ctx.ellipse(-6, -3, 22, 11, -0.18, 0, Math.PI * 2);
+            ctx.ellipse(-2, 10, 36, 18, -0.06, 0, Math.PI * 2);
             ctx.fill();
-            // Delicate glistening sizzling beef tallow micro-bubbles dancing on hot seared crust!
-            if (r.sizzle > 0.32 && visibleDone > 0.22) {
-              for (let sb = 0; sb < 5; sb++) {
-                const ph = (state.time * 3.8 + sb * 1.7) % 1.0;
-                const bA = Math.sin(ph * Math.PI) * r.sizzle * 0.65;
-                const bx = ((sb * 17.3) % 44) - 22;
-                const by = ((sb * 11.7) % 24) - 10;
-                ctx.fillStyle = `rgba(255, 232, 182, ${bA.toFixed(3)})`;
-                ctx.beginPath();
-                ctx.arc(bx, by, 1.0 + ph * 1.4, 0, Math.PI * 2);
-                ctx.fill();
+
+            if (r.sizzle > 0.18) {
+              const shine = r.sizzle * (0.55 + 0.45 * Math.sin(state.time * 13.5)) * foodAlpha;
+              const shG = ctx.createRadialGradient(-8, -4, 1, -6, -3, 24);
+              shG.addColorStop(0, `rgba(255, 228, 168, ${(shine * 0.40).toFixed(3)})`);
+              shG.addColorStop(1, 'rgba(255, 180, 90, 0)');
+              ctx.fillStyle = shG;
+              ctx.beginPath();
+              ctx.ellipse(-6, -3, 22, 11, -0.18, 0, Math.PI * 2);
+              ctx.fill();
+              if (r.sizzle > 0.32 && visibleDone > 0.22) {
+                for (let sb = 0; sb < 5; sb++) {
+                  const ph = (state.time * 3.8 + sb * 1.7) % 1.0;
+                  const bA = Math.sin(ph * Math.PI) * r.sizzle * 0.60 * foodAlpha;
+                  const bx = ((sb * 17.3) % 44) - 22;
+                  const by = ((sb * 11.7) % 24) - 10;
+                  ctx.fillStyle = `rgba(255, 232, 182, ${bA.toFixed(3)})`;
+                  ctx.beginPath();
+                  ctx.arc(bx, by, 1.0 + ph * 1.35, 0, Math.PI * 2);
+                  ctx.fill();
+                }
               }
             }
+            ctx.restore();
           }
           ctx.restore();
         }
         ctx.restore();
-      }
 
-      // Appetizing peak medium-rare golden culinary glint when steak reaches perfect doneness!
-      const steakSum = state.getRoastSummary();
-      if (!r.eating && steakSum.stage === 'perfect') {
-        const spA = (0.48 + 0.52 * Math.sin(state.time * 5.8)) * 0.86;
-        ctx.save();
-        ctx.translate(-18, -14);
-        ctx.strokeStyle = `rgba(255, 238, 178, ${spA.toFixed(3)})`;
-        ctx.lineWidth = 1.35;
-        ctx.beginPath();
-        ctx.moveTo(-4.8, 0); ctx.lineTo(4.8, 0);
-        ctx.moveTo(0, -4.8); ctx.lineTo(0, 4.8);
-        ctx.stroke();
-        ctx.restore();
+        // 2d) Protruding forged steel fork tips poking cleanly out the far tapered end while impaled!
+        if (!r.eating || eatSlide < 0.25) {
+          ctx.strokeStyle = '#8c8a94';
+          ctx.lineWidth = 2.3;
+          ctx.lineCap = 'round';
+          ctx.beginPath();
+          ctx.moveTo(35, -6); ctx.lineTo(45, -6);
+          ctx.moveTo(36,  6); ctx.lineTo(45,  6);
+          ctx.stroke();
+        }
       }
-
-      if (r.eating && r.eatBites === 1) {
-        ctx.restore();
-        // Layered juicy medium-rare ribeye cross-section along the scalloped bite edge!
-        const crustCol = avgDone > 0.30 ? 'rgba(54, 24, 12, 0.94)' : 'rgba(130, 34, 30, 0.92)';
-        const coreCol = avgDone > 0.96 ? 'rgba(116, 78, 62, 0.94)' : (avgDone > 0.32 ? 'rgba(196, 82, 82, 0.96)' : 'rgba(166, 40, 40, 0.94)');
-        ctx.lineCap = 'round';
-        ctx.strokeStyle = crustCol;
-        ctx.lineWidth = 7.2;
-        ctx.beginPath();
-        ctx.moveTo(4, -20); ctx.quadraticCurveTo(-9, -8, 2, 2); ctx.quadraticCurveTo(-10, 12, 4, 22);
-        ctx.stroke();
-        ctx.strokeStyle = coreCol;
-        ctx.lineWidth = 4.2;
-        ctx.stroke();
-      }
-
-      // 2d) Protruding forged steel fork tips poking cleanly out the far tapered end!
-      ctx.strokeStyle = '#96949c';
-      ctx.lineWidth = 2.4;
-      ctx.lineCap = 'round';
-      ctx.beginPath();
-      if (!r.eating || r.eatBites < 1) {
-        ctx.moveTo(35, -6); ctx.lineTo(45, -6);
-        ctx.moveTo(36,  6); ctx.lineTo(45,  6);
-      } else {
-        ctx.moveTo(4, -6); ctx.lineTo(45, -6);
-        ctx.moveTo(4,  6); ctx.lineTo(45,  6);
-      }
-      ctx.stroke();
     }
 
     // 3. Organic Multi-Scale Turbulent Wind-Bent Volumetric Flame when Marshmallow Catches Fire!
@@ -9160,45 +9186,66 @@ class SoundscapeEngine {
 
   playEnjoySound(isPerfect = false, tool = 'marshmallow') {
     this.ensureInit();
-    if (!this._canPlay() || !this.whiteBuffer) return;
-    // Synced directly with 1.35s 2-bite animation (Bite 1 at ~0.30s, Bite 2 at ~0.76s)
-    this._playBiteFoley(0.30, tool, isPerfect ? 1.15 : 0.90);
-    this._playBiteFoley(0.76, tool, isPerfect ? 1.08 : 0.85);
-  }
-
-  _playBiteFoley(delaySec, tool, strength) {
+    if (!this._canPlay() || !this.whiteBuffer || !this.pinkBuffer) return;
+    // Organic restrained Foley synced to the 1.35s foreground slide-off enjoyment (ZERO cartoon sine-bloops!)
     const ctx = this.ctx;
-    const now = ctx.currentTime + delaySec;
-    const bursts = tool === 'steak' ? 3 : 4;
-    for (let i = 0; i < bursts; i++) {
-      const t = now + i * 0.016 + Math.random() * 0.008;
-      const src = ctx.createBufferSource();
-      src.buffer = this.whiteBuffer;
-      const filt = ctx.createBiquadFilter();
-      filt.type = 'bandpass';
-      filt.frequency.value = (tool === 'steak' ? 1400 : 2400) + Math.random() * 1600;
-      filt.Q.value = tool === 'steak' ? 2.2 : 3.4;
-      const env = ctx.createGain();
-      const dur = 0.022 + Math.random() * 0.018;
-      env.gain.setValueAtTime(0.0001, t);
-      env.gain.linearRampToValueAtTime((0.12 + Math.random() * 0.06) * strength, t + 0.003);
-      env.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-      src.connect(filt).connect(env).connect(this.masterGain);
-      src.start(t, Math.random() * 1.5, dur + 0.005);
-      src.onended = () => { src.disconnect(); filt.disconnect(); env.disconnect(); };
+    const now = ctx.currentTime;
+    const str = isPerfect ? 1.0 : 0.82;
+
+    // 1) Gentle warm air-movement / lift away from the hearth (0.04s -> 0.36s)
+    const liftSrc = ctx.createBufferSource();
+    liftSrc.buffer = this.pinkBuffer;
+    const liftFilt = ctx.createBiquadFilter();
+    liftFilt.type = 'bandpass';
+    liftFilt.frequency.setValueAtTime(this._safeFreq(420), now);
+    liftFilt.frequency.exponentialRampToValueAtTime(this._safeFreq(260), now + 0.32);
+    liftFilt.Q.value = 1.2;
+    const liftEnv = ctx.createGain();
+    liftEnv.gain.setValueAtTime(0.0001, now);
+    liftEnv.gain.linearRampToValueAtTime(0.048 * str, now + 0.08);
+    liftEnv.gain.exponentialRampToValueAtTime(0.0001, now + 0.34);
+    liftSrc.connect(liftFilt).connect(liftEnv).connect(this.masterGain);
+    liftSrc.start(now, Math.random() * 2.5, 0.36);
+    this._trackOneShot(liftSrc, () => { liftSrc.disconnect(); liftFilt.disconnect(); liftEnv.disconnect(); });
+
+    // 2) Authentic subtle culinary texture right as food slides off the skewer (~0.32s)
+    const tSlide = now + 0.30;
+    if (tool === 'steak') {
+      // Soft fading hot seared-crust sizzle + delicate muted forged-steel prong slide
+      const sSrc = ctx.createBufferSource();
+      sSrc.buffer = this.whiteBuffer;
+      const sFilt = ctx.createBiquadFilter();
+      sFilt.type = 'bandpass';
+      sFilt.frequency.setValueAtTime(this._safeFreq(4600), tSlide);
+      sFilt.frequency.exponentialRampToValueAtTime(this._safeFreq(2400), tSlide + 0.42);
+      sFilt.Q.value = 1.6;
+      const sEnv = ctx.createGain();
+      sEnv.gain.setValueAtTime(0.0001, tSlide);
+      sEnv.gain.linearRampToValueAtTime(0.052 * str, tSlide + 0.04);
+      sEnv.gain.exponentialRampToValueAtTime(0.0001, tSlide + 0.44);
+      sSrc.connect(sFilt).connect(sEnv).connect(this.masterGain);
+      sSrc.start(tSlide, Math.random() * 1.5, 0.46);
+      this._trackOneShot(sSrc, () => { sSrc.disconnect(); sFilt.disconnect(); sEnv.disconnect(); });
+    } else {
+      // Delicate caramelized-sugar crust micro-crackle as toasted marshmallow pulls cleanly off wooden twig
+      for (let i = 0; i < 4; i++) {
+        const t = tSlide + i * 0.042 + Math.random() * 0.018;
+        const cSrc = ctx.createBufferSource();
+        cSrc.buffer = this.whiteBuffer;
+        const cFilt = ctx.createBiquadFilter();
+        cFilt.type = 'bandpass';
+        cFilt.frequency.value = this._safeFreq(2800 + Math.random() * 2200);
+        cFilt.Q.value = 3.8;
+        const cEnv = ctx.createGain();
+        const dur = 0.014 + Math.random() * 0.012;
+        cEnv.gain.setValueAtTime(0.0001, t);
+        cEnv.gain.linearRampToValueAtTime(0.042 * str * (1.0 - i * 0.16), t + 0.002);
+        cEnv.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+        cSrc.connect(cFilt).connect(cEnv).connect(this.masterGain);
+        cSrc.start(t, Math.random() * 1.8, dur + 0.005);
+        this._trackOneShot(cSrc, () => { cSrc.disconnect(); cFilt.disconnect(); cEnv.disconnect(); });
+      }
     }
-    const osc = ctx.createOscillator();
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(tool === 'steak' ? 145 : 190, now);
-    osc.frequency.exponentialRampToValueAtTime(58, now + 0.065);
-    const oEnv = ctx.createGain();
-    oEnv.gain.setValueAtTime(0.0001, now);
-    oEnv.gain.linearRampToValueAtTime(0.085 * strength, now + 0.008);
-    oEnv.gain.exponentialRampToValueAtTime(0.0001, now + 0.07);
-    osc.connect(oEnv).connect(this.masterGain);
-    osc.start(now);
-    osc.stop(now + 0.075);
-    osc.onended = () => { osc.disconnect(); oEnv.disconnect(); };
   }
 
   update(dt, state) {
@@ -9324,15 +9371,15 @@ class SoundscapeEngine {
         beachMix * (0.22 + 0.46 * interactWarmup);
       this._smoothParam(this.crackleBus.gain, (0.54 + fireNorm * 0.42) * crackleSceneScale, now, 0.14, 0, 1.5, prune);
 
-      // Aurora Primary Soundscape: Soft Wide Stereo Arctic Breeze + Gentle Fjord Gusts (Theme 1 — wind leads, softened!)
-      const bedLevel = auroraMix * (0.125 + this.windEnv * 0.155);
-      this._smoothParam(this.windBedGain.gain, bedLevel, now, 0.24, 0, 1.0, prune);
-      this._smoothParam(this.windBedFilter.frequency, 340 + this.windEnv * 480, now, 0.28, 120, maxF, prune);
+      // Aurora Primary Soundscape: Wide Organic Stereo Arctic Breeze + Subtle Dual-Harmonic Fjord Gusts (zero whistle!)
+      const bedLevel = auroraMix * (0.125 + this.windEnv * 0.150);
+      this._smoothParam(this.windBedGain.gain, bedLevel, now, 0.28, 0, 1.0, prune);
+      this._smoothParam(this.windBedFilter.frequency, 320 + this.windEnv * 460 + Math.sin(state.time * 0.23) * 45, now, 0.34, 120, maxF, prune);
 
-      const gustLevel = auroraMix * (0.068 + Math.pow(Math.max(0, this.windEnv), 1.42) * 0.185);
-      this._smoothParam(this.windGustGain.gain, gustLevel, now, 0.26, 0, 1.0, prune);
-      this._smoothParam(this.windFormant1.frequency, 170 + this.windEnv * 145, now, 0.32, 80, maxF, prune);
-      this._smoothParam(this.windFormant2.frequency, 365 + this.windEnv * 260, now, 0.35, 120, maxF, prune);
+      const gustLevel = auroraMix * (0.062 + Math.pow(Math.max(0, this.windEnv), 1.48) * 0.178);
+      this._smoothParam(this.windGustGain.gain, gustLevel, now, 0.30, 0, 1.0, prune);
+      this._smoothParam(this.windFormant1.frequency, 165 + this.windEnv * 135 + Math.sin(state.time * 0.19) * 18, now, 0.38, 80, maxF, prune);
+      this._smoothParam(this.windFormant2.frequency, 345 + this.windEnv * 245 + Math.cos(state.time * 0.15) * 26, now, 0.40, 120, maxF, prune);
 
       // Starry Night Beach Primary Soundscape: 1:1 Synced Asymmetric 3-Layer Stereo Ocean Surf (Theme 2 — waves lead!)
       if (this.oceanSwellGain && this.oceanSurfGain && this.oceanFoamGain) {

@@ -260,21 +260,20 @@ export class ParticleSystem {
   }
 
   spawnEnjoyBurst(x, y, isPerfect, biteIdx = 1) {
-    const count = isPerfect ? 8 : 5;
+    // Realistic warm culinary steam & subtle rising aroma curls ONLY (zero unrealistic firework sparks on food!)
+    const count = isPerfect ? 6 : 4;
     for (let i = 0; i < count; i++) {
       this.spawnPuff(
-        x + (Math.random() - 0.5) * 0.032,
-        y + (Math.random() - 0.5) * 0.022,
-        (Math.random() - 0.5) * 0.06,
-        -(0.05 + Math.random() * 0.065),
-        1.0 + Math.random() * 0.75,
-        10 + Math.random() * 12,
+        x + (Math.random() - 0.5) * 0.024,
+        y - 0.008 + (Math.random() - 0.5) * 0.016,
+        (Math.random() - 0.5) * 0.032,
+        -(0.042 + Math.random() * 0.048),
+        1.15 + Math.random() * 0.80,
+        9 + Math.random() * 11,
         isPerfect ? 1 : 2
       );
     }
-    // Crisp flying toasted crumbs / golden aroma sparks on each bite!
-    const sparkCount = isPerfect ? (biteIdx === 2 ? 14 : 7) : 4;
-    this.spawnSparkBurst(x, y, sparkCount, isPerfect ? 0.65 : 0.40, 0, 0);
+    void biteIdx;
   }
 
   spawnThrownItem(itemId, startX, startY, targetX, targetY, flickVx = 0, flickVy = 0) {

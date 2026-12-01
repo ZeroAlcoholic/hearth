@@ -1103,45 +1103,66 @@ export class SoundscapeEngine {
 
   playEnjoySound(isPerfect = false, tool = 'marshmallow') {
     this.ensureInit();
-    if (!this._canPlay() || !this.whiteBuffer) return;
-    // Synced directly with 1.35s 2-bite animation (Bite 1 at ~0.30s, Bite 2 at ~0.76s)
-    this._playBiteFoley(0.30, tool, isPerfect ? 1.15 : 0.90);
-    this._playBiteFoley(0.76, tool, isPerfect ? 1.08 : 0.85);
-  }
-
-  _playBiteFoley(delaySec, tool, strength) {
+    if (!this._canPlay() || !this.whiteBuffer || !this.pinkBuffer) return;
+    // Organic restrained Foley synced to the 1.35s foreground slide-off enjoyment (ZERO cartoon sine-bloops!)
     const ctx = this.ctx;
-    const now = ctx.currentTime + delaySec;
-    const bursts = tool === 'steak' ? 3 : 4;
-    for (let i = 0; i < bursts; i++) {
-      const t = now + i * 0.016 + Math.random() * 0.008;
-      const src = ctx.createBufferSource();
-      src.buffer = this.whiteBuffer;
-      const filt = ctx.createBiquadFilter();
-      filt.type = 'bandpass';
-      filt.frequency.value = (tool === 'steak' ? 1400 : 2400) + Math.random() * 1600;
-      filt.Q.value = tool === 'steak' ? 2.2 : 3.4;
-      const env = ctx.createGain();
-      const dur = 0.022 + Math.random() * 0.018;
-      env.gain.setValueAtTime(0.0001, t);
-      env.gain.linearRampToValueAtTime((0.12 + Math.random() * 0.06) * strength, t + 0.003);
-      env.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-      src.connect(filt).connect(env).connect(this.masterGain);
-      src.start(t, Math.random() * 1.5, dur + 0.005);
-      src.onended = () => { src.disconnect(); filt.disconnect(); env.disconnect(); };
+    const now = ctx.currentTime;
+    const str = isPerfect ? 1.0 : 0.82;
+
+    // 1) Gentle warm air-movement / lift away from the hearth (0.04s -> 0.36s)
+    const liftSrc = ctx.createBufferSource();
+    liftSrc.buffer = this.pinkBuffer;
+    const liftFilt = ctx.createBiquadFilter();
+    liftFilt.type = 'bandpass';
+    liftFilt.frequency.setValueAtTime(this._safeFreq(420), now);
+    liftFilt.frequency.exponentialRampToValueAtTime(this._safeFreq(260), now + 0.32);
+    liftFilt.Q.value = 1.2;
+    const liftEnv = ctx.createGain();
+    liftEnv.gain.setValueAtTime(0.0001, now);
+    liftEnv.gain.linearRampToValueAtTime(0.048 * str, now + 0.08);
+    liftEnv.gain.exponentialRampToValueAtTime(0.0001, now + 0.34);
+    liftSrc.connect(liftFilt).connect(liftEnv).connect(this.masterGain);
+    liftSrc.start(now, Math.random() * 2.5, 0.36);
+    this._trackOneShot(liftSrc, () => { liftSrc.disconnect(); liftFilt.disconnect(); liftEnv.disconnect(); });
+
+    // 2) Authentic subtle culinary texture right as food slides off the skewer (~0.32s)
+    const tSlide = now + 0.30;
+    if (tool === 'steak') {
+      // Soft fading hot seared-crust sizzle + delicate muted forged-steel prong slide
+      const sSrc = ctx.createBufferSource();
+      sSrc.buffer = this.whiteBuffer;
+      const sFilt = ctx.createBiquadFilter();
+      sFilt.type = 'bandpass';
+      sFilt.frequency.setValueAtTime(this._safeFreq(4600), tSlide);
+      sFilt.frequency.exponentialRampToValueAtTime(this._safeFreq(2400), tSlide + 0.42);
+      sFilt.Q.value = 1.6;
+      const sEnv = ctx.createGain();
+      sEnv.gain.setValueAtTime(0.0001, tSlide);
+      sEnv.gain.linearRampToValueAtTime(0.052 * str, tSlide + 0.04);
+      sEnv.gain.exponentialRampToValueAtTime(0.0001, tSlide + 0.44);
+      sSrc.connect(sFilt).connect(sEnv).connect(this.masterGain);
+      sSrc.start(tSlide, Math.random() * 1.5, 0.46);
+      this._trackOneShot(sSrc, () => { sSrc.disconnect(); sFilt.disconnect(); sEnv.disconnect(); });
+    } else {
+      // Delicate caramelized-sugar crust micro-crackle as toasted marshmallow pulls cleanly off wooden twig
+      for (let i = 0; i < 4; i++) {
+        const t = tSlide + i * 0.042 + Math.random() * 0.018;
+        const cSrc = ctx.createBufferSource();
+        cSrc.buffer = this.whiteBuffer;
+        const cFilt = ctx.createBiquadFilter();
+        cFilt.type = 'bandpass';
+        cFilt.frequency.value = this._safeFreq(2800 + Math.random() * 2200);
+        cFilt.Q.value = 3.8;
+        const cEnv = ctx.createGain();
+        const dur = 0.014 + Math.random() * 0.012;
+        cEnv.gain.setValueAtTime(0.0001, t);
+        cEnv.gain.linearRampToValueAtTime(0.042 * str * (1.0 - i * 0.16), t + 0.002);
+        cEnv.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+        cSrc.connect(cFilt).connect(cEnv).connect(this.masterGain);
+        cSrc.start(t, Math.random() * 1.8, dur + 0.005);
+        this._trackOneShot(cSrc, () => { cSrc.disconnect(); cFilt.disconnect(); cEnv.disconnect(); });
+      }
     }
-    const osc = ctx.createOscillator();
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(tool === 'steak' ? 145 : 190, now);
-    osc.frequency.exponentialRampToValueAtTime(58, now + 0.065);
-    const oEnv = ctx.createGain();
-    oEnv.gain.setValueAtTime(0.0001, now);
-    oEnv.gain.linearRampToValueAtTime(0.085 * strength, now + 0.008);
-    oEnv.gain.exponentialRampToValueAtTime(0.0001, now + 0.07);
-    osc.connect(oEnv).connect(this.masterGain);
-    osc.start(now);
-    osc.stop(now + 0.075);
-    osc.onended = () => { osc.disconnect(); oEnv.disconnect(); };
   }
 
   update(dt, state) {
@@ -1267,15 +1288,15 @@ export class SoundscapeEngine {
         beachMix * (0.22 + 0.46 * interactWarmup);
       this._smoothParam(this.crackleBus.gain, (0.54 + fireNorm * 0.42) * crackleSceneScale, now, 0.14, 0, 1.5, prune);
 
-      // Aurora Primary Soundscape: Soft Wide Stereo Arctic Breeze + Gentle Fjord Gusts (Theme 1 — wind leads, softened!)
-      const bedLevel = auroraMix * (0.125 + this.windEnv * 0.155);
-      this._smoothParam(this.windBedGain.gain, bedLevel, now, 0.24, 0, 1.0, prune);
-      this._smoothParam(this.windBedFilter.frequency, 340 + this.windEnv * 480, now, 0.28, 120, maxF, prune);
+      // Aurora Primary Soundscape: Wide Organic Stereo Arctic Breeze + Subtle Dual-Harmonic Fjord Gusts (zero whistle!)
+      const bedLevel = auroraMix * (0.125 + this.windEnv * 0.150);
+      this._smoothParam(this.windBedGain.gain, bedLevel, now, 0.28, 0, 1.0, prune);
+      this._smoothParam(this.windBedFilter.frequency, 320 + this.windEnv * 460 + Math.sin(state.time * 0.23) * 45, now, 0.34, 120, maxF, prune);
 
-      const gustLevel = auroraMix * (0.068 + Math.pow(Math.max(0, this.windEnv), 1.42) * 0.185);
-      this._smoothParam(this.windGustGain.gain, gustLevel, now, 0.26, 0, 1.0, prune);
-      this._smoothParam(this.windFormant1.frequency, 170 + this.windEnv * 145, now, 0.32, 80, maxF, prune);
-      this._smoothParam(this.windFormant2.frequency, 365 + this.windEnv * 260, now, 0.35, 120, maxF, prune);
+      const gustLevel = auroraMix * (0.062 + Math.pow(Math.max(0, this.windEnv), 1.48) * 0.178);
+      this._smoothParam(this.windGustGain.gain, gustLevel, now, 0.30, 0, 1.0, prune);
+      this._smoothParam(this.windFormant1.frequency, 165 + this.windEnv * 135 + Math.sin(state.time * 0.19) * 18, now, 0.38, 80, maxF, prune);
+      this._smoothParam(this.windFormant2.frequency, 345 + this.windEnv * 245 + Math.cos(state.time * 0.15) * 26, now, 0.40, 120, maxF, prune);
 
       // Starry Night Beach Primary Soundscape: 1:1 Synced Asymmetric 3-Layer Stereo Ocean Surf (Theme 2 — waves lead!)
       if (this.oceanSwellGain && this.oceanSurfGain && this.oceanFoamGain) {

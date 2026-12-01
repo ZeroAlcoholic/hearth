@@ -78,10 +78,10 @@ export class GameState {
       stereoSweep: 0.0      // -1..1 gentle lateral wave approach angle
     };
 
-    // Interactive Woodpile (6 dynamic upper logs over 5 grounded base logs = 11 lush logs; smoothly restocks!)
+    // Interactive Woodpile (10 dynamic logs over 1 grounded base log = 11->1 full dynamic range; gently restocks!)
     this.woodpile = {
-      count: 6,
-      maxCount: 6,
+      count: 10,
+      maxCount: 10,
       jostle: 0.0,
       jostlePhase: 0.0,
       restockTimer: 0.0,
@@ -494,10 +494,10 @@ export class GameState {
     }
     if (wp.count < wp.maxCount) {
       wp.restockTimer += dt;
-      const waitSec = wp.count === 0 ? 9.5 : 13.5;
+      const waitSec = wp.count <= 1 ? 10.0 : 14.5;
       if (wp.restockTimer >= waitSec) {
         wp.count++;
-        wp.restockTimer = waitSec - 3.8; // Gently restock remaining logs ~3.8s apart
+        wp.restockTimer = waitSec - 3.6; // Gently restock remaining logs ~3.6s apart when idle
         wp.restockFade = 0.0;
         wp.jostle = Math.max(wp.jostle, 0.32);
         wp.jostlePhase = 0.0;
@@ -517,26 +517,26 @@ export class GameState {
       if (this.roast.eating) {
         this.roast.eatProgress += dt / 1.35;
         const ep = Math.min(1.0, this.roast.eatProgress);
-        if (ep < 0.22) {
-          // Pull eagerly toward center-right closer to viewer
-          const t = 1 - Math.pow(1 - ep / 0.22, 3);
-          this.roast.x = this.roast.eatStartX + (0.63 - this.roast.eatStartX) * t;
-          this.roast.y = this.roast.eatStartY + (0.47 - this.roast.eatStartY) * t;
-        } else if (ep < 0.72) {
-          // Hold poised through Bite 1 (0.22) -> Bite 2 (0.56) with crisp tactile recoil on each bite!
-          const b1 = Math.max(0, 1 - Math.abs(ep - 0.26) / 0.08);
-          const b2 = Math.max(0, 1 - Math.abs(ep - 0.60) / 0.08);
-          const recoil = Math.max(b1, b2);
-          this.roast.x = 0.63 + Math.sin(recoil * Math.PI * 0.5) * 0.018;
-          this.roast.y = 0.47 + Math.sin(recoil * Math.PI * 0.5) * 0.025;
+        if (ep < 0.30) {
+          // Natural wrist arc: lift food out of the heat smoothly toward lower-right foreground (toward viewer!)
+          const t = 1 - Math.pow(1 - ep / 0.30, 3);
+          const liftArc = Math.sin(t * Math.PI) * 0.045;
+          this.roast.x = this.roast.eatStartX + (0.74 - this.roast.eatStartX) * t;
+          this.roast.y = this.roast.eatStartY + (0.68 - this.roast.eatStartY) * t - liftArc;
+        } else if (ep < 0.68) {
+          // Gentle tactile slide-off pause near foreground (food slides smoothly off the skewer tip toward viewer)
+          const t = (ep - 0.30) / 0.38;
+          const settle = Math.sin(t * Math.PI) * 0.014;
+          this.roast.x = 0.74 + t * 0.04 + settle;
+          this.roast.y = 0.68 + t * 0.05 + settle * 0.6;
         } else {
-          // Gleaming bare steel fork / charred wooden twig glides smoothly off bottom-right
-          const t = Math.pow((ep - 0.72) / 0.28, 2);
-          this.roast.x = 0.63 + (1.08 - 0.63) * t;
-          this.roast.y = 0.47 + (1.04 - 0.47) * t;
+          // Bare steaming wooden twig / gleaming steel fork glides cleanly off bottom-right
+          const t = Math.pow((ep - 0.68) / 0.32, 2);
+          this.roast.x = 0.78 + (1.08 - 0.78) * t;
+          this.roast.y = 0.73 + (1.04 - 0.73) * t;
         }
-        if (ep >= 0.22 && this.roast.eatBites < 1) this.roast.eatBites = 1;
-        if (ep >= 0.56 && this.roast.eatBites < 2) this.roast.eatBites = 2;
+        if (ep >= 0.24 && this.roast.eatBites < 1) this.roast.eatBites = 1;
+        if (ep >= 0.58 && this.roast.eatBites < 2) this.roast.eatBites = 2;
         this.roast.sizzle = 0;
         this.roast.heatRate = 0;
         if (ep >= 1.0) {

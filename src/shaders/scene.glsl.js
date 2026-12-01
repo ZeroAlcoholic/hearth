@@ -31,7 +31,7 @@ uniform vec2 uParallax;       // -1 .. 1
 uniform vec3 uFlameTint;      // chemistry flame tint (e.g. copper peacock teal / violet)
 uniform float uFlameChemMix;  // 0 .. 1
 uniform float uAuroraSubstorm;// 0.12 .. 1.0 subtle living emerald sky-bounce on snow
-uniform int uWoodpileCount;   // 0 .. 6 dynamic upper logs over 5 grounded base logs (total 5..11)
+uniform int uWoodpileCount;   // 0 .. 10 dynamic logs over 1 grounded base log (full 11 -> 1 depletion range!)
 uniform vec3 uWoodpileAnim;   // x = jostle (0..1), y = jostlePhase, z = restockFade (0..1)
 uniform float uWoodpileHover; // 0 .. 1 subtle warm firelight rim kiss when hovered
 uniform int uUseFloatHDR;     // 1 = RGBA16F, 0 = RGBM fallback
@@ -64,7 +64,7 @@ vec4 renderNativeWoodpile(
   bool isAurora = (woodMode == 1);
   bool isDriftwood = (woodMode == 2);
 
-  int totalLogs = 5 + clamp(uWoodpileCount, 0, 6);
+  int totalLogs = 1 + clamp(uWoodpileCount, 0, 10);
   float jostle = uWoodpileAnim.x;
   float jPhase = uWoodpileAnim.y;
   float restockFade = clamp(uWoodpileAnim.z, 0.0, 1.0);
@@ -89,10 +89,10 @@ vec4 renderNativeWoodpile(
     vec2 rad;
     float tilt;
     float splitCut;
-    // Row 0 (grounded base, 4 sturdy logs)
-    if (i == 0)      { c = vec2(-0.145, -0.056); rad = vec2(0.044, 0.038); tilt =  0.14; splitCut = 0.0; }
-    else if (i == 1) { c = vec2(-0.052, -0.060); rad = vec2(0.048, 0.040); tilt = -0.09; splitCut = 1.0; }
-    else if (i == 2) { c = vec2( 0.044, -0.058); rad = vec2(0.046, 0.039); tilt =  0.18; splitCut = 0.0; }
+    // Row 0 (grounded base: center-left & center-right first so 1-2 remaining logs look naturally centered!)
+    if (i == 0)      { c = vec2(-0.052, -0.060); rad = vec2(0.048, 0.040); tilt = -0.09; splitCut = 1.0; }
+    else if (i == 1) { c = vec2( 0.044, -0.058); rad = vec2(0.046, 0.039); tilt =  0.18; splitCut = 0.0; }
+    else if (i == 2) { c = vec2(-0.145, -0.056); rad = vec2(0.044, 0.038); tilt =  0.14; splitCut = 0.0; }
     else if (i == 3) { c = vec2( 0.138, -0.054); rad = vec2(0.043, 0.037); tilt = -0.15; splitCut = 1.0; }
     // Row 1 (mid-low, 3 logs)
     else if (i == 4) { c = vec2(-0.104, -0.002); rad = vec2(0.042, 0.036); tilt = -0.18; splitCut = 1.0; }
@@ -106,14 +106,14 @@ vec4 renderNativeWoodpile(
     else             { c = vec2(-0.014,  0.102); rad = vec2(0.039, 0.033); tilt =  0.08; splitCut = 1.0; }
 
     bool isTopmost = (i == totalLogs - 1);
-    bool isRestocking = isTopmost && (i >= 5) && (restockFade < 0.999);
+    bool isRestocking = isTopmost && (i >= 1) && (restockFade < 0.999);
     float logVis = isRestocking ? restockFade : 1.0;
 
     // Physical micro-settle jostle when a log is lifted off the stack!
-    float jAmt = jostle * (i >= 5 ? (isTopmost ? 0.0055 : 0.0032) : 0.0010);
+    float jAmt = jostle * (i >= 4 ? (isTopmost ? 0.0055 : 0.0032) : (isTopmost ? 0.0042 : 0.0014));
     vec2 cAnim = c + vec2(sin(jPhase + fi * 1.7) * jAmt, abs(cos(jPhase * 0.8 + fi * 1.1)) * jAmt * 0.55);
     if (isRestocking) cAnim.y += (1.0 - restockFade) * 0.028;
-    float tiltAnim = tilt + sin(jPhase + fi * 2.1) * jostle * (i >= 5 ? 0.045 : 0.012);
+    float tiltAnim = tilt + sin(jPhase + fi * 2.1) * jostle * (i >= 4 ? 0.045 : 0.018);
 
     vec2 lp = p - cAnim;
     // Fast per-log bounding reject
@@ -178,7 +178,7 @@ vec4 renderNativeWoodpile(
       if (isAurora) woodCol *= vec3(0.55, 0.64, 0.78);
       if (isDriftwood) woodCol *= vec3(0.88, 0.92, 0.98);
 
-      if (snowAmount > 0.01 && (i >= 5 || totalLogs <= 5)) {
+      if (snowAmount > 0.01 && (i >= 4 || isTopmost)) {
         float topDust = smoothstep(rad.y * 0.42, rad.y * 0.92, lp.y) * snowAmount;
         woodCol = mix(woodCol, vec3(0.32, 0.42, 0.52), topDust * 0.55);
       }
@@ -282,6 +282,96 @@ vec4 renderBurningLogs(vec2 p, float t, float effFire, float emberBoost, float f
     }
   }
   return vec4(col, alpha);
+}
+
+// ---------- Photorealistic 3D Normal-Mapped Foreground Campfire Boulders ----------
+// Shared angular chiseled granite (Aurora) & dark basalt (Beach) boulder ring with:
+//   - Irregular overlapping rock sizes, tilts & geological fracture facets (ZERO smooth bean-ring!)
+//   - Per-pixel 3D heightfield bump normals + directional inner firelight & specular mineral glints
+//   - Authentic charcoal soot patina on fire-facing edges + outer ground contact shadow & snow/sand collar!
+void compositeForegroundBoulders(
+  inout vec3 scene, vec2 fp, float flicker, vec3 fireLightCol, bool isSnow, float seedOff
+) {
+  if (length(fp) > 0.46 || fp.y > 0.058) return;
+
+  // 9 irregular overlapping natural boulders across the front semicircle
+  for (int i = 0; i < 9; i++) {
+    float fi = float(i);
+    float jitA = (hash21(vec2(fi + seedOff, 8.3)) - 0.5) * 0.22;
+    float ang = -3.02 + fi * 0.365 + jitA;
+    float radX = 0.226 + (hash21(vec2(fi + seedOff, 4.1)) - 0.5) * 0.046;
+    float radY = 0.062 + (hash21(vec2(fi + seedOff, 6.7)) - 0.5) * 0.020;
+    vec2 sc = vec2(cos(ang) * radX, sin(ang) * radY - 0.020);
+    vec2 sp = fp - sc;
+
+    float rW = 0.030 + 0.024 * hash21(vec2(fi + seedOff, 2.7));
+    float rH = 0.021 + 0.014 * hash21(vec2(fi + seedOff, 9.2));
+    if (abs(sp.x) > rW * 2.1 || abs(sp.y) > rH * 2.1) continue;
+
+    float tilt = (hash21(vec2(fi + seedOff, 14.5)) - 0.5) * 0.65;
+    vec2 rsp = rot2(tilt) * sp;
+
+    // Grounding cast shadow extending outward away from the campfire beneath each individual boulder!
+    vec2 outDir = normalize(sc + vec2(0.0001));
+    vec2 shP = sp - vec2(outDir.x * 0.016, -0.013);
+    float shD = length(shP / vec2(rW * 1.26, rH * 0.72)) - 1.0;
+    float shMask = invSmooth(-0.12, 0.42, shD) * smoothstep(0.012, -0.012, sp.y);
+    scene *= (1.0 - (isSnow ? 0.56 : 0.62) * shMask);
+
+    // Chiseled angular superellipse + geological fracture ridges (zero oval bean look!)
+    float facet = (ridgedFbm(rsp * 19.0 + (fi + seedOff) * 4.3) - 0.45) * 0.28
+                + (fbm3(rsp * 36.0 + (fi + seedOff) * 2.1) - 0.5) * 0.14;
+    float dRock = length(pow(abs(rsp / vec2(rW, rH)), vec2(1.44))) - 1.0 + facet;
+    if (dRock < 0.11) {
+      float sm = invSmooth(-0.075, 0.11, dRock);
+      // 3D analytical rock heightfield normal (macro boulder dome + sharp chiseled bump!)
+      float eR = 0.0038;
+      float h0 = ridgedFbm(rsp * 26.0 + (fi + seedOff) * 3.1) * 0.62 + fbm3(rsp * 54.0 + fi) * 0.38;
+      float hX = ridgedFbm((rsp + vec2(eR, 0.0)) * 26.0 + (fi + seedOff) * 3.1) * 0.62 + fbm3((rsp + vec2(eR, 0.0)) * 54.0 + fi) * 0.38;
+      float hY = ridgedFbm((rsp + vec2(0.0, eR)) * 26.0 + (fi + seedOff) * 3.1) * 0.62 + fbm3((rsp + vec2(0.0, eR)) * 54.0 + fi) * 0.38;
+      vec2 domeN = clamp(rsp / vec2(rW, rH) * 0.72, vec2(-0.82), vec2(0.82));
+      vec2 bumpN = vec2(h0 - hX, h0 - hY) * 4.2;
+      vec2 nXY = clamp(rot2(-tilt) * (domeN + bumpN), vec2(-0.92), vec2(0.92));
+      vec3 N = normalize(vec3(nXY, sqrt(max(1.0 - dot(nXY, nXY), 0.14))));
+
+      // True 3D directional firelight from ember/flame core (-sc, slightly elevated!)
+      vec3 Lfire = normalize(vec3(-sc.x, -sc.y + 0.055, 0.16));
+      vec3 V = vec3(0.0, 0.15, 0.988);
+      vec3 H = normalize(Lfire + V);
+      float NdotL = max(dot(N, Lfire), 0.0);
+      float spec = pow(max(dot(N, H), 0.0), isSnow ? 18.0 : 28.0) * (0.28 + 0.55 * h0);
+
+      // Authentic rock albedo: cold Nordic speckled granite vs wet dark coastal basalt
+      vec3 baseRock = isSnow
+        ? mix(vec3(0.012, 0.018, 0.028), vec3(0.048, 0.058, 0.072), h0)
+        : mix(vec3(0.007, 0.009, 0.013), vec3(0.028, 0.031, 0.037), h0);
+
+      // Blackened charcoal heat soot on inner rim facing fire + crisp grazing amber highlight right on top bevel!
+      float innerFace = smoothstep(-0.15, 0.75, dot(normalize(sp + vec2(0.0001)), normalize(-sc + vec2(0.0, 0.03))));
+      float topBevel = smoothstep(-rH * 0.05, rH * 0.80, sp.y);
+      baseRock *= (1.0 - 0.42 * innerFace * (1.0 - topBevel * 0.5));
+
+      // Subtle snow/frost dusting clinging to outer cold side (Aurora) or fine sand dusting at bottom (Beach)
+      float baseEmbed = smoothstep(-rH * 1.02, -rH * 0.42, sp.y + (h0 - 0.5) * rH * 0.45);
+      if (isSnow) {
+        float coldSide = (1.0 - innerFace) * smoothstep(rH * 0.05, -rH * 0.78, sp.y) * smoothstep(0.38, 0.74, h0);
+        baseRock = mix(baseRock, vec3(0.075, 0.135, 0.188), coldSide * 0.55);
+      }
+
+      // Cool sky/aurora ambient + razor-crisp flickering directional firelight & mineral specular!
+      vec3 skyAmb = isSnow
+        ? (vec3(0.048, 0.092, 0.138) + vec3(0.025, 0.125, 0.105) * uAuroraSubstorm) * max(N.y * 0.7 + 0.35, 0.15)
+        : vec3(0.036, 0.054, 0.088) * max(N.y * 0.7 + 0.30, 0.15);
+
+      float contactAO = 0.26 + 0.74 * smoothstep(-rH * 0.95, rH * 0.10, sp.y);
+      vec3 stoneCol = baseRock * (skyAmb * 1.35 + contactAO * 0.45)
+                    + baseRock * fireLightCol * (0.20 + 2.35 * NdotL + 1.15 * topBevel * innerFace) * flicker
+                    + fireLightCol * (spec * 0.42 + topBevel * innerFace * 0.22) * flicker;
+
+      // Softly nestle lower edge into surrounding snow/sand so boulder feels genuinely buried!
+      scene = mix(scene, stoneCol, sm * mix(0.35, 1.0, baseEmbed));
+    }
+  }
 }
 
 // Aurora is rendered into dedicated Half-Rate 0.5x FBO (aurora.glsl.js) and sampled via uAuroraTex!
@@ -494,11 +584,22 @@ vec3 renderAuroraDynamic(vec2 uv, float aspect, float t, float effFire, float em
     float r1 = (texture(uNoiseTex, vec2(mx * 1.4, midUv.y * 8.5 + t * 0.08)).b - 0.5);
     float r2 = (texture(uNoiseTex, vec2(mx * 3.1 - t * 0.05, midUv.y * 16.0 - t * 0.11)).a - 0.5);
     vec2 rippleOff = vec2(r1 * 0.018 + r2 * 0.008, r1 * 0.042 + r2 * 0.022);
-    // Vertically mirror sky aurora across lakeTop into the calm fjord water
+    // Vertically mirror sky aurora + subtle dark mountain shadow + warm red-cabin lantern streaks into calm fjord water!
     vec2 reflUv = clamp(vec2(uv.x + rippleOff.x, lakeTop + (lakeTop - midUv.y) * 3.8 + 0.06 + rippleOff.y), 0.002, 0.998);
     vec3 aurRefl = decodeHDR(texture(uAuroraTex, reflUv).rgb, uUseFloatHDR == 1);
     float fresnel = mix(0.36, 0.64, invSmooth(shoreH, lakeTop, midUv.y));
-    vec3 waterCol = scene + aurRefl * fresnel;
+    // Subtle dark reflection of flanking Lofoten mountain walls near far shore
+    float mtnReflMask = smoothstep(0.14, 0.38, abs(midUv.x - 0.50)) * smoothstep(shoreH, lakeTop, midUv.y);
+    vec3 waterCol = scene * (1.0 - 0.38 * mtnReflMask) + aurRefl * fresnel * (1.0 - 0.48 * mtnReflMask);
+
+    // Delicate shimmering vertical warm amber reflections beneath the two distant Norwegian rorbuer cabins!
+    for (int c = 0; c < 2; c++) {
+      float cx = c == 0 ? 0.742 : 0.768;
+      float cabReflX = exp(-pow(((midUv.x - cx) + rippleOff.x * 0.45) * aspect * 135.0, 2.0));
+      float cabReflY = smoothstep(shoreH + 0.012, lakeTop, midUv.y);
+      float cabShimmer = 0.45 + 0.55 * sin(midUv.y * 230.0 - t * 3.2 + float(c) * 2.4 + rippleOff.y * 65.0);
+      waterCol += vec3(1.15, 0.58, 0.20) * cabReflX * cabReflY * cabShimmer * 0.48;
+    }
 
     // Shimmering campfire reflection column on dark fjord water
     float fireRefl = exp(-abs((midUv.x - fireUv.x) * aspect) * 6.2) * invSmooth(shoreH, lakeTop, midUv.y);
@@ -560,36 +661,8 @@ vec3 renderAuroraDynamic(vec2 uv, float aspect, float t, float effFire, float em
   vec4 pile = renderNativeWoodpile(midUv, aspect, vec2(0.215, 0.112), 0.56, 0.78, fireUv, flicker, fireLightCol, 1);
   scene = mix(scene, pile.rgb, pile.a);
 
-  // Foreground irregular faceted granite fjord boulders nestled into snowbank (zero uniform bean-ring!)
-  if (length(fp) < 0.40 && fp.y < 0.045) {
-    for (int i = 0; i < 7; i++) {
-      float fi = float(i);
-      float jitA = (hash21(vec2(fi, 8.3)) - 0.5) * 0.19;
-      float ang = -2.96 + fi * 0.475 + jitA;
-      float radX = 0.232 + (hash21(vec2(fi, 4.1)) - 0.5) * 0.036;
-      float radY = 0.064 + (hash21(vec2(fi, 6.7)) - 0.5) * 0.016;
-      vec2 sc = vec2(cos(ang) * radX, sin(ang) * radY - 0.022);
-      vec2 sp = fp - sc;
-      float rJit = 0.034 + 0.017 * hash21(vec2(fi, 2.7));
-      float aspectS = 0.68 + 0.34 * hash21(vec2(fi, 9.2));
-      float rockFacet = (fbm3(sp * 24.0 + fi * 4.3) - 0.5) * 0.018;
-      float rdStone = length(sp * vec2(aspectS, 1.38)) - rJit + rockFacet;
-      if (rdStone < 0.006) {
-        float sm = invSmooth(-0.0035, 0.006, rdStone);
-        float rTex = fbm3(sp * 28.0 + fi * 3.1);
-        vec3 coldRock = mix(vec3(0.010, 0.016, 0.026), vec3(0.034, 0.044, 0.058), rTex);
-        // Subtle snow-drift dusting on the cold outer base facing away from fire
-        float snowCap = smoothstep(-rJit * 0.1, -rJit * 0.85, sp.y) * smoothstep(0.40, 0.72, rTex);
-        coldRock = mix(coldRock, vec3(0.065, 0.115, 0.160), snowCap * 0.55);
-        float topRim = smoothstep(-rJit * 0.10, rJit * 0.76, sp.y);
-        float innerRim = smoothstep(0.0, 0.030, dot(normalize(-sc), normalize(sp + vec2(0.0001))));
-        float contactAO = smoothstep(-rJit * 0.95, -rJit * 0.12, sp.y);
-        vec3 stoneCol = coldRock * (0.36 + 0.64 * contactAO);
-        stoneCol += fireLightCol * (0.32 * topRim + 0.24 * innerRim) * flicker * (0.50 + 0.50 * rTex);
-        scene = mix(scene, stoneCol, sm);
-      }
-    }
-  }
+  // Foreground 3D normal-mapped angular granite boulders nestled deeply into Arctic snowbank!
+  compositeForegroundBoulders(scene, fp, flicker, fireLightCol, true, 0.0);
 
   return scene;
 }
@@ -835,33 +908,8 @@ vec3 renderBeachDynamic(vec2 uv, float aspect, float t, float effFire, float emb
     vec4 pile = renderNativeWoodpile(midUv, aspect, vec2(0.200, 0.110), 0.54, 0.0, fireUv, flicker, fireLightCol, 2);
     scene = mix(scene, pile.rgb, pile.a);
 
-    // Foreground irregular faceted dark coastal basalt cobbles framing the beach bonfire
-    if (length(fp) < 0.40 && fp.y < 0.045) {
-      for (int i = 0; i < 7; i++) {
-        float fi = float(i);
-        float jitA = (hash21(vec2(fi, 13.7)) - 0.5) * 0.18;
-        float ang = -2.96 + fi * 0.475 + jitA;
-        float radX = 0.232 + (hash21(vec2(fi, 5.1)) - 0.5) * 0.034;
-        float radY = 0.064 + (hash21(vec2(fi, 8.3)) - 0.5) * 0.016;
-        vec2 sc = vec2(cos(ang) * radX, sin(ang) * radY - 0.022);
-        vec2 sp = fp - sc;
-        float rJit = 0.033 + 0.016 * hash21(vec2(fi, 3.7));
-        float aspectS = 0.70 + 0.32 * hash21(vec2(fi, 9.8));
-        float rockFacet = (fbm3(sp * 24.0 + fi * 4.7) - 0.5) * 0.016;
-        float rdStone = length(sp * vec2(aspectS, 1.38)) - rJit + rockFacet;
-        if (rdStone < 0.006) {
-          float sm = invSmooth(-0.0035, 0.006, rdStone);
-          float rTex = fbm3(sp * 28.0 + fi * 3.5);
-          vec3 basalt = mix(vec3(0.008, 0.010, 0.014), vec3(0.025, 0.028, 0.034), rTex);
-          float topRim = smoothstep(0.02 * rJit, rJit * 0.84, sp.y);
-          float innerRim = smoothstep(0.0, 0.032, dot(normalize(-sc), normalize(sp + vec2(0.0001))));
-          float contactAO = smoothstep(-rJit * 0.90, rJit * 0.05, sp.y);
-          vec3 stoneCol = basalt * (0.28 + 0.72 * contactAO);
-          stoneCol += fireLightCol * (0.22 * topRim + 0.20 * innerRim) * flicker * (0.45 + 0.55 * rTex);
-          scene = mix(scene, stoneCol, sm * smoothstep(-rJit * 0.85, -rJit * 0.30, sp.y));
-        }
-      }
-    }
+    // Foreground 3D normal-mapped dark coastal basalt boulders embedded naturally in beach sand!
+    compositeForegroundBoulders(scene, fp, flicker, fireLightCol, false, 11.0);
   }
 
   return scene;
