@@ -133,12 +133,13 @@ function buildNormalAOFromHeight(heightField, aoField, size, strength) {
 }
 
 /**
- * 1) Smoked Charcoal-Graphite Weathered Masonry Brick
- *    Neutral dark volcanic-slate bricks preserve brick texture while letting flame colors shine true!
+ * 1) High-Resolution 1024x1024 Heritage Aged Masonry Brick (edge-to-edge chimney wall!)
+ *    Crisp kiln-fired charcoal-umber & weathered slate brick courses with recessed sand mortar,
+ *    chipped hand-laid edges, fine mineral pitting, and sharp Sobel bump relief (zero plastic gloss).
  */
 function bakeCharcoalBrickMaterial(gl) {
-  const N = TEX_SIZE;
-  const cols = 4, rows = 8;
+  const N = 1024;
+  const cols = 6, rows = 14;
   const alb = new Uint8Array(N * N * 4);
   const hgt = new Float32Array(N * N);
   const ao  = new Float32Array(N * N);
@@ -148,53 +149,60 @@ function bakeCharcoalBrickMaterial(gl) {
     for (let x = 0; x < N; x++) {
       const u = x / N;
 
-      const warpX = (tileableFbm(u, v, 8, 3, 11) - 0.5) * 0.030;
-      const warpY = (tileableFbm(u, v, 8, 3, 29) - 0.5) * 0.020;
+      const warpX = (tileableFbm(u, v, 8, 3, 11) - 0.5) * 0.016;
+      const warpY = (tileableFbm(u, v, 8, 3, 29) - 0.5) * 0.011;
 
       const rowF = (v + warpY) * rows;
       const rowI = ((Math.floor(rowF) % rows) + rows) % rows;
-      const stagger = (rowI & 1) * 0.5 + (hash2(rowI, 3, 71) - 0.5) * 0.06;
+      const stagger = (rowI & 1) * 0.5 + (hash2(rowI, 3, 71) - 0.5) * 0.05;
       const colF = (u + warpX) * cols + stagger;
       const colI = ((Math.floor(colF) % cols) + cols) % cols;
 
       const fx = colF - Math.floor(colF);
       const fy = rowF - Math.floor(rowF);
 
-      const chip = (tileableFbm(u, v, 32, 2, 103) - 0.5) * 0.044;
-      const bx = smoothstep(0.034 + chip, 0.102 + chip, fx) * smoothstep(0.034 + chip, 0.102 + chip, 1 - fx);
-      const by = smoothstep(0.062 + chip, 0.160 + chip, fy) * smoothstep(0.062 + chip, 0.160 + chip, 1 - fy);
+      // Fine hand-laid irregular brick edge chipping & crisp recessed mortar joint
+      const chip = (tileableFbm(u, v, 64, 2, 103) - 0.5) * 0.030;
+      const bx = smoothstep(0.022 + chip, 0.064 + chip, fx) * smoothstep(0.022 + chip, 0.064 + chip, 1 - fx);
+      const by = smoothstep(0.044 + chip, 0.112 + chip, fy) * smoothstep(0.044 + chip, 0.112 + chip, 1 - fy);
       const brickMask = bx * by;
+
+      // Subtle inner bevel crown across each brick face
+      const edgeWear = smoothstep(0.0, 0.22, Math.min(fx, 1 - fx)) * smoothstep(0.0, 0.28, Math.min(fy, 1 - fy));
 
       const bSeed = hash2(colI, rowI, 199);
       const bTone = hash2(colI, rowI, 257);
-      const macro = tileableFbm(u, v, 8, 3, 307);
-      const micro = tileableFbm(u, v, 32, 3, 409);
-      const pits  = smoothstep(0.68, 0.90, tileableFbm(u, v, 64, 2, 503));
+      const bSoot = hash2(colI, rowI, 313);
+      const macro = tileableFbm(u, v, 12, 3, 307);
+      const micro = tileableFbm(u, v, 48, 3, 409);
+      const grain = tileableFbm(u, v, 128, 2, 541);
+      const pits  = smoothstep(0.70, 0.90, tileableFbm(u, v, 96, 2, 503));
 
-      // Neutral smoked charcoal / Pietra Grey basalt brick palette (achromatic -> zero flame color-eating!)
-      const baseLum = 0.056 + 0.068 * bSeed;
-      const warmCool = (bTone - 0.5) * 0.014; // Very subtle mineral variation
-      const shade = (0.72 + 0.44 * macro) * (0.86 + 0.24 * micro) * (1.0 - 0.28 * pits);
+      // Authentic European heritage masonry: rich smoked slate-charcoal blended with subtle aged kiln-terracotta/umber nuance
+      const baseLum = 0.042 + 0.064 * bSeed;
+      const kilnWarm = smoothstep(0.28, 0.85, bTone) * 0.024;
+      const sootCool = smoothstep(0.45, 0.95, bSoot) * 0.014;
+      const shade = (0.74 + 0.42 * macro) * (0.86 + 0.22 * micro) * (0.92 + 0.16 * grain) * (1.0 - 0.30 * pits) * (0.82 + 0.18 * edgeWear);
 
-      const rB = (baseLum + warmCool) * shade;
-      const gB = (baseLum + warmCool * 0.3) * shade;
-      const bB = (baseLum - warmCool * 0.6 + 0.004) * shade;
+      const rB = (baseLum + kilnWarm - sootCool * 0.6) * shade;
+      const gB = (baseLum + kilnWarm * 0.42 - sootCool * 0.3) * shade;
+      const bB = (baseLum - kilnWarm * 0.18 + sootCool * 0.4 + 0.004) * shade;
 
-      // Dark recessed graphite mortar
-      const mTex = 0.72 + 0.42 * micro;
-      const rM = 0.026 * mTex;
-      const gM = 0.026 * mTex;
-      const bM = 0.028 * mTex;
+      // Granular recessed dark lime-ash mortar
+      const mTex = 0.68 + 0.40 * micro + 0.20 * grain;
+      const rM = 0.020 * mTex;
+      const gM = 0.019 * mTex;
+      const bM = 0.020 * mTex;
 
       const r = rM + (rB - rM) * brickMask;
       const g = gM + (gB - gM) * brickMask;
       const b = bM + (bB - bM) * brickMask;
-      const rough = 0.96 - brickMask * (0.09 + 0.05 * macro) + pits * 0.05;
+      const rough = 0.96 - brickMask * (0.08 + 0.05 * macro) + pits * 0.05;
 
       const idx = y * N + x;
-      const tilt = (bSeed - 0.5) * 0.10;
-      hgt[idx] = brickMask * (0.58 + tilt + micro * 0.16 - pits * 0.20) + (1 - brickMask) * (0.16 + micro * 0.08);
-      ao[idx]  = 0.44 + 0.56 * smoothstep(0.0, 0.65, brickMask) * (1.0 - 0.22 * pits);
+      const tilt = (bSeed - 0.5) * 0.12;
+      hgt[idx] = brickMask * (0.64 + tilt + micro * 0.14 + grain * 0.08 - pits * 0.22) + (1 - brickMask) * (0.10 + grain * 0.08);
+      ao[idx]  = 0.34 + 0.66 * smoothstep(0.0, 0.62, brickMask) * (1.0 - 0.22 * pits);
 
       const o = idx * 4;
       alb[o]     = Math.round(clamp01(r) * 255);
@@ -206,7 +214,7 @@ function bakeCharcoalBrickMaterial(gl) {
 
   return {
     albedoRough: uploadMipmappedRGBA(gl, N, alb),
-    normalAO: uploadMipmappedRGBA(gl, N, buildNormalAOFromHeight(hgt, ao, N, 1.48))
+    normalAO: uploadMipmappedRGBA(gl, N, buildNormalAOFromHeight(hgt, ao, N, 1.85))
   };
 }
 

@@ -19,7 +19,12 @@
 
 import { clamp, FIRE_MIN, FIRE_MAX } from '../game/state.js';
 
-const MASTER_GAIN = 0.42; // Gentle, calm meeting-room ambient level (~-3.4dB softer than 0.62)
+const MASTER_GAIN = 0.35; // Ultra-soothing low meeting-room ambient level (~-1.6dB gentler than 0.42)
+const PARAM_UPDATE_INTERVAL = 0.065; // ~15Hz continuous AudioParam smoothing (matches 50-450ms TCs, prevents timeline bloat)
+const PARAM_PRUNE_INTERVAL = 12.0;   // Prune AudioParam automation queues every 12s for 24/7 O(1) memory stability
+const WATCHDOG_INTERVAL = 2.5;       // Periodic health check for HDMI/IFP audio sink suspension or clock stalls
+const CLOCK_STALL_SEC = 3.5;         // Seconds of frozen ctx.currentTime before self-healing kick/rebuild
+const MAX_ACTIVE_ONESHOTS = 22;      // Hard cap on concurrent crackle/Foley nodes to protect embedded audio threads
 
 function makeSoftClipCurve() {
   const n = 256;
@@ -186,13 +191,175 @@ export class SoundscapeEngine {
     this.timberCooldown = 6.5;
     this.burstRemaining = 0;
     this.sapVentCooldown = 3.2;
+
+    // 24/7 long-run stability & HDMI/IFP audio self-healing state
+    this._loopSources = [];
+    this._activeOneShots = 0;
+    this._paramAccum = PARAM_UPDATE_INTERVAL; // Apply immediately on first update
+    this._pruneAccum = 0;
+    this._watchdogAccum = 0;
+    this._lastAudioTime = -1;
+    this._lastAudioWallMs = 0;
+    this._stallAccum = 0;
+    this._stallKickCount = 0;
+    this._clockHealthy = true;
+    this._lastResumeTryMs = 0;
+    this._recovering = false;
+    this._rebuildCount = 0;
+    this._deviceListenerBound = false;
+    this._resumeRetryTimer = null;
+  }
+
+  _safeFreq(freq) {
+    const nyq = Math.min(18000, ((this.ctx && this.ctx.sampleRate) || 48000) * 0.45);
+    return clamp(Number.isFinite(freq) ? freq : 440, 20, nyq);
+  }
+
+  _smoothParam(param, value, now, tc, minVal, maxVal, prune) {
+    if (!param || !Number.isFinite(value) || !Number.isFinite(now)) return;
+    const v = clamp(value, minVal, maxVal);
+    try {
+      if (prune) {
+        if (typeof param.cancelAndHoldAtTime === 'function') {
+          param.cancelAndHoldAtTime(now);
+        } else {
+          param.cancelScheduledValues(now);
+          param.setValueAtTime(clamp(Number.isFinite(param.value) ? param.value : v, minVal, maxVal), now);
+        }
+      }
+      param.setTargetAtTime(v, now, tc);
+    } catch (_) {}
+  }
+
+  _bindDeviceChangeOnce() {
+    if (this._deviceListenerBound) return;
+    this._deviceListenerBound = true;
+    try {
+      if (navigator.mediaDevices && typeof navigator.mediaDevices.addEventListener === 'function') {
+        navigator.mediaDevices.addEventListener('devicechange', () => {
+          if (!this.initialized || this.muted || document.hidden) return;
+          setTimeout(() => this.checkHealth(true), 350);
+        });
+      }
+    } catch (_) {}
+  }
+
+  _scheduleResumeRetry(delayMs = 500) {
+    if (this._resumeRetryTimer) return;
+    this._resumeRetryTimer = setTimeout(() => {
+      this._resumeRetryTimer = null;
+      this.checkHealth(true);
+    }, delayMs);
+  }
+
+  _teardown() {
+    if (this._resumeRetryTimer) {
+      clearTimeout(this._resumeRetryTimer);
+      this._resumeRetryTimer = null;
+    }
+    for (const src of this._loopSources) {
+      try { src.stop(); } catch (_) {}
+      try { src.disconnect(); } catch (_) {}
+    }
+    this._loopSources = [];
+    this._activeOneShots = 0;
+
+    const oldCtx = this.ctx;
+    this.ctx = null;
+    this.initialized = false;
+    this.brownBuffer = null;
+    this.pinkBuffer = null;
+    this.whiteBuffer = null;
+    this.masterGain = null;
+    this.compressor = null;
+    this.rumbleGain = null;
+    this.rumbleFilter = null;
+    this.fireBodyGain = null;
+    this.fireBodyFilter = null;
+    this.roarGain = null;
+    this.windBedGain = null;
+    this.windBedFilter = null;
+    this.windGustGain = null;
+    this.windFormant1 = null;
+    this.windFormant2 = null;
+    this.sizzleGain = null;
+    this.kettleGain = null;
+    this.bellowsGain = null;
+    this.bellowsFilter = null;
+    this.oceanSwellGain = null;
+    this.oceanSwellFilter = null;
+    this.oceanSurfGain = null;
+    this.oceanSurfFilter = null;
+    this.oceanSurfDelay = null;
+    this.oceanFoamGain = null;
+    this.oceanFoamFilter = null;
+    this.crackleBus = null;
+    this.reverbSendGain = null;
+
+    if (oldCtx) {
+      try { oldCtx.onstatechange = null; } catch (_) {}
+      if (oldCtx.state !== 'closed' && typeof oldCtx.close === 'function') {
+        oldCtx.close().catch(() => {});
+      }
+    }
+  }
+
+  _rebuildContext() {
+    if (this._recovering) return;
+    this._recovering = true;
+    try {
+      this._teardown();
+      this._rebuildCount++;
+      this._lastAudioTime = -1;
+      this._stallAccum = 0;
+      this._stallKickCount = 0;
+      this._clockHealthy = true;
+      this._paramAccum = PARAM_UPDATE_INTERVAL;
+      this._pruneAccum = 0;
+      this.ensureInit();
+    } finally {
+      this._recovering = false;
+    }
+  }
+
+  checkHealth(force = false) {
+    if (!this.initialized || this.muted || document.hidden) return;
+    if (!this.ctx || this.ctx.state === 'closed') {
+      this._rebuildContext();
+      return;
+    }
+    const nowMs = performance.now();
+    const state = this.ctx.state;
+    if (state === 'suspended' || state === 'interrupted') {
+      if (force || (nowMs - this._lastResumeTryMs) >= 2200) {
+        this._lastResumeTryMs = nowMs;
+        this.ctx.resume().catch(() => {});
+      }
+      return;
+    }
+    // Classic HDMI/IFP audio sink hang: state reports 'running' but ctx.currentTime is frozen
+    if (state === 'running' && this._stallAccum >= CLOCK_STALL_SEC) {
+      if (this._stallKickCount < 1) {
+        this._stallKickCount++;
+        this._stallAccum = 0;
+        const targetCtx = this.ctx;
+        targetCtx.suspend()
+          .then(() => {
+            if (this.ctx === targetCtx && !this.muted && !document.hidden) {
+              return targetCtx.resume();
+            }
+          })
+          .catch(() => {});
+      } else {
+        // Soft suspend/resume kick did not revive hardware clock -> full clean AudioContext rebuild!
+        this._rebuildContext();
+      }
+    }
   }
 
   ensureInit() {
     if (this.initialized) {
-      if (this.ctx && this.ctx.state === 'suspended' && !this.muted && !document.hidden) {
-        this.ctx.resume().catch(() => {});
-      }
+      this.checkHealth(true);
       return;
     }
     const AudioCtx = window.AudioContext || window.webkitAudioContext;
@@ -200,6 +367,26 @@ export class SoundscapeEngine {
 
     const ctx = new AudioCtx();
     this.ctx = ctx;
+    this._loopSources = [];
+    this._lastAudioTime = ctx.currentTime;
+    this._lastAudioWallMs = performance.now();
+    this._stallAccum = 0;
+    this._stallKickCount = 0;
+    this._clockHealthy = true;
+    this._paramAccum = PARAM_UPDATE_INTERVAL;
+    this._pruneAccum = 0;
+    this._bindDeviceChangeOnce();
+
+    ctx.onstatechange = () => {
+      if (this.ctx !== ctx) return;
+      if (!this.muted && !document.hidden && (ctx.state === 'suspended' || ctx.state === 'interrupted')) {
+        this._scheduleResumeRetry(450);
+      } else if (ctx.state === 'running') {
+        // Reset wall timer on resume, but keep _stallKickCount until ctx.currentTime ACTUALLY advances!
+        this._lastAudioWallMs = performance.now();
+        this._stallAccum = 0;
+      }
+    };
 
     const sr = ctx.sampleRate;
 
@@ -448,7 +635,15 @@ export class SoundscapeEngine {
     foamSrc.connect(this.oceanFoamFilter).connect(this.oceanFoamGain).connect(this.masterGain);
     foamSrc.start(0, 4.4);
 
+    this._loopSources = [
+      rumbleSrc, bodySrc, roarSrc, windBedSrc, windGustSrc,
+      sizSrc, ketSrc, belSrc, swSrc, surfSrc, foamSrc
+    ];
+
     this.initialized = true;
+    if (!this.muted && !document.hidden && ctx.state === 'suspended') {
+      ctx.resume().catch(() => {});
+    }
   }
 
   suspend() {
@@ -458,9 +653,8 @@ export class SoundscapeEngine {
   }
 
   resume() {
-    if (this.ctx && this.ctx.state === 'suspended' && !this.muted) {
-      this.ctx.resume().catch(() => {});
-    }
+    if (!this.initialized || this.muted) return;
+    this.checkHealth(true);
   }
 
   setMuted(muted) {
@@ -469,10 +663,14 @@ export class SoundscapeEngine {
       if (!muted) this.ensureInit();
       return;
     }
+    if (!this.ctx || this.ctx.state === 'closed') {
+      if (!muted) this._rebuildContext();
+      return;
+    }
     const now = this.ctx.currentTime;
-    this.masterGain.gain.setTargetAtTime(muted ? 0.0 : MASTER_GAIN, now, 0.08);
-    if (!muted && this.ctx.state === 'suspended') {
-      this.ctx.resume().catch(() => {});
+    this._smoothParam(this.masterGain.gain, muted ? 0.0 : MASTER_GAIN, now, 0.08, 0.0, 1.0, true);
+    if (!muted) {
+      this.checkHealth(true);
     }
   }
 
@@ -480,11 +678,26 @@ export class SoundscapeEngine {
     return this.initialized && this.ctx && this.ctx.state === 'running' && !this.muted;
   }
 
+  _canSpawnOneShot() {
+    return this._canPlay() && this._clockHealthy && this._activeOneShots < MAX_ACTIVE_ONESHOTS;
+  }
+
+  _trackOneShot(node, cleanupFn) {
+    this._activeOneShots++;
+    let done = false;
+    node.onended = () => {
+      if (done) return;
+      done = true;
+      this._activeOneShots = Math.max(0, this._activeOneShots - 1);
+      try { cleanupFn(); } catch (_) {}
+    };
+  }
+
   /**
    * Tier 1: Delicate dry-bark / glowing-cinder micro-tick (1.2-2.6ms, very subtle texture)
    */
   playMicroCinder(strength = 0.5, pan = 0) {
-    if (!this._canPlay() || !this.whiteBuffer) return;
+    if (!this._canSpawnOneShot() || !this.whiteBuffer) return;
     const ctx = this.ctx;
     const now = ctx.currentTime;
 
@@ -492,12 +705,12 @@ export class SoundscapeEngine {
     src.buffer = this.whiteBuffer;
     const filt = ctx.createBiquadFilter();
     filt.type = 'bandpass';
-    filt.frequency.value = 3600 + Math.random() * 3200;
+    filt.frequency.value = this._safeFreq(3600 + Math.random() * 3200);
     filt.Q.value = 4.2 + Math.random() * 3.0;
 
     const env = ctx.createGain();
     const dur = 0.0014 + Math.random() * 0.0018;
-    const peak = (0.045 + Math.random() * 0.055) * strength;
+    const peak = Math.max(0.0002, (0.045 + Math.random() * 0.055) * strength);
     env.gain.setValueAtTime(0.0001, now);
     env.gain.exponentialRampToValueAtTime(peak, now + 0.0004);
     env.gain.exponentialRampToValueAtTime(0.0001, now + dur);
@@ -512,17 +725,17 @@ export class SoundscapeEngine {
     }
     src.connect(filt).connect(env).connect(target);
     src.start(now, Math.random() * 2.4, dur + 0.003);
-    src.onended = () => {
+    this._trackOneShot(src, () => {
       src.disconnect(); filt.disconnect(); env.disconnect();
       if (panner) panner.disconnect();
-    };
+    });
   }
 
   /**
    * Tier 2: Modal Dry Wood-Fiber Snap & Pop (Farnell physical impulse + woody cavity resonance)
    */
   playWoodPop(strength = 0.8, sharp = false, pan = 0, whenOffset = 0) {
-    if (!this._canPlay() || !this.whiteBuffer) return;
+    if (!this._canSpawnOneShot() || !this.whiteBuffer) return;
     const ctx = this.ctx;
     const now = ctx.currentTime + whenOffset;
 
@@ -530,12 +743,12 @@ export class SoundscapeEngine {
     src.buffer = this.whiteBuffer;
     const filt = ctx.createBiquadFilter();
     filt.type = 'bandpass';
-    filt.frequency.value = (sharp ? 2900 : 1550) + Math.random() * 2100;
+    filt.frequency.value = this._safeFreq((sharp ? 2900 : 1550) + Math.random() * 2100);
     filt.Q.value = 3.2 + Math.random() * 3.0;
 
     const env = ctx.createGain();
     const dur = (sharp ? 0.0024 : 0.0044) + Math.random() * 0.0042;
-    const peak = (0.12 + Math.random() * 0.20) * strength;
+    const peak = Math.max(0.0002, (0.12 + Math.random() * 0.20) * strength);
     env.gain.setValueAtTime(0.0001, now);
     env.gain.exponentialRampToValueAtTime(peak, now + 0.0006);
     env.gain.exponentialRampToValueAtTime(0.0001, now + dur);
@@ -553,12 +766,12 @@ export class SoundscapeEngine {
 
     src.connect(filt).connect(env).connect(targetNode);
     src.start(now, Math.random() * 2.2, dur + 0.004);
-    src.onended = () => {
+    this._trackOneShot(src, () => {
       src.disconnect();
       filt.disconnect();
       env.disconnect();
       if (panner && !hasWoodKnock) panner.disconnect();
-    };
+    });
 
     // Resonant timber cavity knock on deeper oak splits
     if (hasWoodKnock) {
@@ -574,11 +787,11 @@ export class SoundscapeEngine {
       osc.connect(oEnv).connect(targetNode);
       osc.start(now);
       osc.stop(now + 0.020);
-      osc.onended = () => {
+      this._trackOneShot(osc, () => {
         osc.disconnect();
         oEnv.disconnect();
         if (panner) panner.disconnect();
-      };
+      });
     }
   }
 
@@ -586,7 +799,7 @@ export class SoundscapeEngine {
    * Tier 3: Rare deep burning-log stress split & hollow settle knock
    */
   playTimberShift(strength = 0.7) {
-    if (!this._canPlay()) return;
+    if (!this._canSpawnOneShot()) return;
     const ctx = this.ctx;
     const now = ctx.currentTime;
     const pan = (Math.random() - 0.5) * 0.45;
@@ -602,7 +815,7 @@ export class SoundscapeEngine {
     osc.connect(env).connect(this.crackleBus);
     osc.start(now);
     osc.stop(now + 0.052);
-    osc.onended = () => { osc.disconnect(); env.disconnect(); };
+    this._trackOneShot(osc, () => { osc.disconnect(); env.disconnect(); });
     // Followed immediately by 2 dry splitting fibers
     this.playWoodPop(0.65 * strength, true, pan, 0.012);
     this.playWoodPop(0.48 * strength, false, pan, 0.045);
@@ -612,7 +825,7 @@ export class SoundscapeEngine {
    * Rare localized wood sap-pocket steam vent (90-210ms brief sweeping hiss, never continuous!)
    */
   playSapVent(strength = 0.65) {
-    if (!this._canPlay() || !this.whiteBuffer) return;
+    if (!this._canSpawnOneShot() || !this.whiteBuffer) return;
     const ctx = this.ctx;
     const now = ctx.currentTime;
     const dur = 0.09 + Math.random() * 0.13;
@@ -621,9 +834,9 @@ export class SoundscapeEngine {
     src.buffer = this.whiteBuffer;
     const filt = ctx.createBiquadFilter();
     filt.type = 'bandpass';
-    const fStart = 2600 + Math.random() * 1600;
+    const fStart = this._safeFreq(2600 + Math.random() * 1600);
     filt.frequency.setValueAtTime(fStart, now);
-    filt.frequency.exponentialRampToValueAtTime(fStart * 0.58, now + dur);
+    filt.frequency.exponentialRampToValueAtTime(this._safeFreq(fStart * 0.58), now + dur);
     filt.Q.value = 5.2;
 
     const env = ctx.createGain();
@@ -633,7 +846,7 @@ export class SoundscapeEngine {
 
     src.connect(filt).connect(env).connect(this.crackleBus);
     src.start(now, Math.random() * 2.2, dur + 0.01);
-    src.onended = () => { src.disconnect(); filt.disconnect(); env.disconnect(); };
+    this._trackOneShot(src, () => { src.disconnect(); filt.disconnect(); env.disconnect(); });
   }
 
   playWoodPickup() {
@@ -932,9 +1145,39 @@ export class SoundscapeEngine {
   }
 
   update(dt, state) {
+    if (!this.initialized || this.muted || document.hidden) return;
+    const stepDt = Math.min(Math.max(dt || 0, 0), 0.1);
+
+    // Periodic 24/7 health watchdog (runs even if AudioContext was suspended/interrupted by HDMI/IFP!)
+    this._watchdogAccum += stepDt;
+    if (this._watchdogAccum >= WATCHDOG_INTERVAL) {
+      this._watchdogAccum = 0;
+      this.checkHealth(false);
+    }
+
     if (!this._canPlay()) return;
     const now = this.ctx.currentTime;
-    const stepDt = Math.min(dt, 0.1);
+    const nowMs = performance.now();
+
+    // Detect frozen hardware audio clock (HDMI/USB/IFP audio sink hang) using real wall-clock time
+    if (now > this._lastAudioTime + 0.0005) {
+      this._lastAudioTime = now;
+      this._lastAudioWallMs = nowMs;
+      this._stallAccum = 0;
+      this._stallKickCount = 0;
+      this._clockHealthy = true;
+    } else {
+      if (!this._lastAudioWallMs) this._lastAudioWallMs = nowMs;
+      this._stallAccum = Math.max(0, (nowMs - this._lastAudioWallMs) * 0.001);
+      if (this._stallAccum >= 0.45) {
+        this._clockHealthy = false;
+      }
+      if (this._stallAccum >= CLOCK_STALL_SEC) {
+        this.checkHealth(true);
+        return;
+      }
+    }
+
     const effFire = state.fire + state.flare * 0.38;
     const fireNorm = clamp((effFire - FIRE_MIN) / (FIRE_MAX - FIRE_MIN), 0, 1.3);
     const fireplaceMix = state.getThemeWeight(0);
@@ -980,78 +1223,95 @@ export class SoundscapeEngine {
     const beachFireScale  = 0.16 + 0.42 * interactWarmup;
     const firePresence = (fireplaceMix * 1.0 + auroraMix * auroraFireScale + beachMix * beachFireScale) * this.breathEnv;
 
-    const rumbleLevel = (0.16 + fireNorm * 0.30) * firePresence * this.lapEnv;
-    this.rumbleGain.gain.setTargetAtTime(rumbleLevel, now, 0.05);
-    this.rumbleFilter.frequency.setTargetAtTime(64 + this.lapEnv * 46 + fireNorm * 22, now, 0.065);
+    // Throttle continuous AudioParam updates to ~15Hz & prune timelines every 12s -> O(1) memory over 24/7 runs!
+    this._paramAccum += stepDt;
+    this._pruneAccum += stepDt;
+    if (this._paramAccum >= PARAM_UPDATE_INTERVAL) {
+      this._paramAccum = 0;
+      const prune = this._pruneAccum >= PARAM_PRUNE_INTERVAL;
+      if (prune) this._pruneAccum = 0;
 
-    // Warm Pink-Noise burning wood & glowing-coal body (the authentic organic texture of wood fire!)
-    const bodyLevel = (0.045 + fireNorm * 0.068) * firePresence * (0.72 + 0.35 * this.lapEnv);
-    this.fireBodyGain.gain.setTargetAtTime(bodyLevel, now, 0.08);
-    this.fireBodyFilter.frequency.setTargetAtTime(520 + this.lapEnv * 260 + fireNorm * 190, now, 0.10);
+      const maxF = this._safeFreq(18000);
+      const rumbleLevel = (0.16 + fireNorm * 0.30) * firePresence * this.lapEnv;
+      this._smoothParam(this.rumbleGain.gain, rumbleLevel, now, 0.05, 0, 1.5, prune);
+      this._smoothParam(this.rumbleFilter.frequency, 64 + this.lapEnv * 46 + fireNorm * 22, now, 0.065, 25, maxF, prune);
 
-    // True Stereo Convolver room reflections strictly indoors (fades to 0 in both Aurora & Beach!)
-    this.reverbSendGain.gain.setTargetAtTime(fireplaceMix * 0.30, now, 0.22);
+      // Warm Pink-Noise burning wood & glowing-coal body (the authentic organic texture of wood fire!)
+      const bodyLevel = (0.045 + fireNorm * 0.068) * firePresence * (0.72 + 0.35 * this.lapEnv);
+      this._smoothParam(this.fireBodyGain.gain, bodyLevel, now, 0.08, 0, 1.0, prune);
+      this._smoothParam(this.fireBodyFilter.frequency, 520 + this.lapEnv * 260 + fireNorm * 190, now, 0.10, 120, maxF, prune);
 
-    // Convective draft whoosh swells on flares, bellows, AND when Arctic wind hits the campfire!
-    const windFireCoupling = auroraMix * Math.max(0, this.windEnv - 0.52) * 0.07;
-    const draftBoost = state.flare * 0.15 + Math.abs(state.windGust) * 0.07 + bp * 0.17 + windFireCoupling;
-    this.roarGain.gain.setTargetAtTime((0.010 + fireNorm * 0.028) * (fireplaceMix + auroraMix * 0.42 + beachMix * 0.20) + draftBoost, now, 0.09);
+      // True Stereo Convolver room reflections strictly indoors (fades to 0 in both Aurora & Beach!)
+      this._smoothParam(this.reverbSendGain.gain, fireplaceMix * 0.30, now, 0.22, 0, 1.0, prune);
 
-    // Continuous pressurized bellows nozzle air-jet (swells smoothly with bellowsPressure!)
-    if (this.bellowsGain && this.bellowsFilter) {
-      this.bellowsGain.gain.setTargetAtTime(bp * 0.25, now, 0.06);
-      this.bellowsFilter.frequency.setTargetAtTime(260 + bp * 620, now, 0.08);
-    }
+      // Convective draft whoosh swells on flares, bellows, AND when Arctic wind hits the campfire!
+      const windFireCoupling = auroraMix * Math.max(0, this.windEnv - 0.52) * 0.07;
+      const draftBoost = state.flare * 0.15 + Math.abs(state.windGust) * 0.07 + bp * 0.17 + windFireCoupling;
+      this._smoothParam(
+        this.roarGain.gain,
+        (0.010 + fireNorm * 0.028) * (fireplaceMix + auroraMix * 0.42 + beachMix * 0.20) + draftBoost,
+        now, 0.09, 0, 1.0, prune
+      );
 
-    // 3-tier wood crackles: full indoors, gentle companion in Aurora, delicate whisper behind surf on Beach!
-    const crackleSceneScale =
-      fireplaceMix * 1.0 +
-      auroraMix * (0.44 + 0.40 * interactWarmup) +
-      beachMix * (0.22 + 0.46 * interactWarmup);
-    this.crackleBus.gain.setTargetAtTime((0.54 + fireNorm * 0.42) * crackleSceneScale, now, 0.14);
-
-    // Aurora Primary Soundscape: Wide Stereo Arctic Snowfield Wind + Swelling Fjord Gusts (Theme 1 — wind leads!)
-    const bedLevel = auroraMix * (0.16 + this.windEnv * 0.20);
-    this.windBedGain.gain.setTargetAtTime(bedLevel, now, 0.24);
-    this.windBedFilter.frequency.setTargetAtTime(360 + this.windEnv * 540, now, 0.28);
-
-    const gustLevel = auroraMix * (0.09 + Math.pow(this.windEnv, 1.38) * 0.24);
-    this.windGustGain.gain.setTargetAtTime(gustLevel, now, 0.26);
-    this.windFormant1.frequency.setTargetAtTime(175 + this.windEnv * 155, now, 0.32);
-    this.windFormant2.frequency.setTargetAtTime(380 + this.windEnv * 290, now, 0.35);
-
-    // Starry Night Beach Primary Soundscape: 1:1 Synced Asymmetric 3-Layer Stereo Ocean Surf (Theme 2 — waves lead!)
-    if (this.oceanSwellGain && this.oceanSurfGain && this.oceanFoamGain) {
-      const oc = state.ocean;
-      const swE = clamp(oc.swellEnergy, 0, 1.25);
-      const crE = clamp(oc.crestEnergy, 0, 1.25);
-      const fmE = clamp(oc.foamEnergy, 0, 1.20);
-
-      // Layer 1: Far deep ocean sub-swell (40-155Hz Brown Noise)
-      this.oceanSwellGain.gain.setTargetAtTime(beachMix * (0.10 + swE * 0.24), now, 0.22);
-      this.oceanSwellFilter.frequency.setTargetAtTime(44 + swE * 96 + crE * 18, now, 0.22);
-
-      // Layer 2: Near breaking surf main body (180-1550Hz Pink Noise + 0.35-0.65s L/R shoreline sweep + crest Q!)
-      const surfEnv = 0.070 + swE * 0.095 + crE * 0.230 + fmE * 0.115;
-      this.oceanSurfGain.gain.setTargetAtTime(beachMix * surfEnv, now, 0.12);
-      this.oceanSurfFilter.frequency.setTargetAtTime(195 + swE * 280 + crE * 960 + fmE * 210, now, 0.14);
-      this.oceanSurfFilter.Q.setTargetAtTime(0.72 + crE * 1.05, now, 0.14);
-      if (this.oceanSurfDelay) {
-        const stereoDelay = clamp(0.46 + (oc.stereoSweep || 0) * 0.11, 0.34, 0.65);
-        this.oceanSurfDelay.delayTime.setTargetAtTime(stereoDelay, now, 0.45);
+      // Continuous pressurized bellows nozzle air-jet (swells smoothly with bellowsPressure!)
+      if (this.bellowsGain && this.bellowsFilter) {
+        this._smoothParam(this.bellowsGain.gain, bp * 0.25, now, 0.06, 0, 1.0, prune);
+        this._smoothParam(this.bellowsFilter.frequency, 260 + bp * 620, now, 0.08, 80, maxF, prune);
       }
 
-      // Layer 3: Receding fine sand bubble-lace foam hiss (1600-3400Hz tail)
-      this.oceanFoamGain.gain.setTargetAtTime(beachMix * (0.012 + fmE * 0.088 + crE * 0.030), now, 0.16);
-      this.oceanFoamFilter.frequency.setTargetAtTime(1750 + fmE * 1250 + crE * 420, now, 0.18);
+      // 3-tier wood crackles: full indoors, gentle companion in Aurora, delicate whisper behind surf on Beach!
+      const crackleSceneScale =
+        fireplaceMix * 1.0 +
+        auroraMix * (0.44 + 0.40 * interactWarmup) +
+        beachMix * (0.22 + 0.46 * interactWarmup);
+      this._smoothParam(this.crackleBus.gain, (0.54 + fireNorm * 0.42) * crackleSceneScale, now, 0.14, 0, 1.5, prune);
+
+      // Aurora Primary Soundscape: Soft Wide Stereo Arctic Breeze + Gentle Fjord Gusts (Theme 1 — wind leads, softened!)
+      const bedLevel = auroraMix * (0.125 + this.windEnv * 0.155);
+      this._smoothParam(this.windBedGain.gain, bedLevel, now, 0.24, 0, 1.0, prune);
+      this._smoothParam(this.windBedFilter.frequency, 340 + this.windEnv * 480, now, 0.28, 120, maxF, prune);
+
+      const gustLevel = auroraMix * (0.068 + Math.pow(Math.max(0, this.windEnv), 1.42) * 0.185);
+      this._smoothParam(this.windGustGain.gain, gustLevel, now, 0.26, 0, 1.0, prune);
+      this._smoothParam(this.windFormant1.frequency, 170 + this.windEnv * 145, now, 0.32, 80, maxF, prune);
+      this._smoothParam(this.windFormant2.frequency, 365 + this.windEnv * 260, now, 0.35, 120, maxF, prune);
+
+      // Starry Night Beach Primary Soundscape: 1:1 Synced Asymmetric 3-Layer Stereo Ocean Surf (Theme 2 — waves lead!)
+      if (this.oceanSwellGain && this.oceanSurfGain && this.oceanFoamGain) {
+        const oc = state.ocean;
+        const swE = clamp(oc.swellEnergy, 0, 1.25);
+        const crE = clamp(oc.crestEnergy, 0, 1.25);
+        const fmE = clamp(oc.foamEnergy, 0, 1.20);
+
+        // Layer 1: Far deep ocean sub-swell (40-155Hz Brown Noise)
+        this._smoothParam(this.oceanSwellGain.gain, beachMix * (0.10 + swE * 0.24), now, 0.22, 0, 1.0, prune);
+        this._smoothParam(this.oceanSwellFilter.frequency, 44 + swE * 96 + crE * 18, now, 0.22, 30, maxF, prune);
+
+        // Layer 2: Near breaking surf main body (180-1550Hz Pink Noise + 0.35-0.65s L/R shoreline sweep + crest Q!)
+        const surfEnv = 0.070 + swE * 0.095 + crE * 0.230 + fmE * 0.115;
+        this._smoothParam(this.oceanSurfGain.gain, beachMix * surfEnv, now, 0.12, 0, 1.0, prune);
+        this._smoothParam(this.oceanSurfFilter.frequency, 195 + swE * 280 + crE * 960 + fmE * 210, now, 0.14, 100, maxF, prune);
+        this._smoothParam(this.oceanSurfFilter.Q, 0.72 + crE * 1.05, now, 0.14, 0.3, 6.0, prune);
+        if (this.oceanSurfDelay) {
+          const stereoDelay = clamp(0.46 + (oc.stereoSweep || 0) * 0.11, 0.34, 0.65);
+          this._smoothParam(this.oceanSurfDelay.delayTime, stereoDelay, now, 0.45, 0.05, 0.95, prune);
+        }
+
+        // Layer 3: Receding fine sand bubble-lace foam hiss (1600-3400Hz tail)
+        this._smoothParam(this.oceanFoamGain.gain, beachMix * (0.012 + fmE * 0.088 + crE * 0.030), now, 0.16, 0, 1.0, prune);
+        this._smoothParam(this.oceanFoamFilter.frequency, 1750 + fmE * 1250 + crE * 420, now, 0.18, 400, maxF, prune);
+      }
+
+      // Roasting sizzle strictly when steak/marshmallow is near heat
+      const sizMult = state.roast.tool === 'steak' ? 0.105 : 0.042;
+      this._smoothParam(this.sizzleGain.gain, state.roast.sizzle * sizMult, now, 0.10, 0, 0.5, prune);
+
+      // Kettle gentle simmer (Indoor Hearth only)
+      this._smoothParam(this.kettleGain.gain, state.kettleSimmering ? 0.032 : 0.0, now, 0.35, 0, 0.2, prune);
     }
 
-    // Roasting sizzle strictly when steak/marshmallow is near heat
-    const sizMult = state.roast.tool === 'steak' ? 0.105 : 0.042;
-    this.sizzleGain.gain.setTargetAtTime(state.roast.sizzle * sizMult, now, 0.10);
-
-    // Kettle gentle simmer (Indoor Hearth only)
-    this.kettleGain.gain.setTargetAtTime(state.kettleSimmering ? 0.032 : 0.0, now, 0.35);
+    // Halt one-shot spawning whenever audio hardware clock isn't advancing (prevents node pileup on stall!)
+    if (!this._clockHealthy) return;
 
     // Scale crackle arrival density gently when fire is in supporting/background role (Aurora/Beach idle)
     const crackleRate = fireplaceMix * 1.0 + auroraMix * (0.68 + 0.32 * interactWarmup) + beachMix * (0.44 + 0.50 * interactWarmup);

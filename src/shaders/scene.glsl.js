@@ -435,18 +435,20 @@ vec3 renderAuroraDynamic(vec2 uv, float aspect, float t, float effFire, float em
   float lakeTop = 0.278;
   float shoreH = 0.194 + 0.011 * sin(mx * 2.6 + 0.4) + 0.006 * tNoise(vec2(mx * 6.5, 2.1));
 
-  // Analytical mountain silhouette check with fast vertical band early-out (skips 8 noise taps on ~75% of screen!)
+  // Analytical mountain & spruce silhouette check:
+  // Sky pixels have baked exposure == 0.0, rough >= 0.99; mountains & towering foreground spruces cleanly occlude aurora!
   float isSky;
-  if (midUv.y > 0.50) {
+  if (midUv.y > 0.56) {
     isSky = 1.0;
-  } else if (midUv.y < 0.24) {
+  } else if (midUv.y < 0.25) {
     isSky = 0.0;
   } else {
-    float valleyDip = 1.0 - 0.38 * exp(-pow((midUv.x - 0.48) * 3.1, 2.0));
-    float farPeak = 0.280 + (0.145 * ridgedFbm(vec2(mx * 1.25 + 0.8, 0.5)) + 0.024 * sin(mx * 1.7)) * valleyDip;
-    float nearPeak = 0.258 + (0.135 * ridgedFbm(vec2(mx * 1.85 - 2.3, 1.9)) + 0.020 * cos(mx * 2.5)) * (0.72 + 0.45 * abs(midUv.x - 0.48));
-    float mtnTop = max(farPeak, nearPeak);
-    isSky = smoothstep(mtnTop - 0.003, mtnTop + 0.003, midUv.y);
+    vec2 peaks = evalLofotenPeaks(midUv.x, mx);
+    float mtnTop = max(peaks.x, peaks.y);
+    float aboveMtn = smoothstep(mtnTop - 0.0025, mtnTop + 0.0025, midUv.y);
+    // Tall spruce crowns extending above lake/mountain line carry baked exposure > 0.04 & rough < 0.95!
+    float notSpruce = smoothstep(0.92, 0.98, rough);
+    isSky = aboveMtn * notSpruce;
   }
 
   vec3 scene = albedo;
@@ -585,14 +587,22 @@ vec3 renderBeachDynamic(vec2 uv, float aspect, float t, float effFire, float emb
   vec3 albedo = albedoGloss.rgb;
 
   // -----------------------------------------------------------------------
-  // BAND 1 EARLY-OUT (y > horizonY + 0.004): Starry Sky & Milky Way ONLY!
+  // BAND 1 EARLY-OUT (y > horizonY + 0.004): Starry Sky & Subtle Distant Cape Lighthouse Pulse!
   // Skips 100% of ocean wave, foam, wet-sand, cobble & driftwood ALU on top ~56% of frame.
   // -----------------------------------------------------------------------
   if (midUv.y > horizonY + 0.004) {
     float starMask = smoothstep(0.16, 0.52, dot(albedo, vec3(0.333)));
     float notMoon = smoothstep(0.023, 0.032, length(vec2((midUv.x - moonX) * aspect, midUv.y - 0.80)));
     float twinkle = mix(1.0, 0.82 + 0.18 * sin(t * 2.5 + hash21(floor(midUv * 220.0)) * 47.0), starMask * notMoon);
-    return albedo * twinkle;
+    vec3 skyCol = albedo * twinkle;
+    // Ultra-delicate far-left coastal headland lighthouse warm beacon (slow 6.5s maritime pulse — scale anchor!)
+    if (midUv.x < 0.16 && midUv.y < horizonY + 0.08) {
+      vec2 lhP = vec2((midUv.x - 0.088) * aspect, midUv.y - (horizonY + 0.034));
+      float lhPulse = 0.22 + 0.78 * pow(0.5 + 0.5 * sin(t * 0.95), 7.0);
+      float lhDot = exp(-length(lhP) * 580.0) * 1.15 + exp(-length(lhP) * 145.0) * 0.09;
+      skyCol += vec3(1.25, 0.84, 0.42) * lhDot * lhPulse;
+    }
+    return skyCol;
   }
 
   float mx = midUv.x * aspect;

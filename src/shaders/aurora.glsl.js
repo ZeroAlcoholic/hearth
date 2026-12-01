@@ -77,7 +77,7 @@ void main() {
 
     // Exponentially spaced altitude shell: denser sampling near crisp ~100km lower border, silky fade aloft!
     float alt = 0.90 + pow(hNorm, 1.28) * 1.38;
-    float pt = alt / max(rd.y + 0.085, 0.045);
+    float pt = alt / max(rd.y + 0.135, 0.085);
     vec2 xz = rd.xz * pt;
 
     // 3 gracefully weaving geomagnetic ribbons across the sky dome
@@ -134,8 +134,8 @@ void main() {
   vec3 totalRgb = accRgb * intensity;
   float totalAlpha = clamp(accA * 2.35, 0.0, 1.0);
 
-  // Soft horizon atmospheric extinction right behind the snow peaks
-  float horFade = smoothstep(0.22, 0.30, skyUv.y);
+  // Soft horizon atmospheric extinction right behind the snow peaks (zero lower-horizon dither stepping!)
+  float horFade = smoothstep(0.25, 0.36, skyUv.y);
   totalRgb *= horFade;
   totalAlpha *= horFade;
 

@@ -134,6 +134,9 @@ export class WebGL2Renderer {
       this.shadersReady = false;
       this.slotATheme = -1;
       this.slotBTheme = -1;
+      this.fbos = {};
+      this.width = 0;
+      this.height = 0;
     }, false);
 
     this.canvas.addEventListener('webglcontextrestored', () => {
@@ -651,7 +654,7 @@ export class WebGL2Renderer {
       gl.bindTexture(gl.TEXTURE_2D, this.fbos.bloomUp1.tex);
       gl.uniform1i(uniforms.uBloomTex, 2);
 
-      gl.uniform1f(uniforms.uTime, params.time);
+      gl.uniform1f(uniforms.uTime, params.time % 1000.0);
       gl.uniform1f(uniforms.uOutdoorMix, outdoorMix);
       gl.uniform1f(uniforms.uBloomStrength, 0.44 + 0.14 * params.flare);
       gl.uniform1i(uniforms.uUseFloatHDR, hdrFlag);

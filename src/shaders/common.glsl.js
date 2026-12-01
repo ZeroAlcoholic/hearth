@@ -181,4 +181,13 @@ float fireFlicker(float t, float effFire) {
   float flick = f1 * 0.22 + f2 * 0.23 + f3 * 0.55;
   return mix(0.84, 1.15, flick) * (0.52 + 0.70 * effFire);
 }
+
+// Shared Lofoten Reinefjord dramatic granite peak heights (guaranteed 1:1 match between backdrop & aurora sky mask!)
+vec2 evalLofotenPeaks(float uvx, float mx) {
+  float valleyDip = 1.0 - 0.52 * exp(-pow((uvx - 0.50) * 3.0, 2.0));
+  float flankLift = 0.62 + 0.82 * smoothstep(0.10, 0.48, abs(uvx - 0.50));
+  float farPeak = 0.285 + (0.195 * ridgedFbm(vec2(mx * 1.15 + 0.75, 0.55)) + 0.032 * sin(mx * 1.55 + 0.4)) * valleyDip * (0.85 + 0.35 * flankLift);
+  float nearPeak = 0.264 + (0.178 * ridgedFbm(vec2(mx * 1.65 - 2.15, 1.92)) + 0.024 * cos(mx * 2.25)) * flankLift * (0.48 + 0.52 * smoothstep(0.06, 0.32, abs(uvx - 0.50)));
+  return vec2(farPeak, nearPeak);
+}
 `;

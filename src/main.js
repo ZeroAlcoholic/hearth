@@ -70,14 +70,62 @@ function enableTouchMode() {
 }
 
 let wakeLockSentinel = null;
+let wakeLockPending = false;
+let wakeLockRetryTimer = null;
+let lastWakeLockCheckMs = 0;
+let lastUserInputMs = performance.now();
+let userWantsFullscreen = false;
+let fsAutoRestorePending = false;
+
+function scheduleWakeLockRetry(delayMs = 1500) {
+  if (wakeLockRetryTimer || document.hidden) return;
+  wakeLockRetryTimer = setTimeout(() => {
+    wakeLockRetryTimer = null;
+    requestWakeLock();
+  }, delayMs);
+}
+
 function requestWakeLock() {
-  if (!navigator.wakeLock || wakeLockSentinel || document.hidden) return;
+  if (!navigator.wakeLock || wakeLockSentinel || wakeLockPending || document.hidden) return;
+  wakeLockPending = true;
   navigator.wakeLock.request('screen').then((sentinel) => {
+    wakeLockPending = false;
+    if (document.hidden) {
+      sentinel.release().catch(() => {});
+      return;
+    }
     wakeLockSentinel = sentinel;
     sentinel.addEventListener('release', () => {
-      wakeLockSentinel = null;
+      if (wakeLockSentinel === sentinel) wakeLockSentinel = null;
+      // Auto-reacquire if released while screen is still visible (prevents DPMS/screensaver kicking out fullscreen!)
+      if (!document.hidden) scheduleWakeLockRetry(1500);
     });
-  }).catch(() => {});
+  }).catch(() => {
+    wakeLockPending = false;
+  });
+}
+
+function isInFullscreen() {
+  return Boolean(document.fullscreenElement || document.webkitFullscreenElement || document.msFullscreenElement);
+}
+
+function enterFullscreen() {
+  const root = document.documentElement;
+  const req = root.requestFullscreen || root.webkitRequestFullscreen || root.msRequestFullscreen;
+  if (!req) return;
+  try {
+    const res = req === root.requestFullscreen
+      ? req.call(root, { navigationUI: 'hide' })
+      : req.call(root);
+    if (res && typeof res.catch === 'function') {
+      res.catch(() => {
+        // Fallback without options object for older embedded WebKit/IFP browsers
+        try { Promise.resolve(req.call(root)).catch(() => {}); } catch (_) {}
+      });
+    }
+  } catch (_) {
+    try { Promise.resolve(req.call(root)).catch(() => {}); } catch (__) {}
+  }
 }
 
 function markActive(pointerType) {
@@ -476,25 +524,60 @@ const iconFsEnter = document.getElementById('icon-fs-enter');
 const iconFsExit = document.getElementById('icon-fs-exit');
 const btnFs = document.getElementById('btn-fs');
 function syncFullscreenIcon() {
-  const inFs = Boolean(document.fullscreenElement || document.webkitFullscreenElement);
+  const inFs = isInFullscreen();
   iconFsEnter.style.display = inFs ? 'none' : 'block';
   iconFsExit.style.display = inFs ? 'block' : 'none';
   btnFs.dataset.tip = inFs ? '離開全螢幕' : '全螢幕';
+  if (inFs) {
+    fsAutoRestorePending = false;
+    requestWakeLock();
+  } else if (userWantsFullscreen) {
+    // Unattended OS/IFP drop (>3s since last user input) -> seamlessly restore fullscreen on next touch!
+    // Deliberate user exit (Esc / top-edge swipe / button click within 3s) -> respect exit cleanly.
+    if ((performance.now() - lastUserInputMs) > 3000) {
+      fsAutoRestorePending = true;
+    } else {
+      userWantsFullscreen = false;
+      fsAutoRestorePending = false;
+    }
+  }
+  audio.checkHealth(true);
 }
 document.addEventListener('fullscreenchange', syncFullscreenIcon);
 document.addEventListener('webkitfullscreenchange', syncFullscreenIcon);
+
+// Capture-phase gesture hook: instantaneously revives suspended audio & restores involuntarily dropped fullscreen
+function onGlobalUserGesture(e) {
+  lastUserInputMs = performance.now();
+  if (audio.initialized && !audio.muted) {
+    audio.checkHealth(true);
+  }
+  if (fsAutoRestorePending && userWantsFullscreen && !isInFullscreen()) {
+    const t = e.target;
+    const isFsBtn = t && typeof t.closest === 'function' && Boolean(t.closest('#btn-fs'));
+    if (!isFsBtn) {
+      fsAutoRestorePending = false;
+      enterFullscreen();
+    }
+  }
+}
+window.addEventListener('pointerdown', onGlobalUserGesture, true);
+window.addEventListener('keydown', onGlobalUserGesture, true);
 
 btnFs.addEventListener('click', (e) => {
   e.currentTarget.blur();
   audio.ensureInit();
   markActive();
-  const root = document.documentElement;
-  const inFs = Boolean(document.fullscreenElement || document.webkitFullscreenElement);
+  lastUserInputMs = performance.now();
+  const inFs = isInFullscreen();
   if (!inFs) {
-    const req = root.requestFullscreen || root.webkitRequestFullscreen;
-    if (req) Promise.resolve(req.call(root)).catch(() => {});
+    userWantsFullscreen = true;
+    fsAutoRestorePending = false;
+    enterFullscreen();
   } else {
-    const exit = document.exitFullscreen || document.webkitExitFullscreen;
+    userWantsFullscreen = false;
+    fsAutoRestorePending = false;
+    const exit = document.exitFullscreen || document.webkitExitFullscreen || document.msExitFullscreen;
     if (exit) Promise.resolve(exit.call(document)).catch(() => {});
   }
 });
@@ -650,6 +733,12 @@ function frameLoop(now) {
     btnBellows.classList.toggle('active', state.bellowsPressure > 0.12);
     if (state.roast.tool !== 'none') syncRoastRing();
   }
+
+  // Gentle 30s Screen Wake Lock guard: keeps meeting-room screens awake & prevents screensaver fullscreen drops
+  if (!wakeLockSentinel && (now - lastWakeLockCheckMs) > 30000) {
+    lastWakeLockCheckMs = now;
+    requestWakeLock();
+  }
 }
 
 document.addEventListener('visibilitychange', () => {
@@ -657,6 +746,10 @@ document.addEventListener('visibilitychange', () => {
     if (rafId !== null) {
       cancelAnimationFrame(rafId);
       rafId = null;
+    }
+    if (wakeLockRetryTimer) {
+      clearTimeout(wakeLockRetryTimer);
+      wakeLockRetryTimer = null;
     }
     audio.suspend();
   } else {
@@ -668,8 +761,19 @@ document.addEventListener('visibilitychange', () => {
   }
 });
 
+window.addEventListener('focus', () => {
+  requestWakeLock();
+  if (audio.initialized && !audio.muted) audio.checkHealth(true);
+});
+
+window.addEventListener('pageshow', () => {
+  requestWakeLock();
+  if (audio.initialized && !audio.muted) audio.checkHealth(true);
+});
+
 buildFuelGroup();
 hideDockImmediate();
+requestWakeLock();
 rafId = requestAnimationFrame(frameLoop);
 
 // Diagnostic inspection hook
@@ -678,9 +782,11 @@ window.__LIVE_BACKDROP__ = {
   particles,
   renderer,
   interactions,
+  audio,
   getFpsTarget: () => currentTargetFps,
   getQualityTier: () => qualityTier,
   isLowQuality: () => qualityTier > 0,
+  isFullscreenRestorePending: () => fsAutoRestorePending,
   setThemeImmediate: (idx) => {
     state.setThemeImmediate(idx);
     syncThemeUI();

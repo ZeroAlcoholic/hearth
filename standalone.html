@@ -655,6 +655,15 @@ float fireFlicker(float t, float effFire) {
   float flick = f1 * 0.22 + f2 * 0.23 + f3 * 0.55;
   return mix(0.84, 1.15, flick) * (0.52 + 0.70 * effFire);
 }
+
+// Shared Lofoten Reinefjord dramatic granite peak heights (guaranteed 1:1 match between backdrop & aurora sky mask!)
+vec2 evalLofotenPeaks(float uvx, float mx) {
+  float valleyDip = 1.0 - 0.52 * exp(-pow((uvx - 0.50) * 3.0, 2.0));
+  float flankLift = 0.62 + 0.82 * smoothstep(0.10, 0.48, abs(uvx - 0.50));
+  float farPeak = 0.285 + (0.195 * ridgedFbm(vec2(mx * 1.15 + 0.75, 0.55)) + 0.032 * sin(mx * 1.55 + 0.4)) * valleyDip * (0.85 + 0.35 * flankLift);
+  float nearPeak = 0.264 + (0.178 * ridgedFbm(vec2(mx * 1.65 - 2.15, 1.92)) + 0.024 * cos(mx * 2.25)) * flankLift * (0.48 + 0.52 * smoothstep(0.06, 0.32, abs(uvx - 0.50)));
+  return vec2(farPeak, nearPeak);
+}
 `;
 
 return { FULLSCREEN_VERT, COMMON_GLSL };
@@ -876,39 +885,31 @@ float blendWoodpile(
 }
 
 // =========================================================================
-// THEME 0: Alpine Stone & Brick Hearth (35mm Pulled-Back Medium-Wide, Baked PBR)
+// THEME 0: Alpine Stone & Brick Hearth (35mm Pulled-Back Medium-Wide, Full-Width 1024px PBR Brick)
 // =========================================================================
 void bakeAlpineFireplace(vec2 uv, float aspect) {
   vec2 hp = vec2((uv.x - 0.50) * aspect, uv.y - 0.20);
 
-  // 1. Weathered Century-Old Alpine Brick Wall (matte soot-patinated masonry, zero plastic shine!)
-  vec2 brickUv = vec2(uv.x * aspect * 1.55, uv.y * 1.65);
+  // 1. Full-Width 1024x1024 Weathered Heritage Masonry Brick Wall (edge-to-edge brick — ZERO side wood slabs!)
+  // Protruding central chimney breast (|hp.x| < 0.58) with recessed architectural brick side alcoves for real room depth!
+  float alcoveMask = smoothstep(0.575, 0.595, abs(hp.x));
+  float brickScaleX = mix(1.06, 1.18, alcoveMask);
+  float brickScaleY = mix(1.12, 1.22, alcoveMask);
+  vec2 brickUv = vec2(uv.x * aspect * brickScaleX, uv.y * brickScaleY);
   vec4 bAlbR = texture(uBrickAlb, brickUv);
   vec4 bNorA = texture(uBrickNor, brickUv);
-  float upperPatina = 1.0 - 0.34 * smoothstep(0.58, 1.0, uv.y) - 0.24 * smoothstep(0.42, 0.78, abs(hp.x));
-  vec3 albedo = bAlbR.rgb * (0.50 + 0.50 * bNorA.a) * upperPatina;
-  vec2 normalXY = (bNorA.rg * 2.0 - 1.0) * 0.62;
+
+  // Architectural chimney-breast step shadow where the central masonry pier meets the recessed brick wall
+  float pierShadow = smoothstep(0.572, 0.586, abs(hp.x)) * invSmooth(0.592, 0.655, abs(hp.x));
+  float pierBevel  = invSmooth(0.562, 0.584, abs(hp.x)) * smoothstep(0.548, 0.572, abs(hp.x));
+  float upperPatina = 1.0 - 0.30 * smoothstep(0.60, 1.0, uv.y) - 0.16 * alcoveMask - 0.24 * smoothstep(0.68, 0.96, abs(hp.x));
+  vec3 albedo = bAlbR.rgb * (0.48 + 0.52 * bNorA.a) * upperPatina * (1.0 - 0.50 * pierShadow);
+  vec2 normalXY = (bNorA.rg * 2.0 - 1.0) * 0.72 + vec2(sign(hp.x) * 0.36 * pierBevel, 0.0);
   float rough = clamp(bAlbR.a, 0.82, 0.98);
-  float gloss = clamp((1.0 - rough) * 0.65, 0.02, 0.11);
-  float exposure = 0.62;
+  float gloss = clamp((1.0 - rough) * 0.62, 0.02, 0.11);
+  float exposure = mix(0.68, 0.44, alcoveMask) * (1.0 - 0.35 * pierShadow);
 
-  // Far left & right hand-hewn dark walnut Alpine timber framing columns
-  float beamEdge = smoothstep(0.74, 0.77, abs(hp.x));
-  if (beamEdge > 0.001) {
-    vec2 bmUv = vec2(uv.y * 1.4, hp.x * 3.2);
-    vec4 wAlb = texture(uWoodAlb, bmUv);
-    vec4 wNor = texture(uWoodNor, bmUv);
-    vec3 beamCol = wAlb.rgb * 0.72 * wNor.a;
-    float innerEdgeN = -sign(hp.x) * invSmooth(0.74, 0.80, abs(hp.x)) * 0.65;
-    vec2 wN = (wNor.rg * 2.0 - 1.0) * 0.45;
-    albedo = mix(albedo, beamCol, beamEdge);
-    normalXY = mix(normalXY, vec2(innerEdgeN + wN.x, wN.y), beamEdge);
-    rough = mix(rough, wAlb.a, beamEdge);
-    gloss = mix(gloss, 0.22, beamEdge);
-    exposure = mix(exposure, 0.48, beamEdge);
-  }
-
-  // 2. Hearth opening & Nero Marquina Dark Veined Marble Arch Surround
+  // 2. Hearth opening & Dressed Dark Alpine Stone / Honed Nero Marquina Arch Surround with Recessed Molding & Keystone
   float halfW = 0.295;
   float archCurve = 0.036 * cos(clamp(hp.x / halfW, -1.0, 1.0) * 1.5707);
   float archTop = 0.305 + archCurve;
@@ -919,34 +920,44 @@ void bakeAlpineFireplace(vec2 uv, float aspect) {
   float frameOuterX = invSmooth(0.402, 0.414, abs(hp.x));
   float frameOuterY = smoothstep(-0.022, -0.010, hp.y) * invSmooth(archTop + 0.068, archTop + 0.080, hp.y);
   float frameMask = clamp(frameOuterX * frameOuterY - hearthMask, 0.0, 1.0);
-  // Subtle architectural drop shadow where the protruding marble surround meets the charcoal brick wall
-  float marbleDropX = smoothstep(0.400, 0.410, abs(hp.x)) * invSmooth(0.414, 0.452, abs(hp.x));
+  // Crisp architectural drop shadow where the protruding dressed-stone surround meets the brick masonry
+  float marbleDropX = smoothstep(0.400, 0.410, abs(hp.x)) * invSmooth(0.414, 0.456, abs(hp.x));
   float marbleDropY = smoothstep(-0.020, 0.010, hp.y) * invSmooth(archTop + 0.072, archTop + 0.092, hp.y);
-  albedo *= (1.0 - 0.44 * marbleDropX * marbleDropY);
+  albedo *= (1.0 - 0.50 * marbleDropX * marbleDropY);
   if (frameMask > 0.001) {
-    vec2 mUv = hp * 1.35 + vec2(0.5, 0.22);
+    vec2 mUv = hp * 1.45 + vec2(0.5, 0.22);
     vec4 mbAlb = texture(uMarbleAlb, mUv);
     vec4 mbNor = texture(uMarbleNor, mUv);
 
-    // Subtle architectural chamfer along outer and inner surround molding
+    // Sculpted architectural double-step chamfer & recessed stone molding
     float innerRim = invSmooth(halfW, halfW + 0.026, abs(hp.x)) * invSmooth(archTop, archTop + 0.024, hp.y);
+    float midGrooveX = exp(-pow((abs(hp.x) - 0.352) * 180.0, 2.0)) * invSmooth(archTop + 0.028, archTop + 0.042, hp.y);
+    float midGrooveY = exp(-pow((hp.y - (archTop + 0.036)) * 180.0, 2.0)) * invSmooth(0.345, 0.360, abs(hp.x));
+    float groove = clamp(midGrooveX + midGrooveY, 0.0, 1.0);
     float outerRim = smoothstep(0.382, 0.406, abs(hp.x)) + smoothstep(archTop + 0.052, archTop + 0.074, hp.y);
     float archSoot = smoothstep(0.24, 0.36, hp.y) * invSmooth(0.0, 0.24, abs(hp.x));
 
-    vec3 mbCol = mbAlb.rgb * (0.72 + 0.28 * mbNor.a) * (1.0 - 0.32 * archSoot);
+    // Dressed stone block joints & subtle central keystone accent at crown of arch
+    float keystone = invSmooth(0.036, 0.044, abs(hp.x) - (hp.y - archTop) * 0.14) * smoothstep(archTop - 0.004, archTop + 0.004, hp.y);
+    float stoneJoint = exp(-pow((fract(hp.y * 6.5) - 0.5) * 90.0, 2.0)) * smoothstep(0.28, 0.31, abs(hp.x));
+
+    vec3 mbCol = mbAlb.rgb * (0.68 + 0.32 * mbNor.a) * (1.0 - 0.34 * archSoot);
+    mbCol *= (1.0 - 0.38 * groove - 0.26 * stoneJoint);
+    mbCol *= mix(1.0, 1.14, keystone);
     // Understated antique-bronze hairline inlay right along inner firebox lip
     float brassTrim = invSmooth(halfW, halfW + 0.0045, abs(hp.x)) * invSmooth(archTop, archTop + 0.0045, hp.y);
-    mbCol = mix(mbCol, vec3(0.11, 0.082, 0.042), brassTrim * 0.55);
+    mbCol = mix(mbCol, vec3(0.10, 0.074, 0.038), brassTrim * 0.55);
 
-    vec2 rimN = vec2(-sign(hp.x) * 0.38, -0.24) * innerRim
-              + vec2(sign(hp.x) * 0.18, 0.14) * clamp(outerRim, 0.0, 1.0)
-              + (mbNor.rg * 2.0 - 1.0) * 0.26;
+    vec2 rimN = vec2(-sign(hp.x) * 0.42, -0.26) * innerRim
+              + vec2(sign(hp.x) * 0.22, 0.16) * clamp(outerRim, 0.0, 1.0)
+              + vec2(0.0, 0.18) * keystone
+              + (mbNor.rg * 2.0 - 1.0) * 0.30;
 
     albedo = mix(albedo, mbCol, frameMask);
     normalXY = mix(normalXY, rimN, frameMask);
     rough = mix(rough, mix(mbAlb.a, 0.36, brassTrim), frameMask);
-    gloss = mix(gloss, clamp((1.0 - mbAlb.a) * 0.55, 0.12, 0.26), frameMask);
-    exposure = mix(exposure, mix(0.56, 0.72, innerRim), frameMask);
+    gloss = mix(gloss, clamp((1.0 - mbAlb.a) * 0.52, 0.12, 0.26), frameMask);
+    exposure = mix(exposure, mix(0.54, 0.72, innerRim), frameMask);
   }
 
   // 3. One-point perspective inner firebox (soot-weathered firebricks on angled sidewalls)
@@ -1154,30 +1165,42 @@ void bakeLofotenAurora(vec2 uv, float aspect) {
     albedo += evalRealConstellations(uv, aspect, skyFade * 0.78, 1.0);
   }
 
-  // 2. Iconic Lofoten dramatic jagged granite snow peaks (framing central fjord valley)
-  float valleyDip = 1.0 - 0.38 * exp(-pow((uv.x - 0.48) * 3.1, 2.0));
-  float farPeak = 0.280 + (0.145 * ridgedFbm(vec2(mx * 1.25 + 0.8, 0.5)) + 0.024 * sin(mx * 1.7)) * valleyDip;
-  float nearPeak = 0.258 + (0.135 * ridgedFbm(vec2(mx * 1.85 - 2.3, 1.9)) + 0.020 * cos(mx * 2.5)) * (0.72 + 0.45 * abs(uv.x - 0.48));
+  // 2. Majestic Lofoten / Reinefjord Dramatic Jagged Granite Snow Peaks (soaring flanking spires + central aurora valley!)
+  vec2 peaks = evalLofotenPeaks(uv.x, mx);
+  float farPeak = peaks.x;
+  float nearPeak = peaks.y;
 
-  // Far snow mountains with Arctic atmospheric aerial haze
-  float farMask = invSmooth(farPeak - 0.0025, farPeak + 0.0025, uv.y);
+  // Far soaring glacial range with deep Nordic atmospheric aerial depth
+  float farMask = invSmooth(farPeak - 0.0022, farPeak + 0.0022, uv.y);
   if (farMask > 0.001) {
-    float farSnow = smoothstep(farPeak - 0.065, farPeak - 0.005, uv.y)
-                  * smoothstep(0.32, 0.68, fbm3(vec2(mx * 16.0, uv.y * 22.0)));
-    vec3 farCol = mix(vec3(0.018, 0.044, 0.078), vec3(0.095, 0.205, 0.275), farSnow);
+    float farRel = clamp((farPeak - uv.y) / 0.18, 0.0, 1.0);
+    float facetF = fbm3(vec2(mx * 14.0 + 1.2, uv.y * 22.0)) - fbm3(vec2(mx * 14.0 + 1.55, uv.y * 22.0));
+    float farSnow = smoothstep(farPeak - 0.105, farPeak - 0.006, uv.y)
+                  * smoothstep(0.28, 0.68, fbm3(vec2(mx * 15.0, uv.y * 24.0)) + facetF * 0.55);
+    vec3 farRock = vec3(0.015, 0.036, 0.068) * (0.85 + 0.35 * smoothstep(-0.18, 0.18, facetF));
+    vec3 farGlacier = vec3(0.095, 0.205, 0.285);
+    vec3 farCol = mix(farRock, farGlacier, farSnow);
+    // Subtle turquoise aurora grazing rim along high alpine crests
+    farCol += vec3(0.030, 0.165, 0.175) * smoothstep(farPeak - 0.018, farPeak, uv.y) * 0.42;
+    // Soft glacial valley haze separating far massif from near peaks
+    farCol = mix(farCol, vec3(0.028, 0.065, 0.106), smoothstep(0.25, 0.95, farRel) * 0.42);
     albedo = mix(albedo, farCol, farMask);
   }
 
-  // Near jagged Lofoten granite peaks + delicate Nordic shoreline mist for aerial depth
-  float nearMask = invSmooth(nearPeak - 0.0025, nearPeak + 0.0025, uv.y);
+  // Near jagged Lofoten granite cliffs, steep snow couloirs & fjord waterline mist
+  float nearMask = invSmooth(nearPeak - 0.0022, nearPeak + 0.0022, uv.y);
   if (nearMask > 0.001) {
-    float ridgeRim = smoothstep(nearPeak - 0.032, nearPeak, uv.y);
-    float chute = smoothstep(0.38, 0.74, fbm3(vec2(mx * 24.0, uv.y * 30.0)));
-    vec3 nearCol = mix(vec3(0.010, 0.022, 0.042), vec3(0.085, 0.195, 0.255), chute * (0.45 + 0.95 * ridgeRim));
-    nearCol += vec3(0.035, 0.18, 0.19) * ridgeRim * 0.42;
-    // Soft glacial mist hugging base of distant mountains right above fjord waterline
-    float baseMist = invSmooth(0.270, 0.325, uv.y) * (0.55 + 0.45 * fbm3(vec2(mx * 4.5, uv.y * 12.0)));
-    nearCol = mix(nearCol, vec3(0.055, 0.115, 0.165), baseMist * 0.45);
+    float ridgeRim = smoothstep(nearPeak - 0.030, nearPeak, uv.y);
+    float cliffGrad = fbm3(vec2(mx * 20.0, uv.y * 26.0)) - fbm3(vec2(mx * 20.0 + 0.28, uv.y * 26.0));
+    float chute = smoothstep(0.36, 0.72, fbm3(vec2(mx * 22.0, uv.y * 32.0)) + cliffGrad * 0.75);
+    float rockCrag = fbm3(vec2(mx * 42.0, uv.y * 54.0));
+    vec3 darkGranite = mix(vec3(0.007, 0.016, 0.032), vec3(0.022, 0.044, 0.072), rockCrag) * (0.78 + 0.44 * smoothstep(-0.2, 0.2, cliffGrad));
+    vec3 alpineSnow = vec3(0.088, 0.198, 0.262) * (0.82 + 0.32 * smoothstep(-0.18, 0.18, cliffGrad));
+    vec3 nearCol = mix(darkGranite, alpineSnow, chute * (0.38 + 0.92 * ridgeRim));
+    nearCol += vec3(0.032, 0.185, 0.185) * ridgeRim * 0.48;
+    // Delicate Nordic fjord mist hovering right above the distant shoreline
+    float baseMist = invSmooth(0.272, 0.335, uv.y) * (0.52 + 0.48 * fbm3(vec2(mx * 4.2, uv.y * 11.0)));
+    nearCol = mix(nearCol, vec3(0.048, 0.108, 0.156), baseMist * 0.42);
     albedo = mix(albedo, nearCol, nearMask);
   }
 
@@ -1195,8 +1218,21 @@ void bakeLofotenAurora(vec2 uv, float aspect) {
     exposure = mix(exposure, 0.08, lakeMask);
   }
 
+  // 3b. Distant Mist-Veiled Boreal Conifer Treeline along the Far Fjord Shoreline (scale & landscape depth!)
+  if (uv.y > lakeTop - 0.004 && uv.y < lakeTop + 0.052) {
+    float farBayGap = smoothstep(0.06, 0.20, abs(uv.x - 0.50));
+    float farForest = (0.006 + 0.024 * fbm3(vec2(mx * 18.0 + 3.1, 1.2))
+                    + 0.014 * pow(0.5 + 0.5 * sin(mx * 88.0 + fbm3(vec2(mx * 14.0, 2.5)) * 7.0), 2.4)) * farBayGap;
+    float ffMask = invSmooth(lakeTop + farForest - 0.002, lakeTop + farForest + 0.002, uv.y)
+                 * smoothstep(lakeTop - 0.002, lakeTop + 0.002, uv.y) * smoothstep(0.003, 0.008, farForest);
+    if (ffMask > 0.001) {
+      vec3 farPine = mix(vec3(0.008, 0.022, 0.038), vec3(0.038, 0.082, 0.118), 0.32);
+      albedo = mix(albedo, farPine, ffMask * 0.92);
+      gloss = mix(gloss, 0.04, ffMask);
+    }
+  }
+
   // 4. Distant Norwegian Red Rorbuer fishing cabins on far shoreline (scale anchor!)
-  // Two tiny cabins near uv.x = 0.745 and 0.772 right along lakeTop
   for (int c = 0; c < 2; c++) {
     vec2 cabPos = c == 0 ? vec2(0.742, lakeTop + 0.004) : vec2(0.768, lakeTop + 0.002);
     vec2 cp = vec2((uv.x - cabPos.x) * aspect, uv.y - cabPos.y);
@@ -1214,42 +1250,90 @@ void bakeLofotenAurora(vec2 uv, float aspect) {
     }
   }
 
-  // 5. Photorealistic Multi-Layer Boreal Conifer Treeline Silhouette (replaces geometric triangle sprites!)
-  float shoreSide = smoothstep(0.16, 0.38, abs(uv.x - 0.52));
-  if (shoreSide > 0.01 && uv.y > shoreH - 0.012 && uv.y < shoreH + 0.16) {
-    // Two organic depth-layered irregular boreal forest ridges (distant misty ridge + near gnarled spruce treeline)
-    for (int layer = 0; layer < 2; layer++) {
-      float fl = float(layer);
-      float freq = layer == 0 ? 11.5 : 7.8;
-      float seedOff = layer == 0 ? 3.1 : 17.4;
-      // Continuous irregular jagged conifer canopy using ridged spire harmonics + multi-scale FBM
-      float macroCanopy = fbm3(vec2(mx * (2.6 + fl * 0.9) + seedOff, 1.4));
-      // Fine jagged boreal spruce spire tips tapering smoothly to zero into the open fjord bay
-      float spireFine = pow(0.5 + 0.5 * sin(mx * (46.0 + fl * 19.0) + fbm3(vec2(mx * 9.0 + seedOff, 2.2)) * 6.5), 2.1);
-      float spireMed  = pow(0.5 + 0.5 * sin(mx * (22.0 + fl * 7.0) + seedOff), 1.6);
-      float needleJit = (fbm3(vec2(mx * freq * 5.2 + seedOff, uv.y * 52.0)) - 0.5) * 0.014 * shoreSide;
-      float groveEnv = smoothstep(0.16, 0.72, macroCanopy);
-      float treeH = (0.012 + 0.078 * groveEnv * (0.34 + 0.38 * spireMed + 0.28 * spireFine)) * shoreSide * (layer == 0 ? 0.86 : 1.08);
-      float baseOff = layer == 0 ? 0.002 : -0.004;
-      float topY = shoreH + baseOff + treeH + needleJit;
-      float mask = invSmooth(topY - 0.003, topY + 0.003, uv.y) * smoothstep(shoreH + baseOff - 0.006, shoreH + baseOff + 0.004, uv.y) * smoothstep(0.004, 0.014, treeH);
-      if (mask > 0.001) {
-        float relH = clamp((uv.y - (shoreH + baseOff)) / max(treeH, 0.01), 0.0, 1.0);
-        float branchTex = fbm3(vec2(mx * 42.0 + seedOff, uv.y * 55.0));
-        // Subtle frost/snow dusted strictly on irregular upper bough clusters (never geometric stripes!)
-        float snowClump = smoothstep(0.56, 0.82, branchTex) * smoothstep(0.32, 0.95, relH);
-        vec3 deepPine = layer == 0 ? vec3(0.012, 0.028, 0.046) : vec3(0.005, 0.013, 0.022);
-        vec3 snowDust = layer == 0 ? vec3(0.062, 0.125, 0.175) : vec3(0.088, 0.172, 0.225);
-        vec3 col = mix(deepPine, snowDust, snowClump * (layer == 0 ? 0.42 : 0.58));
-        // Atmospheric shoreline mist separates back conifer stand from near foreground trees
-        if (layer == 0) {
-          col = mix(col, vec3(0.032, 0.070, 0.104), 0.34 * (1.0 - relH * 0.4));
+  // 5. Majestic Photorealistic Snow-Laden Nordic Spruce Forest Framing Left & Right Fjord Shores!
+  //    3 organic depth rows of ragged, asymmetric snow-draped boreal spruces (NOT geometric triangles, NOT low rocks!)
+  //    Keeps the central fjord bay & rorbuer cabins wide open while rising majestically up the flanks!
+  float treeZone = smoothstep(0.15, 0.34, abs(uv.x - 0.52));
+  if (treeZone > 0.01 && uv.y > shoreH - 0.015 && uv.y < shoreH + 0.34) {
+    for (int row = 0; row < 3; row++) {
+      float fRow = float(row);
+      float spacing = row == 0 ? 0.058 : (row == 1 ? 0.088 : 0.128);
+      float offset  = row == 0 ? 0.013 : (row == 1 ? 0.051 : 0.097);
+      float baseId  = floor((mx + offset) / spacing);
+      // Check neighbor cells [-1, 0, +1] so tall wide boughs overlap naturally without cell-edge clipping!
+      for (int nb = -1; nb <= 1; nb++) {
+        float id = baseId + float(nb);
+        float seed = hash21(vec2(id, fRow * 9.7 + 2.3));
+        float hRnd = hash21(vec2(id, 5.1 + fRow * 3.1));
+        float wRnd = hash21(vec2(id, 12.7 + fRow * 1.7));
+        float clump = smoothstep(0.18, 0.70, tNoise(vec2(id * 0.44 + fRow * 3.1, 2.4)));
+        if (clump < 0.14) continue;
+
+        float centerX = (id + 0.5 + (seed - 0.5) * 0.62) * spacing - offset;
+        float treeUvX = centerX / max(aspect, 0.5);
+        // Protect central fjord view & distant red cabins (x ≈ 0.74..0.78) from being blocked by tall foreground trees!
+        float localZone = smoothstep(0.15, 0.33, abs(treeUvX - 0.52));
+        float cabinClear = 1.0 - 0.62 * exp(-pow((treeUvX - 0.755) / 0.065, 2.0));
+        if (localZone < 0.08) continue;
+
+        float baseShift = (row == 0 ? 0.002 : (row == 1 ? -0.003 : -0.009)) + (seed - 0.5) * 0.005;
+        float h = (0.068 + 0.165 * hRnd * (0.45 + 0.55 * clump)) * localZone * cabinClear * (row == 0 ? 0.72 : (row == 1 ? 1.02 : 1.24));
+        float w = h * (0.28 + 0.12 * wRnd);
+        vec2 lp = vec2(mx - centerX, uv.y - (shoreH + baseShift));
+        if (lp.y < -0.008 || lp.y > h * 1.05 || abs(lp.x) > w * 1.25) continue;
+
+        float tH = clamp(lp.y / max(h, 0.01), 0.0, 1.0);
+        // Subtle natural trunk lean & slender dark bole peeking at bottom
+        float sway = (seed - 0.5) * 0.025 * tH * tH;
+        float dx = lp.x - sway;
+        float adx = abs(dx);
+        float sideSign = dx >= 0.0 ? 1.0 : -1.0;
+
+        // Organic ragged conifer crown: irregular drooping asymmetric boughs + FBM needle perforation (ZERO triangle look!)
+        float tierFreq = 5.5 + 3.5 * seed;
+        float droop = tH + adx / max(w, 0.01) * 0.18;
+        float boughWave = fract(droop * tierFreq + seed * 3.7 + sideSign * 0.17);
+        float boughJut = 0.64 + 0.50 * pow(1.0 - boughWave, 1.35);
+        float branchNoise = fbm3(vec2(lp.x * 54.0 + seed * 19.0, lp.y * 46.0 + fRow * 7.3));
+        float fineNeedle  = fbm3(vec2(lp.x * 115.0 - seed * 11.0, lp.y * 105.0));
+        float asymm = 0.78 + 0.44 * fbm3(vec2(sideSign * 1.7 + seed * 8.0, tH * 7.5));
+
+        float crownProfile = pow(max(1.0 - tH, 0.0), 0.78) * smoothstep(0.06, 0.20, tH);
+        float halfW = w * crownProfile * boughJut * asymm * (0.68 + 0.64 * branchNoise);
+        float edgeDist = adx - halfW + (fineNeedle - 0.5) * w * 0.24;
+        float foliageMask = invSmooth(-0.0032, 0.0028, edgeDist) * smoothstep(0.05, 0.14, tH) * invSmooth(0.96, 1.02, tH);
+
+        // Dark woody trunk supporting the lower boughs
+        float trunkW = w * 0.095 * (1.0 - tH * 0.72);
+        float trunkMask = invSmooth(trunkW - 0.0018, trunkW + 0.0018, adx) * smoothstep(-0.004, 0.004, lp.y) * invSmooth(0.22, 0.34, tH);
+        float treeMask = clamp(max(foliageMask, trunkMask), 0.0, 1.0);
+
+        if (treeMask > 0.005) {
+          // Irregular wind-drifted snow clumps resting on upper surfaces of drooping boughs!
+          float boughTop = smoothstep(0.32, 0.78, boughWave) * smoothstep(0.18, 0.92, tH);
+          float snowClump = boughTop * smoothstep(0.38, 0.74, branchNoise * 0.65 + fineNeedle * 0.35) * foliageMask;
+
+          vec3 pineCore = row == 0 ? vec3(0.011, 0.028, 0.044) : (row == 1 ? vec3(0.006, 0.016, 0.025) : vec3(0.004, 0.011, 0.017));
+          vec3 pineRim  = vec3(0.016, 0.044, 0.054);
+          vec3 snowCol  = row == 0 ? vec3(0.065, 0.142, 0.195) : (row == 1 ? vec3(0.088, 0.188, 0.248) : vec3(0.105, 0.215, 0.278));
+          vec3 col = mix(pineCore, pineRim, smoothstep(0.45, 0.85, fineNeedle) * 0.55);
+          col = mix(col, snowCol, snowClump * (0.62 + 0.14 * fRow));
+          // Dark bark on lower exposed trunk
+          if (trunkMask > foliageMask) {
+            col = vec3(0.012, 0.010, 0.012);
+          }
+          // Atmospheric shoreline mist separates back spruce grove from tall foreground silhouettes
+          if (row == 0) {
+            col = mix(col, vec3(0.032, 0.072, 0.108), 0.30 * (1.0 - tH * 0.35));
+          }
+          // Inner trees facing the campfire receive subtle warm orange bounce on their fire-facing needles!
+          float fireSide = invSmooth(0.14, 0.45, abs(treeUvX - 0.52));
+          albedo = mix(albedo, col, treeMask * 0.96);
+          normalXY = mix(normalXY, vec2(sideSign * 0.38 + (branchNoise - 0.5) * 0.25, 0.36), treeMask);
+          rough = mix(rough, 0.90, treeMask);
+          gloss = mix(gloss, 0.05, treeMask);
+          exposure = mix(exposure, (row == 0 ? 0.10 : (row == 1 ? 0.22 : 0.34)) * (0.45 + 0.55 * fireSide), treeMask);
         }
-        albedo = mix(albedo, col, mask * 0.95);
-        normalXY = mix(normalXY, vec2((branchTex - 0.5) * 0.45, 0.35), mask);
-        rough = mix(rough, 0.92, mask);
-        gloss = mix(gloss, 0.04, mask);
-        exposure = mix(exposure, layer == 0 ? 0.10 : 0.24, mask);
       }
     }
   }
@@ -1403,26 +1487,31 @@ void bakeStarryBeach(vec2 uv, float aspect) {
       albedo = mix(earthshine, silverArc, crescent);
     }
 
-    // 2. Distant low atmospheric coastal headland silhouettes (organic rolling ridges, ZERO triangles/seams!)
-    // Far-left coastal headland tapering smoothly to zero into the open ocean horizon
-    float leftEnv = invSmooth(0.02, 0.34, uv.x);
-    if (leftEnv > 0.001 && uv.y < horizonY + 0.075) {
-      float capeH = (0.006 + 0.036 * fbm3(vec2(mx * 3.2 + 1.4, 0.6)) + 0.010 * fbm3(vec2(mx * 9.0, 2.2))) * leftEnv * leftEnv;
+    // 2. Sculpted Multi-Layer Distant Coastal Headlands & Sea Stacks (organic atmospheric silhouettes!)
+    // Far-left coastal headland & jagged sea-cliff tapering gracefully into the open horizon
+    float leftEnv = invSmooth(0.01, 0.36, uv.x);
+    if (leftEnv > 0.001 && uv.y < horizonY + 0.105) {
+      float capeRidge = 0.010 + 0.052 * ridgedFbm(vec2(mx * 2.4 + 1.4, 0.6)) + 0.018 * fbm3(vec2(mx * 7.5, 2.2));
+      float capeH = capeRidge * leftEnv * leftEnv;
       float capeTop = horizonY + capeH;
-      float capeM = invSmooth(capeTop - 0.0025, capeTop + 0.0025, uv.y) * smoothstep(horizonY - 0.002, horizonY + 0.002, uv.y) * smoothstep(0.002, 0.008, capeH);
+      float capeM = invSmooth(capeTop - 0.0022, capeTop + 0.0022, uv.y) * smoothstep(horizonY - 0.002, horizonY + 0.002, uv.y) * smoothstep(0.002, 0.008, capeH);
       if (capeM > 0.001) {
-        vec3 capeCol = mix(vec3(0.007, 0.013, 0.024), vec3(0.014, 0.026, 0.044), smoothstep(horizonY, capeTop, uv.y));
-        albedo = mix(albedo, capeCol, capeM * 0.92);
+        float cliffTex = fbm3(vec2(mx * 26.0, uv.y * 36.0));
+        vec3 capeCol = mix(vec3(0.006, 0.012, 0.022), vec3(0.018, 0.032, 0.054), smoothstep(horizonY, capeTop, uv.y) * (0.65 + 0.35 * cliffTex));
+        // Soft coastal marine mist hugging base of the headland
+        capeCol = mix(capeCol, vec3(0.016, 0.034, 0.062), invSmooth(horizonY, horizonY + 0.026, uv.y) * 0.45);
+        albedo = mix(albedo, capeCol, capeM * 0.96);
       }
     }
-    // Ultra-distant faint far-right sea promontory for horizon balance
-    float rightEnv = smoothstep(0.76, 0.98, uv.x);
-    if (rightEnv > 0.001 && uv.y < horizonY + 0.045) {
-      float promH = (0.004 + 0.020 * fbm3(vec2(mx * 4.1 + 7.2, 1.3))) * rightEnv * rightEnv;
+    // Far-right distant rocky cape & low sea stack framing the eastern horizon
+    float rightEnv = smoothstep(0.72, 0.99, uv.x);
+    if (rightEnv > 0.001 && uv.y < horizonY + 0.075) {
+      float promH = (0.006 + 0.034 * ridgedFbm(vec2(mx * 3.1 + 7.2, 1.3)) + 0.010 * fbm3(vec2(mx * 8.5, 3.1))) * rightEnv * rightEnv;
       float promTop = horizonY + promH;
       float promM = invSmooth(promTop - 0.002, promTop + 0.002, uv.y) * smoothstep(horizonY - 0.002, horizonY + 0.002, uv.y) * smoothstep(0.0015, 0.006, promH);
       if (promM > 0.001) {
-        albedo = mix(albedo, vec3(0.011, 0.022, 0.039), promM * 0.85);
+        vec3 promCol = mix(vec3(0.008, 0.016, 0.030), vec3(0.017, 0.032, 0.056), smoothstep(horizonY, promTop, uv.y));
+        albedo = mix(albedo, promCol, promM * 0.90);
       }
     }
   }
@@ -1438,21 +1527,36 @@ void bakeStarryBeach(vec2 uv, float aspect) {
     exposure = mix(exposure, 0.08, seaMask);
   }
 
-  // 4. Foreground Dark Coastal Beach Sand & Wind-Rippled Dunes (y: 0.00 .. 0.245)
-  // Baked up to 0.245 so wet-sand mirror strip (wetY..swashY) always has real micro-sand texture underneath!
+  // 4. Foreground Dark Coastal Beach Sand, Wind-Rippled Micro-Dunes & Scattered Shore Pebbles (y: 0.00 .. 0.252)
   vec2 fireUv = vec2(0.53, 0.125);
-  float sandTop = 0.245;
+  float sandTop = 0.252;
   float sandMask = invSmooth(sandTop - 0.006, sandTop + 0.006, uv.y);
   if (sandMask > 0.001) {
-    vec2 duneCoord = vec2(mx * 7.8, uv.y * 30.0);
+    vec2 duneCoord = vec2(mx * 7.2, uv.y * 28.0);
     float hC = fbm3(duneCoord);
-    float hX = fbm3(duneCoord + vec2(0.06, 0.0));
-    float hY = fbm3(duneCoord + vec2(0.0, 0.06));
-    float grain = texture(uNoiseTex, vec2(mx * 5.5, uv.y * 8.5)).a;
-    vec2 sandNorm = vec2((hC - hX) * 2.1 + (grain - 0.5) * 0.18, 0.58 + (hC - hY) * 1.7);
+    float hX = fbm3(duneCoord + vec2(0.055, 0.0));
+    float hY = fbm3(duneCoord + vec2(0.0, 0.055));
+    // Subtle wind-swept coastal sand ripples + fine mineral sand grain
+    float windRip = sin(uv.y * 175.0 + hC * 8.5 + mx * 5.0) * 0.5 + 0.5;
+    float grain = texture(uNoiseTex, vec2(mx * 8.5, uv.y * 12.5)).a;
+    vec2 sandNorm = vec2((hC - hX) * 2.6 + (grain - 0.5) * 0.26, 0.56 + (hC - hY) * 2.1 + (windRip - 0.5) * 0.20);
 
-    // Rich dark nocturnal coastal basalt-taupe sand (catches warm firelight & cool moon sheen)
-    vec3 darkSand = mix(vec3(0.014, 0.016, 0.020), vec3(0.036, 0.033, 0.032), hC * 0.72 + grain * 0.28);
+    // Rich dark nocturnal coastal basalt-taupe sand with delicate mineral variation
+    vec3 darkSand = mix(vec3(0.013, 0.015, 0.019), vec3(0.037, 0.034, 0.032), hC * 0.62 + windRip * 0.16 + grain * 0.22);
+
+    // Sparse natural coastal pebbles nestled along the dry foreground sand (adds tactile scale!)
+    vec2 pebG = vec2(mx * 34.0, uv.y * 62.0);
+    vec2 pebId = floor(pebG);
+    vec2 pebF = fract(pebG) - 0.5;
+    vec2 pebRnd = hash22(pebId + 71.3);
+    if (pebRnd.x > 0.90 && uv.y < 0.155) {
+      vec2 pp = pebF - (pebRnd - 0.5) * 0.45;
+      float pr = 0.12 + 0.12 * pebRnd.y;
+      float pm = invSmooth(pr - 0.04, pr + 0.04, length(pp * vec2(0.75, 1.35)));
+      darkSand = mix(darkSand, vec3(0.016, 0.018, 0.022) * (0.7 + 0.8 * pebRnd.y), pm * 0.85);
+      sandNorm = mix(sandNorm, normalize(pp + vec2(0.001)) * 0.72, pm * 0.75);
+    }
+
     // Subtle dark ash & charcoal scorch ring right beneath the beach bonfire
     vec2 cf = vec2((uv.x - fireUv.x) * aspect, (uv.y - (fireUv.y - 0.006)) * 2.55);
     float scorch = invSmooth(0.14, 0.26, length(cf) + (fbm3(cf * 5.0) - 0.5) * 0.05);
@@ -1461,7 +1565,7 @@ void bakeStarryBeach(vec2 uv, float aspect) {
     albedo = mix(albedo, darkSand, sandMask);
     normalXY = mix(normalXY, sandNorm, sandMask);
     rough = mix(rough, 0.78, sandMask);
-    gloss = mix(gloss, 0.16 + grain * 0.10, sandMask);
+    gloss = mix(gloss, 0.15 + grain * 0.12, sandMask);
     exposure = mix(exposure, 0.96, sandMask);
   }
 
@@ -1599,7 +1703,7 @@ void main() {
 
     // Exponentially spaced altitude shell: denser sampling near crisp ~100km lower border, silky fade aloft!
     float alt = 0.90 + pow(hNorm, 1.28) * 1.38;
-    float pt = alt / max(rd.y + 0.085, 0.045);
+    float pt = alt / max(rd.y + 0.135, 0.085);
     vec2 xz = rd.xz * pt;
 
     // 3 gracefully weaving geomagnetic ribbons across the sky dome
@@ -1656,8 +1760,8 @@ void main() {
   vec3 totalRgb = accRgb * intensity;
   float totalAlpha = clamp(accA * 2.35, 0.0, 1.0);
 
-  // Soft horizon atmospheric extinction right behind the snow peaks
-  float horFade = smoothstep(0.22, 0.30, skyUv.y);
+  // Soft horizon atmospheric extinction right behind the snow peaks (zero lower-horizon dither stepping!)
+  float horFade = smoothstep(0.25, 0.36, skyUv.y);
   totalRgb *= horFade;
   totalAlpha *= horFade;
 
@@ -2106,18 +2210,20 @@ vec3 renderAuroraDynamic(vec2 uv, float aspect, float t, float effFire, float em
   float lakeTop = 0.278;
   float shoreH = 0.194 + 0.011 * sin(mx * 2.6 + 0.4) + 0.006 * tNoise(vec2(mx * 6.5, 2.1));
 
-  // Analytical mountain silhouette check with fast vertical band early-out (skips 8 noise taps on ~75% of screen!)
+  // Analytical mountain & spruce silhouette check:
+  // Sky pixels have baked exposure == 0.0, rough >= 0.99; mountains & towering foreground spruces cleanly occlude aurora!
   float isSky;
-  if (midUv.y > 0.50) {
+  if (midUv.y > 0.56) {
     isSky = 1.0;
-  } else if (midUv.y < 0.24) {
+  } else if (midUv.y < 0.25) {
     isSky = 0.0;
   } else {
-    float valleyDip = 1.0 - 0.38 * exp(-pow((midUv.x - 0.48) * 3.1, 2.0));
-    float farPeak = 0.280 + (0.145 * ridgedFbm(vec2(mx * 1.25 + 0.8, 0.5)) + 0.024 * sin(mx * 1.7)) * valleyDip;
-    float nearPeak = 0.258 + (0.135 * ridgedFbm(vec2(mx * 1.85 - 2.3, 1.9)) + 0.020 * cos(mx * 2.5)) * (0.72 + 0.45 * abs(midUv.x - 0.48));
-    float mtnTop = max(farPeak, nearPeak);
-    isSky = smoothstep(mtnTop - 0.003, mtnTop + 0.003, midUv.y);
+    vec2 peaks = evalLofotenPeaks(midUv.x, mx);
+    float mtnTop = max(peaks.x, peaks.y);
+    float aboveMtn = smoothstep(mtnTop - 0.0025, mtnTop + 0.0025, midUv.y);
+    // Tall spruce crowns extending above lake/mountain line carry baked exposure > 0.04 & rough < 0.95!
+    float notSpruce = smoothstep(0.92, 0.98, rough);
+    isSky = aboveMtn * notSpruce;
   }
 
   vec3 scene = albedo;
@@ -2256,14 +2362,22 @@ vec3 renderBeachDynamic(vec2 uv, float aspect, float t, float effFire, float emb
   vec3 albedo = albedoGloss.rgb;
 
   // -----------------------------------------------------------------------
-  // BAND 1 EARLY-OUT (y > horizonY + 0.004): Starry Sky & Milky Way ONLY!
+  // BAND 1 EARLY-OUT (y > horizonY + 0.004): Starry Sky & Subtle Distant Cape Lighthouse Pulse!
   // Skips 100% of ocean wave, foam, wet-sand, cobble & driftwood ALU on top ~56% of frame.
   // -----------------------------------------------------------------------
   if (midUv.y > horizonY + 0.004) {
     float starMask = smoothstep(0.16, 0.52, dot(albedo, vec3(0.333)));
     float notMoon = smoothstep(0.023, 0.032, length(vec2((midUv.x - moonX) * aspect, midUv.y - 0.80)));
     float twinkle = mix(1.0, 0.82 + 0.18 * sin(t * 2.5 + hash21(floor(midUv * 220.0)) * 47.0), starMask * notMoon);
-    return albedo * twinkle;
+    vec3 skyCol = albedo * twinkle;
+    // Ultra-delicate far-left coastal headland lighthouse warm beacon (slow 6.5s maritime pulse — scale anchor!)
+    if (midUv.x < 0.16 && midUv.y < horizonY + 0.08) {
+      vec2 lhP = vec2((midUv.x - 0.088) * aspect, midUv.y - (horizonY + 0.034));
+      float lhPulse = 0.22 + 0.78 * pow(0.5 + 0.5 * sin(t * 0.95), 7.0);
+      float lhDot = exp(-length(lhP) * 580.0) * 1.15 + exp(-length(lhP) * 145.0) * 0.09;
+      skyCol += vec3(1.25, 0.84, 0.42) * lhDot * lhPulse;
+    }
+    return skyCol;
   }
 
   float mx = midUv.x * aspect;
@@ -3114,12 +3228,13 @@ function buildNormalAOFromHeight(heightField, aoField, size, strength) {
 }
 
 /**
- * 1) Smoked Charcoal-Graphite Weathered Masonry Brick
- *    Neutral dark volcanic-slate bricks preserve brick texture while letting flame colors shine true!
+ * 1) High-Resolution 1024x1024 Heritage Aged Masonry Brick (edge-to-edge chimney wall!)
+ *    Crisp kiln-fired charcoal-umber & weathered slate brick courses with recessed sand mortar,
+ *    chipped hand-laid edges, fine mineral pitting, and sharp Sobel bump relief (zero plastic gloss).
  */
 function bakeCharcoalBrickMaterial(gl) {
-  const N = TEX_SIZE;
-  const cols = 4, rows = 8;
+  const N = 1024;
+  const cols = 6, rows = 14;
   const alb = new Uint8Array(N * N * 4);
   const hgt = new Float32Array(N * N);
   const ao  = new Float32Array(N * N);
@@ -3129,53 +3244,60 @@ function bakeCharcoalBrickMaterial(gl) {
     for (let x = 0; x < N; x++) {
       const u = x / N;
 
-      const warpX = (tileableFbm(u, v, 8, 3, 11) - 0.5) * 0.030;
-      const warpY = (tileableFbm(u, v, 8, 3, 29) - 0.5) * 0.020;
+      const warpX = (tileableFbm(u, v, 8, 3, 11) - 0.5) * 0.016;
+      const warpY = (tileableFbm(u, v, 8, 3, 29) - 0.5) * 0.011;
 
       const rowF = (v + warpY) * rows;
       const rowI = ((Math.floor(rowF) % rows) + rows) % rows;
-      const stagger = (rowI & 1) * 0.5 + (hash2(rowI, 3, 71) - 0.5) * 0.06;
+      const stagger = (rowI & 1) * 0.5 + (hash2(rowI, 3, 71) - 0.5) * 0.05;
       const colF = (u + warpX) * cols + stagger;
       const colI = ((Math.floor(colF) % cols) + cols) % cols;
 
       const fx = colF - Math.floor(colF);
       const fy = rowF - Math.floor(rowF);
 
-      const chip = (tileableFbm(u, v, 32, 2, 103) - 0.5) * 0.044;
-      const bx = smoothstep(0.034 + chip, 0.102 + chip, fx) * smoothstep(0.034 + chip, 0.102 + chip, 1 - fx);
-      const by = smoothstep(0.062 + chip, 0.160 + chip, fy) * smoothstep(0.062 + chip, 0.160 + chip, 1 - fy);
+      // Fine hand-laid irregular brick edge chipping & crisp recessed mortar joint
+      const chip = (tileableFbm(u, v, 64, 2, 103) - 0.5) * 0.030;
+      const bx = smoothstep(0.022 + chip, 0.064 + chip, fx) * smoothstep(0.022 + chip, 0.064 + chip, 1 - fx);
+      const by = smoothstep(0.044 + chip, 0.112 + chip, fy) * smoothstep(0.044 + chip, 0.112 + chip, 1 - fy);
       const brickMask = bx * by;
+
+      // Subtle inner bevel crown across each brick face
+      const edgeWear = smoothstep(0.0, 0.22, Math.min(fx, 1 - fx)) * smoothstep(0.0, 0.28, Math.min(fy, 1 - fy));
 
       const bSeed = hash2(colI, rowI, 199);
       const bTone = hash2(colI, rowI, 257);
-      const macro = tileableFbm(u, v, 8, 3, 307);
-      const micro = tileableFbm(u, v, 32, 3, 409);
-      const pits  = smoothstep(0.68, 0.90, tileableFbm(u, v, 64, 2, 503));
+      const bSoot = hash2(colI, rowI, 313);
+      const macro = tileableFbm(u, v, 12, 3, 307);
+      const micro = tileableFbm(u, v, 48, 3, 409);
+      const grain = tileableFbm(u, v, 128, 2, 541);
+      const pits  = smoothstep(0.70, 0.90, tileableFbm(u, v, 96, 2, 503));
 
-      // Neutral smoked charcoal / Pietra Grey basalt brick palette (achromatic -> zero flame color-eating!)
-      const baseLum = 0.056 + 0.068 * bSeed;
-      const warmCool = (bTone - 0.5) * 0.014; // Very subtle mineral variation
-      const shade = (0.72 + 0.44 * macro) * (0.86 + 0.24 * micro) * (1.0 - 0.28 * pits);
+      // Authentic European heritage masonry: rich smoked slate-charcoal blended with subtle aged kiln-terracotta/umber nuance
+      const baseLum = 0.042 + 0.064 * bSeed;
+      const kilnWarm = smoothstep(0.28, 0.85, bTone) * 0.024;
+      const sootCool = smoothstep(0.45, 0.95, bSoot) * 0.014;
+      const shade = (0.74 + 0.42 * macro) * (0.86 + 0.22 * micro) * (0.92 + 0.16 * grain) * (1.0 - 0.30 * pits) * (0.82 + 0.18 * edgeWear);
 
-      const rB = (baseLum + warmCool) * shade;
-      const gB = (baseLum + warmCool * 0.3) * shade;
-      const bB = (baseLum - warmCool * 0.6 + 0.004) * shade;
+      const rB = (baseLum + kilnWarm - sootCool * 0.6) * shade;
+      const gB = (baseLum + kilnWarm * 0.42 - sootCool * 0.3) * shade;
+      const bB = (baseLum - kilnWarm * 0.18 + sootCool * 0.4 + 0.004) * shade;
 
-      // Dark recessed graphite mortar
-      const mTex = 0.72 + 0.42 * micro;
-      const rM = 0.026 * mTex;
-      const gM = 0.026 * mTex;
-      const bM = 0.028 * mTex;
+      // Granular recessed dark lime-ash mortar
+      const mTex = 0.68 + 0.40 * micro + 0.20 * grain;
+      const rM = 0.020 * mTex;
+      const gM = 0.019 * mTex;
+      const bM = 0.020 * mTex;
 
       const r = rM + (rB - rM) * brickMask;
       const g = gM + (gB - gM) * brickMask;
       const b = bM + (bB - bM) * brickMask;
-      const rough = 0.96 - brickMask * (0.09 + 0.05 * macro) + pits * 0.05;
+      const rough = 0.96 - brickMask * (0.08 + 0.05 * macro) + pits * 0.05;
 
       const idx = y * N + x;
-      const tilt = (bSeed - 0.5) * 0.10;
-      hgt[idx] = brickMask * (0.58 + tilt + micro * 0.16 - pits * 0.20) + (1 - brickMask) * (0.16 + micro * 0.08);
-      ao[idx]  = 0.44 + 0.56 * smoothstep(0.0, 0.65, brickMask) * (1.0 - 0.22 * pits);
+      const tilt = (bSeed - 0.5) * 0.12;
+      hgt[idx] = brickMask * (0.64 + tilt + micro * 0.14 + grain * 0.08 - pits * 0.22) + (1 - brickMask) * (0.10 + grain * 0.08);
+      ao[idx]  = 0.34 + 0.66 * smoothstep(0.0, 0.62, brickMask) * (1.0 - 0.22 * pits);
 
       const o = idx * 4;
       alb[o]     = Math.round(clamp01(r) * 255);
@@ -3187,7 +3309,7 @@ function bakeCharcoalBrickMaterial(gl) {
 
   return {
     albedoRough: uploadMipmappedRGBA(gl, N, alb),
-    normalAO: uploadMipmappedRGBA(gl, N, buildNormalAOFromHeight(hgt, ao, N, 1.48))
+    normalAO: uploadMipmappedRGBA(gl, N, buildNormalAOFromHeight(hgt, ao, N, 1.85))
   };
 }
 
@@ -3499,6 +3621,9 @@ class WebGL2Renderer {
       this.shadersReady = false;
       this.slotATheme = -1;
       this.slotBTheme = -1;
+      this.fbos = {};
+      this.width = 0;
+      this.height = 0;
     }, false);
 
     this.canvas.addEventListener('webglcontextrestored', () => {
@@ -4016,7 +4141,7 @@ class WebGL2Renderer {
       gl.bindTexture(gl.TEXTURE_2D, this.fbos.bloomUp1.tex);
       gl.uniform1i(uniforms.uBloomTex, 2);
 
-      gl.uniform1f(uniforms.uTime, params.time);
+      gl.uniform1f(uniforms.uTime, params.time % 1000.0);
       gl.uniform1f(uniforms.uOutdoorMix, outdoorMix);
       gl.uniform1f(uniforms.uBloomStrength, 0.44 + 0.14 * params.flare);
       gl.uniform1i(uniforms.uUseFloatHDR, hdrFlag);
@@ -7645,7 +7770,12 @@ return { Overlay2D };
  */
 
 const { clamp, FIRE_MIN, FIRE_MAX } = __M.state;
-const MASTER_GAIN = 0.42; // Gentle, calm meeting-room ambient level (~-3.4dB softer than 0.62)
+const MASTER_GAIN = 0.35; // Ultra-soothing low meeting-room ambient level (~-1.6dB gentler than 0.42)
+const PARAM_UPDATE_INTERVAL = 0.065; // ~15Hz continuous AudioParam smoothing (matches 50-450ms TCs, prevents timeline bloat)
+const PARAM_PRUNE_INTERVAL = 12.0;   // Prune AudioParam automation queues every 12s for 24/7 O(1) memory stability
+const WATCHDOG_INTERVAL = 2.5;       // Periodic health check for HDMI/IFP audio sink suspension or clock stalls
+const CLOCK_STALL_SEC = 3.5;         // Seconds of frozen ctx.currentTime before self-healing kick/rebuild
+const MAX_ACTIVE_ONESHOTS = 22;      // Hard cap on concurrent crackle/Foley nodes to protect embedded audio threads
 
 function makeSoftClipCurve() {
   const n = 256;
@@ -7812,13 +7942,175 @@ class SoundscapeEngine {
     this.timberCooldown = 6.5;
     this.burstRemaining = 0;
     this.sapVentCooldown = 3.2;
+
+    // 24/7 long-run stability & HDMI/IFP audio self-healing state
+    this._loopSources = [];
+    this._activeOneShots = 0;
+    this._paramAccum = PARAM_UPDATE_INTERVAL; // Apply immediately on first update
+    this._pruneAccum = 0;
+    this._watchdogAccum = 0;
+    this._lastAudioTime = -1;
+    this._lastAudioWallMs = 0;
+    this._stallAccum = 0;
+    this._stallKickCount = 0;
+    this._clockHealthy = true;
+    this._lastResumeTryMs = 0;
+    this._recovering = false;
+    this._rebuildCount = 0;
+    this._deviceListenerBound = false;
+    this._resumeRetryTimer = null;
+  }
+
+  _safeFreq(freq) {
+    const nyq = Math.min(18000, ((this.ctx && this.ctx.sampleRate) || 48000) * 0.45);
+    return clamp(Number.isFinite(freq) ? freq : 440, 20, nyq);
+  }
+
+  _smoothParam(param, value, now, tc, minVal, maxVal, prune) {
+    if (!param || !Number.isFinite(value) || !Number.isFinite(now)) return;
+    const v = clamp(value, minVal, maxVal);
+    try {
+      if (prune) {
+        if (typeof param.cancelAndHoldAtTime === 'function') {
+          param.cancelAndHoldAtTime(now);
+        } else {
+          param.cancelScheduledValues(now);
+          param.setValueAtTime(clamp(Number.isFinite(param.value) ? param.value : v, minVal, maxVal), now);
+        }
+      }
+      param.setTargetAtTime(v, now, tc);
+    } catch (_) {}
+  }
+
+  _bindDeviceChangeOnce() {
+    if (this._deviceListenerBound) return;
+    this._deviceListenerBound = true;
+    try {
+      if (navigator.mediaDevices && typeof navigator.mediaDevices.addEventListener === 'function') {
+        navigator.mediaDevices.addEventListener('devicechange', () => {
+          if (!this.initialized || this.muted || document.hidden) return;
+          setTimeout(() => this.checkHealth(true), 350);
+        });
+      }
+    } catch (_) {}
+  }
+
+  _scheduleResumeRetry(delayMs = 500) {
+    if (this._resumeRetryTimer) return;
+    this._resumeRetryTimer = setTimeout(() => {
+      this._resumeRetryTimer = null;
+      this.checkHealth(true);
+    }, delayMs);
+  }
+
+  _teardown() {
+    if (this._resumeRetryTimer) {
+      clearTimeout(this._resumeRetryTimer);
+      this._resumeRetryTimer = null;
+    }
+    for (const src of this._loopSources) {
+      try { src.stop(); } catch (_) {}
+      try { src.disconnect(); } catch (_) {}
+    }
+    this._loopSources = [];
+    this._activeOneShots = 0;
+
+    const oldCtx = this.ctx;
+    this.ctx = null;
+    this.initialized = false;
+    this.brownBuffer = null;
+    this.pinkBuffer = null;
+    this.whiteBuffer = null;
+    this.masterGain = null;
+    this.compressor = null;
+    this.rumbleGain = null;
+    this.rumbleFilter = null;
+    this.fireBodyGain = null;
+    this.fireBodyFilter = null;
+    this.roarGain = null;
+    this.windBedGain = null;
+    this.windBedFilter = null;
+    this.windGustGain = null;
+    this.windFormant1 = null;
+    this.windFormant2 = null;
+    this.sizzleGain = null;
+    this.kettleGain = null;
+    this.bellowsGain = null;
+    this.bellowsFilter = null;
+    this.oceanSwellGain = null;
+    this.oceanSwellFilter = null;
+    this.oceanSurfGain = null;
+    this.oceanSurfFilter = null;
+    this.oceanSurfDelay = null;
+    this.oceanFoamGain = null;
+    this.oceanFoamFilter = null;
+    this.crackleBus = null;
+    this.reverbSendGain = null;
+
+    if (oldCtx) {
+      try { oldCtx.onstatechange = null; } catch (_) {}
+      if (oldCtx.state !== 'closed' && typeof oldCtx.close === 'function') {
+        oldCtx.close().catch(() => {});
+      }
+    }
+  }
+
+  _rebuildContext() {
+    if (this._recovering) return;
+    this._recovering = true;
+    try {
+      this._teardown();
+      this._rebuildCount++;
+      this._lastAudioTime = -1;
+      this._stallAccum = 0;
+      this._stallKickCount = 0;
+      this._clockHealthy = true;
+      this._paramAccum = PARAM_UPDATE_INTERVAL;
+      this._pruneAccum = 0;
+      this.ensureInit();
+    } finally {
+      this._recovering = false;
+    }
+  }
+
+  checkHealth(force = false) {
+    if (!this.initialized || this.muted || document.hidden) return;
+    if (!this.ctx || this.ctx.state === 'closed') {
+      this._rebuildContext();
+      return;
+    }
+    const nowMs = performance.now();
+    const state = this.ctx.state;
+    if (state === 'suspended' || state === 'interrupted') {
+      if (force || (nowMs - this._lastResumeTryMs) >= 2200) {
+        this._lastResumeTryMs = nowMs;
+        this.ctx.resume().catch(() => {});
+      }
+      return;
+    }
+    // Classic HDMI/IFP audio sink hang: state reports 'running' but ctx.currentTime is frozen
+    if (state === 'running' && this._stallAccum >= CLOCK_STALL_SEC) {
+      if (this._stallKickCount < 1) {
+        this._stallKickCount++;
+        this._stallAccum = 0;
+        const targetCtx = this.ctx;
+        targetCtx.suspend()
+          .then(() => {
+            if (this.ctx === targetCtx && !this.muted && !document.hidden) {
+              return targetCtx.resume();
+            }
+          })
+          .catch(() => {});
+      } else {
+        // Soft suspend/resume kick did not revive hardware clock -> full clean AudioContext rebuild!
+        this._rebuildContext();
+      }
+    }
   }
 
   ensureInit() {
     if (this.initialized) {
-      if (this.ctx && this.ctx.state === 'suspended' && !this.muted && !document.hidden) {
-        this.ctx.resume().catch(() => {});
-      }
+      this.checkHealth(true);
       return;
     }
     const AudioCtx = window.AudioContext || window.webkitAudioContext;
@@ -7826,6 +8118,26 @@ class SoundscapeEngine {
 
     const ctx = new AudioCtx();
     this.ctx = ctx;
+    this._loopSources = [];
+    this._lastAudioTime = ctx.currentTime;
+    this._lastAudioWallMs = performance.now();
+    this._stallAccum = 0;
+    this._stallKickCount = 0;
+    this._clockHealthy = true;
+    this._paramAccum = PARAM_UPDATE_INTERVAL;
+    this._pruneAccum = 0;
+    this._bindDeviceChangeOnce();
+
+    ctx.onstatechange = () => {
+      if (this.ctx !== ctx) return;
+      if (!this.muted && !document.hidden && (ctx.state === 'suspended' || ctx.state === 'interrupted')) {
+        this._scheduleResumeRetry(450);
+      } else if (ctx.state === 'running') {
+        // Reset wall timer on resume, but keep _stallKickCount until ctx.currentTime ACTUALLY advances!
+        this._lastAudioWallMs = performance.now();
+        this._stallAccum = 0;
+      }
+    };
 
     const sr = ctx.sampleRate;
 
@@ -8074,7 +8386,15 @@ class SoundscapeEngine {
     foamSrc.connect(this.oceanFoamFilter).connect(this.oceanFoamGain).connect(this.masterGain);
     foamSrc.start(0, 4.4);
 
+    this._loopSources = [
+      rumbleSrc, bodySrc, roarSrc, windBedSrc, windGustSrc,
+      sizSrc, ketSrc, belSrc, swSrc, surfSrc, foamSrc
+    ];
+
     this.initialized = true;
+    if (!this.muted && !document.hidden && ctx.state === 'suspended') {
+      ctx.resume().catch(() => {});
+    }
   }
 
   suspend() {
@@ -8084,9 +8404,8 @@ class SoundscapeEngine {
   }
 
   resume() {
-    if (this.ctx && this.ctx.state === 'suspended' && !this.muted) {
-      this.ctx.resume().catch(() => {});
-    }
+    if (!this.initialized || this.muted) return;
+    this.checkHealth(true);
   }
 
   setMuted(muted) {
@@ -8095,10 +8414,14 @@ class SoundscapeEngine {
       if (!muted) this.ensureInit();
       return;
     }
+    if (!this.ctx || this.ctx.state === 'closed') {
+      if (!muted) this._rebuildContext();
+      return;
+    }
     const now = this.ctx.currentTime;
-    this.masterGain.gain.setTargetAtTime(muted ? 0.0 : MASTER_GAIN, now, 0.08);
-    if (!muted && this.ctx.state === 'suspended') {
-      this.ctx.resume().catch(() => {});
+    this._smoothParam(this.masterGain.gain, muted ? 0.0 : MASTER_GAIN, now, 0.08, 0.0, 1.0, true);
+    if (!muted) {
+      this.checkHealth(true);
     }
   }
 
@@ -8106,11 +8429,26 @@ class SoundscapeEngine {
     return this.initialized && this.ctx && this.ctx.state === 'running' && !this.muted;
   }
 
+  _canSpawnOneShot() {
+    return this._canPlay() && this._clockHealthy && this._activeOneShots < MAX_ACTIVE_ONESHOTS;
+  }
+
+  _trackOneShot(node, cleanupFn) {
+    this._activeOneShots++;
+    let done = false;
+    node.onended = () => {
+      if (done) return;
+      done = true;
+      this._activeOneShots = Math.max(0, this._activeOneShots - 1);
+      try { cleanupFn(); } catch (_) {}
+    };
+  }
+
   /**
    * Tier 1: Delicate dry-bark / glowing-cinder micro-tick (1.2-2.6ms, very subtle texture)
    */
   playMicroCinder(strength = 0.5, pan = 0) {
-    if (!this._canPlay() || !this.whiteBuffer) return;
+    if (!this._canSpawnOneShot() || !this.whiteBuffer) return;
     const ctx = this.ctx;
     const now = ctx.currentTime;
 
@@ -8118,12 +8456,12 @@ class SoundscapeEngine {
     src.buffer = this.whiteBuffer;
     const filt = ctx.createBiquadFilter();
     filt.type = 'bandpass';
-    filt.frequency.value = 3600 + Math.random() * 3200;
+    filt.frequency.value = this._safeFreq(3600 + Math.random() * 3200);
     filt.Q.value = 4.2 + Math.random() * 3.0;
 
     const env = ctx.createGain();
     const dur = 0.0014 + Math.random() * 0.0018;
-    const peak = (0.045 + Math.random() * 0.055) * strength;
+    const peak = Math.max(0.0002, (0.045 + Math.random() * 0.055) * strength);
     env.gain.setValueAtTime(0.0001, now);
     env.gain.exponentialRampToValueAtTime(peak, now + 0.0004);
     env.gain.exponentialRampToValueAtTime(0.0001, now + dur);
@@ -8138,17 +8476,17 @@ class SoundscapeEngine {
     }
     src.connect(filt).connect(env).connect(target);
     src.start(now, Math.random() * 2.4, dur + 0.003);
-    src.onended = () => {
+    this._trackOneShot(src, () => {
       src.disconnect(); filt.disconnect(); env.disconnect();
       if (panner) panner.disconnect();
-    };
+    });
   }
 
   /**
    * Tier 2: Modal Dry Wood-Fiber Snap & Pop (Farnell physical impulse + woody cavity resonance)
    */
   playWoodPop(strength = 0.8, sharp = false, pan = 0, whenOffset = 0) {
-    if (!this._canPlay() || !this.whiteBuffer) return;
+    if (!this._canSpawnOneShot() || !this.whiteBuffer) return;
     const ctx = this.ctx;
     const now = ctx.currentTime + whenOffset;
 
@@ -8156,12 +8494,12 @@ class SoundscapeEngine {
     src.buffer = this.whiteBuffer;
     const filt = ctx.createBiquadFilter();
     filt.type = 'bandpass';
-    filt.frequency.value = (sharp ? 2900 : 1550) + Math.random() * 2100;
+    filt.frequency.value = this._safeFreq((sharp ? 2900 : 1550) + Math.random() * 2100);
     filt.Q.value = 3.2 + Math.random() * 3.0;
 
     const env = ctx.createGain();
     const dur = (sharp ? 0.0024 : 0.0044) + Math.random() * 0.0042;
-    const peak = (0.12 + Math.random() * 0.20) * strength;
+    const peak = Math.max(0.0002, (0.12 + Math.random() * 0.20) * strength);
     env.gain.setValueAtTime(0.0001, now);
     env.gain.exponentialRampToValueAtTime(peak, now + 0.0006);
     env.gain.exponentialRampToValueAtTime(0.0001, now + dur);
@@ -8179,12 +8517,12 @@ class SoundscapeEngine {
 
     src.connect(filt).connect(env).connect(targetNode);
     src.start(now, Math.random() * 2.2, dur + 0.004);
-    src.onended = () => {
+    this._trackOneShot(src, () => {
       src.disconnect();
       filt.disconnect();
       env.disconnect();
       if (panner && !hasWoodKnock) panner.disconnect();
-    };
+    });
 
     // Resonant timber cavity knock on deeper oak splits
     if (hasWoodKnock) {
@@ -8200,11 +8538,11 @@ class SoundscapeEngine {
       osc.connect(oEnv).connect(targetNode);
       osc.start(now);
       osc.stop(now + 0.020);
-      osc.onended = () => {
+      this._trackOneShot(osc, () => {
         osc.disconnect();
         oEnv.disconnect();
         if (panner) panner.disconnect();
-      };
+      });
     }
   }
 
@@ -8212,7 +8550,7 @@ class SoundscapeEngine {
    * Tier 3: Rare deep burning-log stress split & hollow settle knock
    */
   playTimberShift(strength = 0.7) {
-    if (!this._canPlay()) return;
+    if (!this._canSpawnOneShot()) return;
     const ctx = this.ctx;
     const now = ctx.currentTime;
     const pan = (Math.random() - 0.5) * 0.45;
@@ -8228,7 +8566,7 @@ class SoundscapeEngine {
     osc.connect(env).connect(this.crackleBus);
     osc.start(now);
     osc.stop(now + 0.052);
-    osc.onended = () => { osc.disconnect(); env.disconnect(); };
+    this._trackOneShot(osc, () => { osc.disconnect(); env.disconnect(); });
     // Followed immediately by 2 dry splitting fibers
     this.playWoodPop(0.65 * strength, true, pan, 0.012);
     this.playWoodPop(0.48 * strength, false, pan, 0.045);
@@ -8238,7 +8576,7 @@ class SoundscapeEngine {
    * Rare localized wood sap-pocket steam vent (90-210ms brief sweeping hiss, never continuous!)
    */
   playSapVent(strength = 0.65) {
-    if (!this._canPlay() || !this.whiteBuffer) return;
+    if (!this._canSpawnOneShot() || !this.whiteBuffer) return;
     const ctx = this.ctx;
     const now = ctx.currentTime;
     const dur = 0.09 + Math.random() * 0.13;
@@ -8247,9 +8585,9 @@ class SoundscapeEngine {
     src.buffer = this.whiteBuffer;
     const filt = ctx.createBiquadFilter();
     filt.type = 'bandpass';
-    const fStart = 2600 + Math.random() * 1600;
+    const fStart = this._safeFreq(2600 + Math.random() * 1600);
     filt.frequency.setValueAtTime(fStart, now);
-    filt.frequency.exponentialRampToValueAtTime(fStart * 0.58, now + dur);
+    filt.frequency.exponentialRampToValueAtTime(this._safeFreq(fStart * 0.58), now + dur);
     filt.Q.value = 5.2;
 
     const env = ctx.createGain();
@@ -8259,7 +8597,7 @@ class SoundscapeEngine {
 
     src.connect(filt).connect(env).connect(this.crackleBus);
     src.start(now, Math.random() * 2.2, dur + 0.01);
-    src.onended = () => { src.disconnect(); filt.disconnect(); env.disconnect(); };
+    this._trackOneShot(src, () => { src.disconnect(); filt.disconnect(); env.disconnect(); });
   }
 
   playWoodPickup() {
@@ -8558,9 +8896,39 @@ class SoundscapeEngine {
   }
 
   update(dt, state) {
+    if (!this.initialized || this.muted || document.hidden) return;
+    const stepDt = Math.min(Math.max(dt || 0, 0), 0.1);
+
+    // Periodic 24/7 health watchdog (runs even if AudioContext was suspended/interrupted by HDMI/IFP!)
+    this._watchdogAccum += stepDt;
+    if (this._watchdogAccum >= WATCHDOG_INTERVAL) {
+      this._watchdogAccum = 0;
+      this.checkHealth(false);
+    }
+
     if (!this._canPlay()) return;
     const now = this.ctx.currentTime;
-    const stepDt = Math.min(dt, 0.1);
+    const nowMs = performance.now();
+
+    // Detect frozen hardware audio clock (HDMI/USB/IFP audio sink hang) using real wall-clock time
+    if (now > this._lastAudioTime + 0.0005) {
+      this._lastAudioTime = now;
+      this._lastAudioWallMs = nowMs;
+      this._stallAccum = 0;
+      this._stallKickCount = 0;
+      this._clockHealthy = true;
+    } else {
+      if (!this._lastAudioWallMs) this._lastAudioWallMs = nowMs;
+      this._stallAccum = Math.max(0, (nowMs - this._lastAudioWallMs) * 0.001);
+      if (this._stallAccum >= 0.45) {
+        this._clockHealthy = false;
+      }
+      if (this._stallAccum >= CLOCK_STALL_SEC) {
+        this.checkHealth(true);
+        return;
+      }
+    }
+
     const effFire = state.fire + state.flare * 0.38;
     const fireNorm = clamp((effFire - FIRE_MIN) / (FIRE_MAX - FIRE_MIN), 0, 1.3);
     const fireplaceMix = state.getThemeWeight(0);
@@ -8606,78 +8974,95 @@ class SoundscapeEngine {
     const beachFireScale  = 0.16 + 0.42 * interactWarmup;
     const firePresence = (fireplaceMix * 1.0 + auroraMix * auroraFireScale + beachMix * beachFireScale) * this.breathEnv;
 
-    const rumbleLevel = (0.16 + fireNorm * 0.30) * firePresence * this.lapEnv;
-    this.rumbleGain.gain.setTargetAtTime(rumbleLevel, now, 0.05);
-    this.rumbleFilter.frequency.setTargetAtTime(64 + this.lapEnv * 46 + fireNorm * 22, now, 0.065);
+    // Throttle continuous AudioParam updates to ~15Hz & prune timelines every 12s -> O(1) memory over 24/7 runs!
+    this._paramAccum += stepDt;
+    this._pruneAccum += stepDt;
+    if (this._paramAccum >= PARAM_UPDATE_INTERVAL) {
+      this._paramAccum = 0;
+      const prune = this._pruneAccum >= PARAM_PRUNE_INTERVAL;
+      if (prune) this._pruneAccum = 0;
 
-    // Warm Pink-Noise burning wood & glowing-coal body (the authentic organic texture of wood fire!)
-    const bodyLevel = (0.045 + fireNorm * 0.068) * firePresence * (0.72 + 0.35 * this.lapEnv);
-    this.fireBodyGain.gain.setTargetAtTime(bodyLevel, now, 0.08);
-    this.fireBodyFilter.frequency.setTargetAtTime(520 + this.lapEnv * 260 + fireNorm * 190, now, 0.10);
+      const maxF = this._safeFreq(18000);
+      const rumbleLevel = (0.16 + fireNorm * 0.30) * firePresence * this.lapEnv;
+      this._smoothParam(this.rumbleGain.gain, rumbleLevel, now, 0.05, 0, 1.5, prune);
+      this._smoothParam(this.rumbleFilter.frequency, 64 + this.lapEnv * 46 + fireNorm * 22, now, 0.065, 25, maxF, prune);
 
-    // True Stereo Convolver room reflections strictly indoors (fades to 0 in both Aurora & Beach!)
-    this.reverbSendGain.gain.setTargetAtTime(fireplaceMix * 0.30, now, 0.22);
+      // Warm Pink-Noise burning wood & glowing-coal body (the authentic organic texture of wood fire!)
+      const bodyLevel = (0.045 + fireNorm * 0.068) * firePresence * (0.72 + 0.35 * this.lapEnv);
+      this._smoothParam(this.fireBodyGain.gain, bodyLevel, now, 0.08, 0, 1.0, prune);
+      this._smoothParam(this.fireBodyFilter.frequency, 520 + this.lapEnv * 260 + fireNorm * 190, now, 0.10, 120, maxF, prune);
 
-    // Convective draft whoosh swells on flares, bellows, AND when Arctic wind hits the campfire!
-    const windFireCoupling = auroraMix * Math.max(0, this.windEnv - 0.52) * 0.07;
-    const draftBoost = state.flare * 0.15 + Math.abs(state.windGust) * 0.07 + bp * 0.17 + windFireCoupling;
-    this.roarGain.gain.setTargetAtTime((0.010 + fireNorm * 0.028) * (fireplaceMix + auroraMix * 0.42 + beachMix * 0.20) + draftBoost, now, 0.09);
+      // True Stereo Convolver room reflections strictly indoors (fades to 0 in both Aurora & Beach!)
+      this._smoothParam(this.reverbSendGain.gain, fireplaceMix * 0.30, now, 0.22, 0, 1.0, prune);
 
-    // Continuous pressurized bellows nozzle air-jet (swells smoothly with bellowsPressure!)
-    if (this.bellowsGain && this.bellowsFilter) {
-      this.bellowsGain.gain.setTargetAtTime(bp * 0.25, now, 0.06);
-      this.bellowsFilter.frequency.setTargetAtTime(260 + bp * 620, now, 0.08);
-    }
+      // Convective draft whoosh swells on flares, bellows, AND when Arctic wind hits the campfire!
+      const windFireCoupling = auroraMix * Math.max(0, this.windEnv - 0.52) * 0.07;
+      const draftBoost = state.flare * 0.15 + Math.abs(state.windGust) * 0.07 + bp * 0.17 + windFireCoupling;
+      this._smoothParam(
+        this.roarGain.gain,
+        (0.010 + fireNorm * 0.028) * (fireplaceMix + auroraMix * 0.42 + beachMix * 0.20) + draftBoost,
+        now, 0.09, 0, 1.0, prune
+      );
 
-    // 3-tier wood crackles: full indoors, gentle companion in Aurora, delicate whisper behind surf on Beach!
-    const crackleSceneScale =
-      fireplaceMix * 1.0 +
-      auroraMix * (0.44 + 0.40 * interactWarmup) +
-      beachMix * (0.22 + 0.46 * interactWarmup);
-    this.crackleBus.gain.setTargetAtTime((0.54 + fireNorm * 0.42) * crackleSceneScale, now, 0.14);
-
-    // Aurora Primary Soundscape: Wide Stereo Arctic Snowfield Wind + Swelling Fjord Gusts (Theme 1 — wind leads!)
-    const bedLevel = auroraMix * (0.16 + this.windEnv * 0.20);
-    this.windBedGain.gain.setTargetAtTime(bedLevel, now, 0.24);
-    this.windBedFilter.frequency.setTargetAtTime(360 + this.windEnv * 540, now, 0.28);
-
-    const gustLevel = auroraMix * (0.09 + Math.pow(this.windEnv, 1.38) * 0.24);
-    this.windGustGain.gain.setTargetAtTime(gustLevel, now, 0.26);
-    this.windFormant1.frequency.setTargetAtTime(175 + this.windEnv * 155, now, 0.32);
-    this.windFormant2.frequency.setTargetAtTime(380 + this.windEnv * 290, now, 0.35);
-
-    // Starry Night Beach Primary Soundscape: 1:1 Synced Asymmetric 3-Layer Stereo Ocean Surf (Theme 2 — waves lead!)
-    if (this.oceanSwellGain && this.oceanSurfGain && this.oceanFoamGain) {
-      const oc = state.ocean;
-      const swE = clamp(oc.swellEnergy, 0, 1.25);
-      const crE = clamp(oc.crestEnergy, 0, 1.25);
-      const fmE = clamp(oc.foamEnergy, 0, 1.20);
-
-      // Layer 1: Far deep ocean sub-swell (40-155Hz Brown Noise)
-      this.oceanSwellGain.gain.setTargetAtTime(beachMix * (0.10 + swE * 0.24), now, 0.22);
-      this.oceanSwellFilter.frequency.setTargetAtTime(44 + swE * 96 + crE * 18, now, 0.22);
-
-      // Layer 2: Near breaking surf main body (180-1550Hz Pink Noise + 0.35-0.65s L/R shoreline sweep + crest Q!)
-      const surfEnv = 0.070 + swE * 0.095 + crE * 0.230 + fmE * 0.115;
-      this.oceanSurfGain.gain.setTargetAtTime(beachMix * surfEnv, now, 0.12);
-      this.oceanSurfFilter.frequency.setTargetAtTime(195 + swE * 280 + crE * 960 + fmE * 210, now, 0.14);
-      this.oceanSurfFilter.Q.setTargetAtTime(0.72 + crE * 1.05, now, 0.14);
-      if (this.oceanSurfDelay) {
-        const stereoDelay = clamp(0.46 + (oc.stereoSweep || 0) * 0.11, 0.34, 0.65);
-        this.oceanSurfDelay.delayTime.setTargetAtTime(stereoDelay, now, 0.45);
+      // Continuous pressurized bellows nozzle air-jet (swells smoothly with bellowsPressure!)
+      if (this.bellowsGain && this.bellowsFilter) {
+        this._smoothParam(this.bellowsGain.gain, bp * 0.25, now, 0.06, 0, 1.0, prune);
+        this._smoothParam(this.bellowsFilter.frequency, 260 + bp * 620, now, 0.08, 80, maxF, prune);
       }
 
-      // Layer 3: Receding fine sand bubble-lace foam hiss (1600-3400Hz tail)
-      this.oceanFoamGain.gain.setTargetAtTime(beachMix * (0.012 + fmE * 0.088 + crE * 0.030), now, 0.16);
-      this.oceanFoamFilter.frequency.setTargetAtTime(1750 + fmE * 1250 + crE * 420, now, 0.18);
+      // 3-tier wood crackles: full indoors, gentle companion in Aurora, delicate whisper behind surf on Beach!
+      const crackleSceneScale =
+        fireplaceMix * 1.0 +
+        auroraMix * (0.44 + 0.40 * interactWarmup) +
+        beachMix * (0.22 + 0.46 * interactWarmup);
+      this._smoothParam(this.crackleBus.gain, (0.54 + fireNorm * 0.42) * crackleSceneScale, now, 0.14, 0, 1.5, prune);
+
+      // Aurora Primary Soundscape: Soft Wide Stereo Arctic Breeze + Gentle Fjord Gusts (Theme 1 — wind leads, softened!)
+      const bedLevel = auroraMix * (0.125 + this.windEnv * 0.155);
+      this._smoothParam(this.windBedGain.gain, bedLevel, now, 0.24, 0, 1.0, prune);
+      this._smoothParam(this.windBedFilter.frequency, 340 + this.windEnv * 480, now, 0.28, 120, maxF, prune);
+
+      const gustLevel = auroraMix * (0.068 + Math.pow(Math.max(0, this.windEnv), 1.42) * 0.185);
+      this._smoothParam(this.windGustGain.gain, gustLevel, now, 0.26, 0, 1.0, prune);
+      this._smoothParam(this.windFormant1.frequency, 170 + this.windEnv * 145, now, 0.32, 80, maxF, prune);
+      this._smoothParam(this.windFormant2.frequency, 365 + this.windEnv * 260, now, 0.35, 120, maxF, prune);
+
+      // Starry Night Beach Primary Soundscape: 1:1 Synced Asymmetric 3-Layer Stereo Ocean Surf (Theme 2 — waves lead!)
+      if (this.oceanSwellGain && this.oceanSurfGain && this.oceanFoamGain) {
+        const oc = state.ocean;
+        const swE = clamp(oc.swellEnergy, 0, 1.25);
+        const crE = clamp(oc.crestEnergy, 0, 1.25);
+        const fmE = clamp(oc.foamEnergy, 0, 1.20);
+
+        // Layer 1: Far deep ocean sub-swell (40-155Hz Brown Noise)
+        this._smoothParam(this.oceanSwellGain.gain, beachMix * (0.10 + swE * 0.24), now, 0.22, 0, 1.0, prune);
+        this._smoothParam(this.oceanSwellFilter.frequency, 44 + swE * 96 + crE * 18, now, 0.22, 30, maxF, prune);
+
+        // Layer 2: Near breaking surf main body (180-1550Hz Pink Noise + 0.35-0.65s L/R shoreline sweep + crest Q!)
+        const surfEnv = 0.070 + swE * 0.095 + crE * 0.230 + fmE * 0.115;
+        this._smoothParam(this.oceanSurfGain.gain, beachMix * surfEnv, now, 0.12, 0, 1.0, prune);
+        this._smoothParam(this.oceanSurfFilter.frequency, 195 + swE * 280 + crE * 960 + fmE * 210, now, 0.14, 100, maxF, prune);
+        this._smoothParam(this.oceanSurfFilter.Q, 0.72 + crE * 1.05, now, 0.14, 0.3, 6.0, prune);
+        if (this.oceanSurfDelay) {
+          const stereoDelay = clamp(0.46 + (oc.stereoSweep || 0) * 0.11, 0.34, 0.65);
+          this._smoothParam(this.oceanSurfDelay.delayTime, stereoDelay, now, 0.45, 0.05, 0.95, prune);
+        }
+
+        // Layer 3: Receding fine sand bubble-lace foam hiss (1600-3400Hz tail)
+        this._smoothParam(this.oceanFoamGain.gain, beachMix * (0.012 + fmE * 0.088 + crE * 0.030), now, 0.16, 0, 1.0, prune);
+        this._smoothParam(this.oceanFoamFilter.frequency, 1750 + fmE * 1250 + crE * 420, now, 0.18, 400, maxF, prune);
+      }
+
+      // Roasting sizzle strictly when steak/marshmallow is near heat
+      const sizMult = state.roast.tool === 'steak' ? 0.105 : 0.042;
+      this._smoothParam(this.sizzleGain.gain, state.roast.sizzle * sizMult, now, 0.10, 0, 0.5, prune);
+
+      // Kettle gentle simmer (Indoor Hearth only)
+      this._smoothParam(this.kettleGain.gain, state.kettleSimmering ? 0.032 : 0.0, now, 0.35, 0, 0.2, prune);
     }
 
-    // Roasting sizzle strictly when steak/marshmallow is near heat
-    const sizMult = state.roast.tool === 'steak' ? 0.105 : 0.042;
-    this.sizzleGain.gain.setTargetAtTime(state.roast.sizzle * sizMult, now, 0.10);
-
-    // Kettle gentle simmer (Indoor Hearth only)
-    this.kettleGain.gain.setTargetAtTime(state.kettleSimmering ? 0.032 : 0.0, now, 0.35);
+    // Halt one-shot spawning whenever audio hardware clock isn't advancing (prevents node pileup on stall!)
+    if (!this._clockHealthy) return;
 
     // Scale crackle arrival density gently when fire is in supporting/background role (Aurora/Beach idle)
     const crackleRate = fireplaceMix * 1.0 + auroraMix * (0.68 + 0.32 * interactWarmup) + beachMix * (0.44 + 0.50 * interactWarmup);
@@ -8798,14 +9183,62 @@ function enableTouchMode() {
 }
 
 let wakeLockSentinel = null;
+let wakeLockPending = false;
+let wakeLockRetryTimer = null;
+let lastWakeLockCheckMs = 0;
+let lastUserInputMs = performance.now();
+let userWantsFullscreen = false;
+let fsAutoRestorePending = false;
+
+function scheduleWakeLockRetry(delayMs = 1500) {
+  if (wakeLockRetryTimer || document.hidden) return;
+  wakeLockRetryTimer = setTimeout(() => {
+    wakeLockRetryTimer = null;
+    requestWakeLock();
+  }, delayMs);
+}
+
 function requestWakeLock() {
-  if (!navigator.wakeLock || wakeLockSentinel || document.hidden) return;
+  if (!navigator.wakeLock || wakeLockSentinel || wakeLockPending || document.hidden) return;
+  wakeLockPending = true;
   navigator.wakeLock.request('screen').then((sentinel) => {
+    wakeLockPending = false;
+    if (document.hidden) {
+      sentinel.release().catch(() => {});
+      return;
+    }
     wakeLockSentinel = sentinel;
     sentinel.addEventListener('release', () => {
-      wakeLockSentinel = null;
+      if (wakeLockSentinel === sentinel) wakeLockSentinel = null;
+      // Auto-reacquire if released while screen is still visible (prevents DPMS/screensaver kicking out fullscreen!)
+      if (!document.hidden) scheduleWakeLockRetry(1500);
     });
-  }).catch(() => {});
+  }).catch(() => {
+    wakeLockPending = false;
+  });
+}
+
+function isInFullscreen() {
+  return Boolean(document.fullscreenElement || document.webkitFullscreenElement || document.msFullscreenElement);
+}
+
+function enterFullscreen() {
+  const root = document.documentElement;
+  const req = root.requestFullscreen || root.webkitRequestFullscreen || root.msRequestFullscreen;
+  if (!req) return;
+  try {
+    const res = req === root.requestFullscreen
+      ? req.call(root, { navigationUI: 'hide' })
+      : req.call(root);
+    if (res && typeof res.catch === 'function') {
+      res.catch(() => {
+        // Fallback without options object for older embedded WebKit/IFP browsers
+        try { Promise.resolve(req.call(root)).catch(() => {}); } catch (_) {}
+      });
+    }
+  } catch (_) {
+    try { Promise.resolve(req.call(root)).catch(() => {}); } catch (__) {}
+  }
 }
 
 function markActive(pointerType) {
@@ -9204,25 +9637,60 @@ const iconFsEnter = document.getElementById('icon-fs-enter');
 const iconFsExit = document.getElementById('icon-fs-exit');
 const btnFs = document.getElementById('btn-fs');
 function syncFullscreenIcon() {
-  const inFs = Boolean(document.fullscreenElement || document.webkitFullscreenElement);
+  const inFs = isInFullscreen();
   iconFsEnter.style.display = inFs ? 'none' : 'block';
   iconFsExit.style.display = inFs ? 'block' : 'none';
   btnFs.dataset.tip = inFs ? '離開全螢幕' : '全螢幕';
+  if (inFs) {
+    fsAutoRestorePending = false;
+    requestWakeLock();
+  } else if (userWantsFullscreen) {
+    // Unattended OS/IFP drop (>3s since last user input) -> seamlessly restore fullscreen on next touch!
+    // Deliberate user exit (Esc / top-edge swipe / button click within 3s) -> respect exit cleanly.
+    if ((performance.now() - lastUserInputMs) > 3000) {
+      fsAutoRestorePending = true;
+    } else {
+      userWantsFullscreen = false;
+      fsAutoRestorePending = false;
+    }
+  }
+  audio.checkHealth(true);
 }
 document.addEventListener('fullscreenchange', syncFullscreenIcon);
 document.addEventListener('webkitfullscreenchange', syncFullscreenIcon);
+
+// Capture-phase gesture hook: instantaneously revives suspended audio & restores involuntarily dropped fullscreen
+function onGlobalUserGesture(e) {
+  lastUserInputMs = performance.now();
+  if (audio.initialized && !audio.muted) {
+    audio.checkHealth(true);
+  }
+  if (fsAutoRestorePending && userWantsFullscreen && !isInFullscreen()) {
+    const t = e.target;
+    const isFsBtn = t && typeof t.closest === 'function' && Boolean(t.closest('#btn-fs'));
+    if (!isFsBtn) {
+      fsAutoRestorePending = false;
+      enterFullscreen();
+    }
+  }
+}
+window.addEventListener('pointerdown', onGlobalUserGesture, true);
+window.addEventListener('keydown', onGlobalUserGesture, true);
 
 btnFs.addEventListener('click', (e) => {
   e.currentTarget.blur();
   audio.ensureInit();
   markActive();
-  const root = document.documentElement;
-  const inFs = Boolean(document.fullscreenElement || document.webkitFullscreenElement);
+  lastUserInputMs = performance.now();
+  const inFs = isInFullscreen();
   if (!inFs) {
-    const req = root.requestFullscreen || root.webkitRequestFullscreen;
-    if (req) Promise.resolve(req.call(root)).catch(() => {});
+    userWantsFullscreen = true;
+    fsAutoRestorePending = false;
+    enterFullscreen();
   } else {
-    const exit = document.exitFullscreen || document.webkitExitFullscreen;
+    userWantsFullscreen = false;
+    fsAutoRestorePending = false;
+    const exit = document.exitFullscreen || document.webkitExitFullscreen || document.msExitFullscreen;
     if (exit) Promise.resolve(exit.call(document)).catch(() => {});
   }
 });
@@ -9378,6 +9846,12 @@ function frameLoop(now) {
     btnBellows.classList.toggle('active', state.bellowsPressure > 0.12);
     if (state.roast.tool !== 'none') syncRoastRing();
   }
+
+  // Gentle 30s Screen Wake Lock guard: keeps meeting-room screens awake & prevents screensaver fullscreen drops
+  if (!wakeLockSentinel && (now - lastWakeLockCheckMs) > 30000) {
+    lastWakeLockCheckMs = now;
+    requestWakeLock();
+  }
 }
 
 document.addEventListener('visibilitychange', () => {
@@ -9385,6 +9859,10 @@ document.addEventListener('visibilitychange', () => {
     if (rafId !== null) {
       cancelAnimationFrame(rafId);
       rafId = null;
+    }
+    if (wakeLockRetryTimer) {
+      clearTimeout(wakeLockRetryTimer);
+      wakeLockRetryTimer = null;
     }
     audio.suspend();
   } else {
@@ -9396,8 +9874,19 @@ document.addEventListener('visibilitychange', () => {
   }
 });
 
+window.addEventListener('focus', () => {
+  requestWakeLock();
+  if (audio.initialized && !audio.muted) audio.checkHealth(true);
+});
+
+window.addEventListener('pageshow', () => {
+  requestWakeLock();
+  if (audio.initialized && !audio.muted) audio.checkHealth(true);
+});
+
 buildFuelGroup();
 hideDockImmediate();
+requestWakeLock();
 rafId = requestAnimationFrame(frameLoop);
 
 // Diagnostic inspection hook
@@ -9406,9 +9895,11 @@ window.__LIVE_BACKDROP__ = {
   particles,
   renderer,
   interactions,
+  audio,
   getFpsTarget: () => currentTargetFps,
   getQualityTier: () => qualityTier,
   isLowQuality: () => qualityTier > 0,
+  isFullscreenRestorePending: () => fsAutoRestorePending,
   setThemeImmediate: (idx) => {
     state.setThemeImmediate(idx);
     syncThemeUI();
