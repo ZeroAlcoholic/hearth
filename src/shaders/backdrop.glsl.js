@@ -177,24 +177,24 @@ float blendWoodpile(
   inout vec3 albedo, inout vec2 normalXY, inout float rough, inout float gloss, inout float exposure
 ) {
   vec2 p = vec2((uv.x - pileCenter.x) * aspect, uv.y - pileCenter.y) / scale;
-  if (abs(p.x) > 0.36 || abs(p.y) > 0.24) return 0.0;
+  if (abs(p.x) > 0.44 || abs(p.y) > 0.28) return 0.0;
 
   // Grounding contact AO + soft directional cast shadow extending left (away from fire)
-  float contactSh = invSmooth(0.025, 0.19, length(vec2((p.x + 0.015) * 0.88, (p.y + 0.088) * 3.4)));
-  float castSh = invSmooth(0.05, 0.30, length(vec2((p.x + 0.105) * 0.78, (p.y + 0.075) * 2.8)));
-  float shadowAmt = clamp(contactSh * 0.64 + castSh * 0.26, 0.0, 0.76);
+  float contactSh = invSmooth(0.030, 0.25, length(vec2((p.x + 0.015) * 0.78, (p.y + 0.102) * 3.2)));
+  float castSh = invSmooth(0.06, 0.36, length(vec2((p.x + 0.125) * 0.72, (p.y + 0.088) * 2.6)));
+  float shadowAmt = clamp(contactSh * 0.68 + castSh * 0.28, 0.0, 0.78);
   albedo *= (1.0 - shadowAmt);
-  exposure *= (1.0 - contactSh * 0.42);
+  exposure *= (1.0 - contactSh * 0.44);
 
   float logMask = 0.0;
 
-  // Optional minimalist matte wrought-iron U-cradle back bar (indoor fireplace)
+  // Optional generous matte wrought-iron U-cradle back bar (indoor fireplace, sized for 11-log stack!)
   if (withIronRack) {
-    float rackBack = sdRoundBox(p - vec2(0.0, 0.015), vec2(0.155, 0.095), 0.012);
-    float rackHollow = sdRoundBox(p - vec2(0.0, 0.032), vec2(0.141, 0.098), 0.008);
+    float rackBack = sdRoundBox(p - vec2(0.0, 0.022), vec2(0.214, 0.118), 0.012);
+    float rackHollow = sdRoundBox(p - vec2(0.0, 0.042), vec2(0.198, 0.122), 0.008);
     float rackD = max(rackBack, -rackHollow);
-    float legL = sdSegment(p, vec2(-0.142, -0.078), vec2(-0.152, -0.102)) - 0.007;
-    float legR = sdSegment(p, vec2( 0.142, -0.078), vec2( 0.152, -0.102)) - 0.007;
+    float legL = sdSegment(p, vec2(-0.198, -0.094), vec2(-0.210, -0.122)) - 0.0075;
+    float legR = sdSegment(p, vec2( 0.198, -0.094), vec2( 0.210, -0.122)) - 0.0075;
     float ironD = min(rackD, min(legL, legR));
     float ironM = invSmooth(-0.002, 0.003, ironD);
     if (ironM > 0.001) {
@@ -207,103 +207,100 @@ float blendWoodpile(
     }
   }
 
-  // Grounding shadow + wrought-iron cradle baked in MRT; all 7 rustic logs (3 base + 0..4 dynamic upper)
+  // Grounding shadow + wrought-iron cradle baked in MRT; all 11 rustic logs (5 base + 0..6 dynamic upper)
   // are rendered natively in scene.glsl.js with identical FBM bark, end-grain & live dual-point firelight!
   return logMask;
 }
 
 // =========================================================================
-// THEME 0: Alpine Stone & Brick Hearth (35mm Pulled-Back Medium-Wide, Full-Width 1024px PBR Brick)
+// THEME 0: Alpine Stone & Brick Hearth (Pulled-Back 28mm Cozy Lodge Framing,
+//          1024px Heritage Brick Masonry, Framed Alpine Oil Painting & Warm Sconces!)
 // =========================================================================
 void bakeAlpineFireplace(vec2 uv, float aspect) {
-  vec2 hp = vec2((uv.x - 0.50) * aspect, uv.y - 0.20);
+  vec2 hp = vec2((uv.x - 0.50) * aspect, uv.y - 0.172);
 
-  // 1. Full-Width 1024x1024 Weathered Heritage Masonry Brick Wall (edge-to-edge brick — ZERO side wood slabs!)
-  // Protruding central chimney breast (|hp.x| < 0.58) with recessed architectural brick side alcoves for real room depth!
-  float alcoveMask = smoothstep(0.575, 0.595, abs(hp.x));
-  float brickScaleX = mix(1.06, 1.18, alcoveMask);
-  float brickScaleY = mix(1.12, 1.22, alcoveMask);
+  // 1. Full-Width 1024x1024 Weathered Heritage Masonry Brick Wall (fine human-scale European courses!)
+  // Protruding central chimney breast (|hp.x| < 0.515) with recessed brick side alcoves for architectural depth!
+  float alcoveMask = smoothstep(0.510, 0.530, abs(hp.x));
+  float brickScaleX = mix(1.24, 1.38, alcoveMask);
+  float brickScaleY = mix(1.30, 1.44, alcoveMask);
   vec2 brickUv = vec2(uv.x * aspect * brickScaleX, uv.y * brickScaleY);
   vec4 bAlbR = texture(uBrickAlb, brickUv);
   vec4 bNorA = texture(uBrickNor, brickUv);
 
-  // Architectural chimney-breast step shadow where the central masonry pier meets the recessed brick wall
-  float pierShadow = smoothstep(0.572, 0.586, abs(hp.x)) * invSmooth(0.592, 0.655, abs(hp.x));
-  float pierBevel  = invSmooth(0.562, 0.584, abs(hp.x)) * smoothstep(0.548, 0.572, abs(hp.x));
-  float upperPatina = 1.0 - 0.30 * smoothstep(0.60, 1.0, uv.y) - 0.16 * alcoveMask - 0.24 * smoothstep(0.68, 0.96, abs(hp.x));
-  vec3 albedo = bAlbR.rgb * (0.48 + 0.52 * bNorA.a) * upperPatina * (1.0 - 0.50 * pierShadow);
-  vec2 normalXY = (bNorA.rg * 2.0 - 1.0) * 0.72 + vec2(sign(hp.x) * 0.36 * pierBevel, 0.0);
-  float rough = clamp(bAlbR.a, 0.82, 0.98);
-  float gloss = clamp((1.0 - rough) * 0.62, 0.02, 0.11);
-  float exposure = mix(0.68, 0.44, alcoveMask) * (1.0 - 0.35 * pierShadow);
+  // Architectural chimney-breast step shadow where central masonry pier meets recessed brick alcoves
+  float pierShadow = smoothstep(0.508, 0.522, abs(hp.x)) * invSmooth(0.528, 0.595, abs(hp.x));
+  float pierBevel  = invSmooth(0.498, 0.518, abs(hp.x)) * smoothstep(0.484, 0.508, abs(hp.x));
+  float upperPatina = 1.0 - 0.26 * smoothstep(0.62, 1.0, uv.y) - 0.15 * alcoveMask - 0.20 * smoothstep(0.74, 0.98, abs(hp.x));
+  vec3 albedo = bAlbR.rgb * (0.48 + 0.52 * bNorA.a) * upperPatina * (1.0 - 0.52 * pierShadow);
+  vec2 normalXY = (bNorA.rg * 2.0 - 1.0) * 0.72 + vec2(sign(hp.x) * 0.34 * pierBevel, 0.0);
+  float rough = clamp(bAlbR.a, 0.84, 0.98);
+  float gloss = clamp((1.0 - rough) * 0.55, 0.02, 0.10);
+  float exposure = mix(0.68, 0.46, alcoveMask) * (1.0 - 0.36 * pierShadow);
 
-  // 2. Hearth opening & Dressed Dark Alpine Stone / Honed Nero Marquina Arch Surround with Recessed Molding & Keystone
-  float halfW = 0.295;
-  float archCurve = 0.036 * cos(clamp(hp.x / halfW, -1.0, 1.0) * 1.5707);
-  float archTop = 0.305 + archCurve;
-  float inHearthX = invSmooth(halfW - 0.008, halfW + 0.005, abs(hp.x));
-  float inHearthY = smoothstep(-0.018, -0.006, hp.y) * invSmooth(archTop - 0.010, archTop + 0.004, hp.y);
+  // 2. Pulled-Back Hearth Opening & Dressed Dark Alpine Stone Arch Surround with Recessed Molding & Keystone
+  float halfW = 0.256;
+  float archCurve = 0.032 * cos(clamp(hp.x / halfW, -1.0, 1.0) * 1.5707);
+  float archTop = 0.268 + archCurve;
+  float inHearthX = invSmooth(halfW - 0.007, halfW + 0.004, abs(hp.x));
+  float inHearthY = smoothstep(-0.016, -0.005, hp.y) * invSmooth(archTop - 0.008, archTop + 0.004, hp.y);
   float hearthMask = inHearthX * inHearthY;
 
-  float frameOuterX = invSmooth(0.402, 0.414, abs(hp.x));
-  float frameOuterY = smoothstep(-0.022, -0.010, hp.y) * invSmooth(archTop + 0.068, archTop + 0.080, hp.y);
+  float frameOuterX = invSmooth(0.348, 0.360, abs(hp.x));
+  float frameOuterY = smoothstep(-0.020, -0.008, hp.y) * invSmooth(archTop + 0.058, archTop + 0.070, hp.y);
   float frameMask = clamp(frameOuterX * frameOuterY - hearthMask, 0.0, 1.0);
-  // Crisp architectural drop shadow where the protruding dressed-stone surround meets the brick masonry
-  float marbleDropX = smoothstep(0.400, 0.410, abs(hp.x)) * invSmooth(0.414, 0.456, abs(hp.x));
-  float marbleDropY = smoothstep(-0.020, 0.010, hp.y) * invSmooth(archTop + 0.072, archTop + 0.092, hp.y);
+  // Crisp architectural drop shadow where protruding dressed-stone surround meets brick masonry
+  float marbleDropX = smoothstep(0.346, 0.356, abs(hp.x)) * invSmooth(0.360, 0.398, abs(hp.x));
+  float marbleDropY = smoothstep(-0.018, 0.010, hp.y) * invSmooth(archTop + 0.062, archTop + 0.082, hp.y);
   albedo *= (1.0 - 0.50 * marbleDropX * marbleDropY);
   if (frameMask > 0.001) {
-    vec2 mUv = hp * 1.45 + vec2(0.5, 0.22);
+    vec2 mUv = hp * 1.60 + vec2(0.5, 0.22);
     vec4 mbAlb = texture(uMarbleAlb, mUv);
     vec4 mbNor = texture(uMarbleNor, mUv);
 
-    // Sculpted architectural double-step chamfer & recessed stone molding
-    float innerRim = invSmooth(halfW, halfW + 0.026, abs(hp.x)) * invSmooth(archTop, archTop + 0.024, hp.y);
-    float midGrooveX = exp(-pow((abs(hp.x) - 0.352) * 180.0, 2.0)) * invSmooth(archTop + 0.028, archTop + 0.042, hp.y);
-    float midGrooveY = exp(-pow((hp.y - (archTop + 0.036)) * 180.0, 2.0)) * invSmooth(0.345, 0.360, abs(hp.x));
+    float innerRim = invSmooth(halfW, halfW + 0.022, abs(hp.x)) * invSmooth(archTop, archTop + 0.020, hp.y);
+    float midGrooveX = exp(-pow((abs(hp.x) - 0.305) * 200.0, 2.0)) * invSmooth(archTop + 0.024, archTop + 0.036, hp.y);
+    float midGrooveY = exp(-pow((hp.y - (archTop + 0.031)) * 200.0, 2.0)) * invSmooth(0.298, 0.312, abs(hp.x));
     float groove = clamp(midGrooveX + midGrooveY, 0.0, 1.0);
-    float outerRim = smoothstep(0.382, 0.406, abs(hp.x)) + smoothstep(archTop + 0.052, archTop + 0.074, hp.y);
-    float archSoot = smoothstep(0.24, 0.36, hp.y) * invSmooth(0.0, 0.24, abs(hp.x));
+    float archSoot = smoothstep(0.20, 0.32, hp.y) * invSmooth(0.0, 0.21, abs(hp.x));
 
-    // Dressed stone block joints & subtle central keystone accent at crown of arch
-    float keystone = invSmooth(0.036, 0.044, abs(hp.x) - (hp.y - archTop) * 0.14) * smoothstep(archTop - 0.004, archTop + 0.004, hp.y);
-    float stoneJoint = exp(-pow((fract(hp.y * 6.5) - 0.5) * 90.0, 2.0)) * smoothstep(0.28, 0.31, abs(hp.x));
+    float keystone = invSmooth(0.031, 0.038, abs(hp.x) - (hp.y - archTop) * 0.14) * smoothstep(archTop - 0.003, archTop + 0.004, hp.y);
+    float stoneJoint = exp(-pow((fract(hp.y * 7.5) - 0.5) * 95.0, 2.0)) * smoothstep(0.245, 0.270, abs(hp.x));
 
     vec3 mbCol = mbAlb.rgb * (0.68 + 0.32 * mbNor.a) * (1.0 - 0.34 * archSoot);
     mbCol *= (1.0 - 0.38 * groove - 0.26 * stoneJoint);
     mbCol *= mix(1.0, 1.14, keystone);
-    // Understated antique-bronze hairline inlay right along inner firebox lip
-    float brassTrim = invSmooth(halfW, halfW + 0.0045, abs(hp.x)) * invSmooth(archTop, archTop + 0.0045, hp.y);
+    float brassTrim = invSmooth(halfW, halfW + 0.0040, abs(hp.x)) * invSmooth(archTop, archTop + 0.0040, hp.y);
     mbCol = mix(mbCol, vec3(0.10, 0.074, 0.038), brassTrim * 0.55);
 
-    vec2 rimN = vec2(-sign(hp.x) * 0.42, -0.26) * innerRim
-              + vec2(sign(hp.x) * 0.22, 0.16) * clamp(outerRim, 0.0, 1.0)
-              + vec2(0.0, 0.18) * keystone
-              + (mbNor.rg * 2.0 - 1.0) * 0.30;
+    // Clean bevel normals (avoid harsh outward specular edge halo)
+    vec2 rimN = vec2(-sign(hp.x) * 0.38, -0.24) * innerRim
+              + vec2(0.0, 0.16) * keystone
+              + (mbNor.rg * 2.0 - 1.0) * 0.26;
 
     albedo = mix(albedo, mbCol, frameMask);
     normalXY = mix(normalXY, rimN, frameMask);
     rough = mix(rough, mix(mbAlb.a, 0.36, brassTrim), frameMask);
-    gloss = mix(gloss, clamp((1.0 - mbAlb.a) * 0.52, 0.12, 0.26), frameMask);
-    exposure = mix(exposure, mix(0.54, 0.72, innerRim), frameMask);
+    gloss = mix(gloss, clamp((1.0 - mbAlb.a) * 0.44, 0.10, 0.22), frameMask);
+    exposure = mix(exposure, mix(0.52, 0.70, innerRim), frameMask);
   }
 
   // 3. One-point perspective inner firebox (soot-weathered firebricks on angled sidewalls)
   if (hearthMask > 0.001) {
-    float backHalfW = 0.205;
-    float sideBlend = smoothstep(backHalfW - 0.012, backHalfW + 0.012, abs(hp.x));
+    float backHalfW = 0.178;
+    float sideBlend = smoothstep(backHalfW - 0.010, backHalfW + 0.010, abs(hp.x));
     float perspDepth = clamp((abs(hp.x) - backHalfW) / max(halfW - backHalfW, 0.01), 0.0, 1.0);
 
     vec2 fbUv = mix(
-      vec2(hp.x * 3.4, hp.y * 2.8),
-      vec2(perspDepth * 1.45, (hp.y - 0.02 * (1.0 - perspDepth)) * 2.8),
+      vec2(hp.x * 3.8, hp.y * 3.1),
+      vec2(perspDepth * 1.55, (hp.y - 0.018 * (1.0 - perspDepth)) * 3.1),
       sideBlend
     );
     vec4 fbAlb = texture(uBrickAlb, fbUv);
     vec4 fbNor = texture(uBrickNor, fbUv);
 
-    float soot = smoothstep(0.02, 0.28, hp.y) * (0.86 - 0.16 * sideBlend);
-    float cavityAO = mix(0.30, 0.72, perspDepth) * smoothstep(-0.02, 0.08, hp.y);
+    float soot = smoothstep(0.02, 0.24, hp.y) * (0.86 - 0.16 * sideBlend);
+    float cavityAO = mix(0.30, 0.72, perspDepth) * smoothstep(-0.02, 0.07, hp.y);
     vec3 fbCol = fbAlb.rgb * vec3(0.55, 0.48, 0.45) * (0.5 + 0.5 * fbNor.a);
     fbCol *= (1.0 - 0.78 * soot) * (0.42 + 0.58 * cavityAO);
 
@@ -322,83 +319,226 @@ void bakeAlpineFireplace(vec2 uv, float aspect) {
   }
 
   // 4. Heavy Hand-Hewn Dark Walnut Timber Mantle (512x512 PBR Wood + Sobel Grain Normal)
-  float mantleD = sdRoundBox(vec2(hp.x, hp.y - 0.402), vec2(0.54, 0.030), 0.006);
-  float mantleMask = invSmooth(-0.003, 0.005, mantleD);
+  float mantleY = 0.352;
+  float mantleD = sdRoundBox(vec2(hp.x, hp.y - mantleY), vec2(0.485, 0.026), 0.005);
+  float mantleMask = invSmooth(-0.0025, 0.0045, mantleD);
   if (mantleMask > 0.001) {
-    vec2 mUv = vec2(hp.x * 1.15 + 0.5, hp.y * 3.8);
+    vec2 mUv = vec2(hp.x * 1.25 + 0.5, hp.y * 4.2);
     vec4 wAlb = texture(uWoodAlb, mUv);
     vec4 wNor = texture(uWoodNor, mUv);
     vec3 mCol = wAlb.rgb * (0.65 + 0.35 * wNor.a);
-    float underBevel = invSmooth(0.372, 0.388, hp.y);
-    float topBevel = smoothstep(0.418, 0.432, hp.y);
+    float underBevel = invSmooth(mantleY - 0.026, mantleY - 0.012, hp.y);
+    float topBevel = smoothstep(mantleY + 0.014, mantleY + 0.026, hp.y);
     vec2 wN = (wNor.rg * 2.0 - 1.0) * 0.38;
     vec2 mNorm = vec2(wN.x, -0.82 * underBevel + 0.45 * topBevel + wN.y * 0.4);
     albedo = mix(albedo, mCol, mantleMask);
     normalXY = mix(normalXY, mNorm, mantleMask);
     rough = mix(rough, wAlb.a, mantleMask);
-    gloss = mix(gloss, 0.32, mantleMask);
+    gloss = mix(gloss, 0.30, mantleMask);
     exposure = mix(exposure, mix(0.62, 1.0, underBevel), mantleMask);
   }
 
   // Soft cast shadow directly beneath mantle onto brick/stone
-  float mantleCastShadow = smoothstep(0.31, 0.372, hp.y) * invSmooth(0.372, 0.380, hp.y) * invSmooth(0.52, 0.56, abs(hp.x));
-  albedo *= (1.0 - 0.55 * mantleCastShadow);
+  float mantleCastShadow = smoothstep(mantleY - 0.080, mantleY - 0.026, hp.y) * invSmooth(mantleY - 0.026, mantleY - 0.018, hp.y) * invSmooth(0.468, 0.505, abs(hp.x));
+  albedo *= (1.0 - 0.56 * mantleCastShadow);
 
-  // 5. Mantle Decor (clean open charcoal-brick chimney breast framed by candle & smoked-glass hurricane)
-  // 5a) Left brass candlestick + cream pillar candle (flame rendered dynamically!)
-  vec2 cP = vec2(hp.x + 0.345, hp.y - 0.432);
-  float candleBody = sdRoundBox(cP - vec2(0.0, 0.048), vec2(0.016, 0.036), 0.004);
-  float candleBase = sdRoundBox(cP - vec2(0.0, 0.008), vec2(0.026, 0.008), 0.003);
-  float candleM = invSmooth(-0.002, 0.003, candleBody);
-  float brassM = invSmooth(-0.002, 0.003, candleBase);
-  if (brassM > 0.001) {
-    albedo = mix(albedo, vec3(0.24, 0.17, 0.065), brassM);
-    normalXY = mix(normalXY, vec2(cP.x * 18.0, 0.25), brassM);
-    rough = mix(rough, 0.24, brassM);
-    gloss = mix(gloss, 0.76, brassM);
-    exposure = mix(exposure, 0.74, brassM);
-  }
-  if (candleM > 0.001) {
-    albedo = mix(albedo, vec3(0.46, 0.41, 0.33), candleM);
-    normalXY = mix(normalXY, vec2(cP.x * 36.0, 0.15), candleM);
-    rough = mix(rough, 0.62, candleM);
-    gloss = mix(gloss, 0.22, candleM);
-    exposure = mix(exposure, 0.85, candleM);
+  // 5. Atmospheric Wall Decor Above Mantle & In Flanking Brick Alcoves!
+  // 5a) Centerpiece: Antique Walnut & Gilded-Brass Framed Alpine Twilight Oil Painting (catches live firelight!)
+  vec2 artP = vec2(hp.x, hp.y - 0.585);
+  vec2 artHalf = vec2(0.242, 0.144);
+  float artOuterD = sdRoundBox(artP, artHalf, 0.004);
+  // Realistic wall drop shadow cast below and around the deep wooden picture frame
+  float artShadow = invSmooth(-0.005, 0.026, sdRoundBox(artP - vec2(0.0, -0.010), artHalf + vec2(0.004, 0.006), 0.008));
+  albedo *= (1.0 - 0.52 * artShadow * smoothstep(-0.002, 0.012, artOuterD));
+
+  float artMask = invSmooth(-0.002, 0.003, artOuterD);
+  if (artMask > 0.001) {
+    vec2 canvasHalf = artHalf - vec2(0.024, 0.022);
+    float innerD = sdRoundBox(artP, canvasHalf, 0.002);
+    float filletD = sdRoundBox(artP, canvasHalf + vec2(0.0055, 0.0055), 0.002);
+    float inCanvas = invSmooth(-0.0015, 0.002, innerD);
+    float inFillet = clamp(invSmooth(-0.0015, 0.002, filletD) - inCanvas, 0.0, 1.0);
+
+    // Sculpted mitered dark espresso walnut picture frame
+    vec4 fWood = texture(uWoodAlb, artP * 2.8 + vec2(0.4, 0.2));
+    vec3 frameCol = fWood.rgb * 0.58;
+    float edgeBevel = clamp(abs(artP.x) / artHalf.x - abs(artP.y) / artHalf.y, -1.0, 1.0);
+    vec2 frameNorm = abs(artP.x) / artHalf.x > abs(artP.y) / artHalf.y
+      ? vec2(sign(artP.x) * 0.35, 0.05)
+      : vec2(0.05, sign(artP.y) * 0.35);
+
+    // Subtle antique-gold gilded inner liner
+    vec3 goldCol = vec3(0.24, 0.175, 0.068) * (0.85 + 0.15 * sin(artP.x * 90.0 + artP.y * 90.0));
+
+    // Painterly Alpine Twilight Mountain & Pine Valley Oil Canvas (rich gallery brushwork, zero sandy noise!)
+    vec2 cuv = artP / canvasHalf * 0.5 + 0.5; // 0..1 inside painting
+    float brush = fbm3(cuv * vec2(18.0, 12.0) + vec2(1.4, 3.2));
+    float linen = (tNoise(cuv * vec2(110.0, 110.0)) - 0.5) * 0.008;
+    // Dusk sky: deep Prussian-slate zenith melting into glowing amber-gold & rose twilight behind peaks
+    vec3 pSkyTop = vec3(0.014, 0.024, 0.050);
+    vec3 pSkyMid = vec3(0.068, 0.054, 0.072);
+    vec3 pSkyHor = vec3(0.245, 0.125, 0.056);
+    vec3 oilCol = mix(pSkyHor, pSkyMid, smoothstep(0.28, 0.62, cuv.y + (brush - 0.5) * 0.06));
+    oilCol = mix(oilCol, pSkyTop, smoothstep(0.56, 0.96, cuv.y));
+    // Soft glowing twilight clouds catching alpine sunset
+    float pCloud = smoothstep(0.45, 0.76, fbm3(cuv * vec2(5.5, 9.5) + vec2(2.2, 0.5))) * smoothstep(0.40, 0.66, cuv.y) * invSmooth(0.76, 0.95, cuv.y);
+    oilCol = mix(oilCol, vec3(0.25, 0.145, 0.088), pCloud * 0.48);
+    // Distant dramatic snow-capped alpine range with warm alpenglow highlights
+    float mFar = 0.40 + 0.25 * ridgedFbm(vec2(cuv.x * 2.8 + 1.1, 0.6)) * (0.65 + 0.55 * sin(cuv.x * 3.14159));
+    float mFarM = invSmooth(mFar - 0.008, mFar + 0.008, cuv.y);
+    float mSnow = smoothstep(mFar - 0.11, mFar - 0.01, cuv.y) * smoothstep(0.32, 0.72, brush);
+    vec3 mFarCol = mix(vec3(0.026, 0.036, 0.058), vec3(0.210, 0.175, 0.150), mSnow * 0.82);
+    oilCol = mix(oilCol, mFarCol, mFarM);
+    // Mid-distance deep evergreen alpine shoulder
+    float mMid = 0.28 + 0.15 * ridgedFbm(vec2(cuv.x * 4.0 + 4.7, 1.8));
+    float mMidM = invSmooth(mMid - 0.007, mMid + 0.007, cuv.y);
+    oilCol = mix(oilCol, mix(vec3(0.014, 0.022, 0.030), vec3(0.044, 0.052, 0.054), brush * 0.65), mMidM);
+    // Still alpine mirror lake reflecting warm golden twilight sky
+    float pLake = invSmooth(0.24, 0.27, cuv.y) * smoothstep(0.09, 0.13, cuv.y);
+    vec3 lakeRefl = mix(vec3(0.022, 0.032, 0.048), vec3(0.185, 0.105, 0.054), exp(-pow((cuv.x - 0.50) * 2.6, 2.0)) * 0.72);
+    oilCol = mix(oilCol, lakeRefl, pLake * 0.88);
+    // Dark foreground pine silhouettes framing left & right edges of painting
+    float pTrees = 0.12 + (0.20 * smoothstep(0.16, 0.48, abs(cuv.x - 0.50))) * (0.45 + 0.55 * fract(sin(floor(cuv.x * 42.0) * 43.1) * 91.7)) * (0.65 + 0.35 * fbm3(cuv * 20.0));
+    float pTreeM = invSmooth(pTrees - 0.007, pTrees + 0.007, cuv.y);
+    oilCol = mix(oilCol, vec3(0.010, 0.016, 0.015), pTreeM);
+    // Subtle aged museum varnish vignette & fine brushwork
+    float artVig = 1.0 - 0.28 * dot((cuv - 0.5) * 1.42, (cuv - 0.5) * 1.42);
+    oilCol = max(oilCol + linen, vec3(0.0)) * clamp(artVig, 0.58, 1.0);
+
+    vec3 finalArt = mix(frameCol, goldCol, inFillet);
+    finalArt = mix(finalArt, oilCol, inCanvas);
+    vec2 artNorm = mix(frameNorm, vec2((brush - 0.5) * 0.18, (linen) * 1.2), inCanvas);
+    float artRough = mix(0.46, mix(0.26, 0.58, inCanvas), max(inFillet, inCanvas));
+    float artGloss = mix(0.28, mix(0.72, 0.18, inCanvas), max(inFillet, inCanvas));
+
+    albedo = mix(albedo, finalArt, artMask);
+    normalXY = mix(normalXY, artNorm, artMask);
+    rough = mix(rough, artRough, artMask);
+    gloss = mix(gloss, artGloss, artMask);
+    exposure = mix(exposure, mix(0.68, 0.78, inCanvas), artMask);
   }
 
-  // 5c) Right smoked-glass hurricane vase / brass base (replaces flat dark cup!)
-  vec2 lP = vec2(hp.x - 0.345, hp.y - 0.432);
-  float glassBody = sdRoundBox(lP - vec2(0.0, 0.048), vec2(0.020, 0.038), 0.004);
-  float glassBase = sdRoundBox(lP - vec2(0.0, 0.007), vec2(0.024, 0.007), 0.003);
-  float glassM = invSmooth(-0.002, 0.003, glassBody);
-  float gBaseM = invSmooth(-0.002, 0.003, glassBase);
+  // 5b) Left Mantle: Staggered Duo of Beeswax Pillar Candles on Hammered Brass Saucers
+  for (int ci = 0; ci < 2; ci++) {
+    vec2 cOff = ci == 0 ? vec2(-0.345, mantleY + 0.026) : vec2(-0.292, mantleY + 0.026);
+    float cH  = ci == 0 ? 0.036 : 0.024;
+    float cW  = ci == 0 ? 0.0145 : 0.013;
+    vec2 cP = hp - cOff;
+    float candleBody = sdRoundBox(cP - vec2(0.0, cH + 0.009), vec2(cW, cH), 0.0035);
+    float candleBase = sdRoundBox(cP - vec2(0.0, 0.006), vec2(cW + 0.009, 0.006), 0.0025);
+    float candleM = invSmooth(-0.0018, 0.0025, candleBody);
+    float brassM  = invSmooth(-0.0018, 0.0025, candleBase);
+    if (brassM > 0.001) {
+      albedo = mix(albedo, vec3(0.24, 0.17, 0.065), brassM);
+      normalXY = mix(normalXY, vec2(cP.x * 20.0, 0.25), brassM);
+      rough = mix(rough, 0.24, brassM);
+      gloss = mix(gloss, 0.76, brassM);
+      exposure = mix(exposure, 0.74, brassM);
+    }
+    if (candleM > 0.001) {
+      albedo = mix(albedo, vec3(0.48, 0.42, 0.33), candleM);
+      normalXY = mix(normalXY, vec2(cP.x * 40.0, 0.14), candleM);
+      rough = mix(rough, 0.62, candleM);
+      gloss = mix(gloss, 0.22, candleM);
+      exposure = mix(exposure, 0.86, candleM);
+    }
+  }
+
+  // 5c) Right Mantle: Antique Brass-Rimmed Round Mantel Clock + Petite Smoked-Glass Hurricane
+  vec2 clkP = hp - vec2(0.320, mantleY + 0.072);
+  float clkBase = sdRoundBox(hp - vec2(0.320, mantleY + 0.034), vec2(0.044, 0.009), 0.003);
+  float clkDist = length(clkP);
+  float clkOuter = invSmooth(0.040, 0.044, clkDist);
+  float clkDial  = invSmooth(0.032, 0.035, clkDist);
+  float clkBaseM = invSmooth(-0.0018, 0.0025, clkBase);
+  if (clkBaseM > 0.001) {
+    albedo = mix(albedo, vec3(0.048, 0.030, 0.020), clkBaseM);
+    normalXY = mix(normalXY, vec2(0.0, 0.28), clkBaseM);
+    rough = mix(rough, 0.45, clkBaseM);
+    gloss = mix(gloss, 0.30, clkBaseM);
+    exposure = mix(exposure, 0.74, clkBaseM);
+  }
+  if (clkOuter > 0.001) {
+    // Burnished antique brass bezel + warm aged parchment clock face with Roman ticks & 10:10 hands
+    vec3 bezelCol = vec3(0.22, 0.155, 0.058) * (0.75 + 0.25 * (clkP.y / 0.044 + 0.5));
+    vec3 faceCol  = vec3(0.38, 0.34, 0.27) * (0.86 + 0.14 * invSmooth(0.015, 0.034, clkDist));
+    float ang = atan(clkP.y, clkP.x);
+    float ticks = smoothstep(0.92, 0.98, cos(ang * 12.0)) * smoothstep(0.022, 0.025, clkDist) * invSmooth(0.029, 0.032, clkDist);
+    float handH = invSmooth(0.0018, 0.0030, sdSegment(clkP, vec2(0.0), vec2(-0.015, 0.010)));
+    float handM = invSmooth(0.0014, 0.0025, sdSegment(clkP, vec2(0.0), vec2( 0.019, 0.014)));
+    float pin   = invSmooth(0.0022, 0.0034, clkDist);
+    faceCol = mix(faceCol, vec3(0.025, 0.020, 0.018), clamp(ticks * 0.75 + max(handH, max(handM, pin)), 0.0, 1.0));
+    vec3 clkCol = mix(bezelCol, faceCol, clkDial);
+    albedo = mix(albedo, clkCol, clkOuter);
+    normalXY = mix(normalXY, normalize(clkP + vec2(0.0001)) * mix(0.55, 0.08, clkDial), clkOuter);
+    rough = mix(rough, mix(0.24, 0.40, clkDial), clkOuter);
+    gloss = mix(gloss, mix(0.76, 0.32, clkDial), clkOuter);
+    exposure = mix(exposure, 0.78, clkOuter);
+  }
+
+  vec2 lP = hp - vec2(0.402, mantleY + 0.026);
+  float glassBody = sdRoundBox(lP - vec2(0.0, 0.038), vec2(0.016, 0.030), 0.0035);
+  float glassBase = sdRoundBox(lP - vec2(0.0, 0.0055), vec2(0.020, 0.0055), 0.0025);
+  float glassM = invSmooth(-0.0018, 0.0025, glassBody);
+  float gBaseM = invSmooth(-0.0018, 0.0025, glassBase);
   if (glassM > 0.001) {
-    // Smoked translucent glass cylinder with bright left fire-facing specular glass rim
-    float rimGlass = smoothstep(0.011, 0.019, abs(lP.x));
-    vec3 gCol = mix(albedo * 0.58 + vec3(0.015), vec3(0.14, 0.12, 0.11), rimGlass * 0.75);
+    float rimGlass = smoothstep(0.009, 0.015, abs(lP.x));
+    vec3 gCol = mix(albedo * 0.60 + vec3(0.014), vec3(0.14, 0.12, 0.11), rimGlass * 0.75);
     albedo = mix(albedo, gCol, glassM * 0.85);
-    normalXY = mix(normalXY, vec2(lP.x * 38.0, 0.08), glassM);
+    normalXY = mix(normalXY, vec2(lP.x * 42.0, 0.08), glassM);
     rough = mix(rough, 0.12, glassM);
     gloss = mix(gloss, 0.86, glassM);
-    exposure = mix(exposure, 0.85, glassM);
+    exposure = mix(exposure, 0.84, glassM);
   }
   if (gBaseM > 0.001) {
     albedo = mix(albedo, vec3(0.22, 0.16, 0.065), gBaseM);
-    normalXY = mix(normalXY, vec2(lP.x * 20.0, 0.22), gBaseM);
+    normalXY = mix(normalXY, vec2(lP.x * 22.0, 0.22), gBaseM);
     rough = mix(rough, 0.24, gBaseM);
     gloss = mix(gloss, 0.76, gBaseM);
     exposure = mix(exposure, 0.75, gBaseM);
   }
 
-  // 6. Hanging Cast-Iron Kettle inside right side of hearth (steams when fire is hot!)
-  vec2 kP = vec2(hp.x - 0.155, hp.y - 0.095);
-  float kHook = sdSegment(hp, vec2(0.155, 0.135), vec2(0.185, 0.305)) - 0.004;
-  float kBody = length(kP * vec2(1.0, 1.18)) - 0.042;
-  float kSpout = sdSegment(kP, vec2(-0.032, 0.002), vec2(-0.062, 0.024)) - 0.007;
-  float kHandle = abs(length(kP - vec2(0.0, 0.022)) - 0.040) - 0.0045;
-  kHandle = max(kHandle, -kP.y + 0.012);
+  // 5d) Flanking Recessed Brick Alcoves: Pair of Warm Antique Wrought-Iron & Frosted-Amber Wall Sconces!
+  for (int si = 0; si < 2; si++) {
+    float sx = si == 0 ? -0.695 : 0.695;
+    vec2 sP = hp - vec2(sx, 0.510);
+    if (abs(sP.x) < 0.08 && abs(sP.y) < 0.12) {
+      float sBack = sdRoundBox(sP - vec2(0.0, -0.022), vec2(0.018, 0.044), 0.008);
+      float sStem = sdSegment(sP, vec2(0.0, -0.040), vec2(0.0, 0.004)) - 0.005;
+      float ironS = invSmooth(-0.0018, 0.0025, min(sBack, sStem));
+      // Tapered frosted linen/amber glass sconce shade
+      float shadeW = mix(0.028, 0.018, clamp((sP.y + 0.004) / 0.064, 0.0, 1.0));
+      float sShade = sdRoundBox(sP - vec2(0.0, 0.028), vec2(shadeW, 0.032), 0.004);
+      float shadeM = invSmooth(-0.0018, 0.0025, sShade);
+      if (ironS > 0.001) {
+        albedo = mix(albedo, vec3(0.020, 0.018, 0.019), ironS);
+        normalXY = mix(normalXY, vec2(sP.x * 22.0, 0.15), ironS);
+        rough = mix(rough, 0.42, ironS);
+        gloss = mix(gloss, 0.35, ironS);
+        exposure = mix(exposure, 0.55, ironS);
+      }
+      if (shadeM > 0.001) {
+        // Warm cream-amber parchment glass shade (lit dynamically from within in scene.glsl.js!)
+        float centerWarm = invSmooth(0.0, 0.032, length(sP - vec2(0.0, 0.022)));
+        vec3 shCol = mix(vec3(0.24, 0.15, 0.065), vec3(0.46, 0.32, 0.14), centerWarm);
+        albedo = mix(albedo, shCol, shadeM);
+        normalXY = mix(normalXY, vec2(sP.x * 28.0, 0.12), shadeM);
+        rough = mix(rough, 0.55, shadeM);
+        gloss = mix(gloss, 0.18, shadeM);
+        exposure = mix(exposure, 0.90, shadeM);
+      }
+    }
+  }
+
+  // 6. Hanging Cast-Iron Kettle inside right side of hearth (scaled to match pulled-back firebox!)
+  vec2 kP = vec2(hp.x - 0.136, hp.y - 0.084);
+  float kHook = sdSegment(hp, vec2(0.136, 0.118), vec2(0.162, 0.268)) - 0.0036;
+  float kBody = length(kP * vec2(1.0, 1.18)) - 0.037;
+  float kSpout = sdSegment(kP, vec2(-0.028, 0.002), vec2(-0.055, 0.021)) - 0.0062;
+  float kHandle = abs(length(kP - vec2(0.0, 0.019)) - 0.035) - 0.0040;
+  kHandle = max(kHandle, -kP.y + 0.010);
   float kettleD = min(min(kBody, kSpout), min(kHandle, kHook));
-  float kettleM = invSmooth(-0.002, 0.004, kettleD) * hearthMask;
+  float kettleM = invSmooth(-0.002, 0.0035, kettleD) * hearthMask;
   if (kettleM > 0.001) {
     vec2 kNorm = normalize(kP + vec2(0.0001)) * 0.75;
     albedo = mix(albedo, vec3(0.028, 0.026, 0.028), kettleM);
@@ -408,14 +548,14 @@ void bakeAlpineFireplace(vec2 uv, float aspect) {
     exposure = mix(exposure, 1.0, kettleM);
   }
 
-  // 7. Perspective Natural Split-Slate Flagstone Hearth Floor (clean slate apron, zero blurry rug smudge!)
-  float floorMask = invSmooth(0.182, 0.194, uv.y);
+  // 7. Perspective Natural Split-Slate Flagstone Hearth Floor (wider pulled-back slate apron!)
+  float floorMask = invSmooth(0.158, 0.170, uv.y);
   if (floorMask > 0.001) {
-    float perspZ = 0.24 / max(0.22 - uv.y, 0.024);
-    vec2 slabUv = vec2((uv.x - 0.5) * aspect * perspZ * 0.36, perspZ * 0.24);
+    float perspZ = 0.24 / max(0.198 - uv.y, 0.024);
+    vec2 slabUv = vec2((uv.x - 0.5) * aspect * perspZ * 0.38, perspZ * 0.26);
     vec4 stAlb = texture(uStoneAlb, slabUv);
     vec4 stNor = texture(uStoneNor, slabUv);
-    float fgFalloff = smoothstep(0.0, 0.14, uv.y) * 0.35 + 0.65;
+    float fgFalloff = smoothstep(0.0, 0.12, uv.y) * 0.35 + 0.65;
     vec3 slabCol = stAlb.rgb * vec3(0.58, 0.56, 0.54) * (0.48 + 0.52 * stNor.a) * fgFalloff;
 
     vec2 sN = (stNor.rg * 2.0 - 1.0) * 0.36;
@@ -427,25 +567,25 @@ void bakeAlpineFireplace(vec2 uv, float aspect) {
     exposure = mix(exposure, 0.84, floorMask);
   }
 
-  // Soft architectural corner AO seam where hearth flagstone meets charcoal brick wall & marble surround
-  float wallFloorAO = exp(-pow((uv.y - 0.188) * 38.0, 2.0)) * (1.0 - hearthMask * 0.65);
+  // Soft architectural corner AO seam where hearth flagstone meets brick wall & stone surround
+  float wallFloorAO = exp(-pow((uv.y - 0.164) * 40.0, 2.0)) * (1.0 - hearthMask * 0.65);
   albedo *= (1.0 - 0.48 * wallFloorAO);
   exposure *= (1.0 - 0.28 * wallFloorAO);
 
-  // 8. Right Cast-Iron Fireplace Tool Stand (solid sculpted matte blackened iron — zero wireframe halo!)
-  vec2 tP = vec2((uv.x - 0.79) * aspect, uv.y - 0.12);
-  if (abs(tP.x) < 0.13 && tP.y > -0.05 && tP.y < 0.30) {
-    float toolBaseSh = invSmooth(0.018, 0.072, length(vec2((tP.x - 0.014) * 0.82, (tP.y + 0.008) * 3.6)));
+  // 8. Right Cast-Iron Fireplace Tool Stand (pulled-back proportion)
+  vec2 tP = vec2((uv.x - 0.805) * aspect, uv.y - 0.106);
+  if (abs(tP.x) < 0.12 && tP.y > -0.05 && tP.y < 0.27) {
+    float toolBaseSh = invSmooth(0.016, 0.064, length(vec2((tP.x - 0.012) * 0.82, (tP.y + 0.008) * 3.6)));
     albedo *= (1.0 - 0.58 * toolBaseSh);
     exposure *= (1.0 - 0.36 * toolBaseSh);
 
-    float baseD = sdRoundBox(tP - vec2(0.0, 0.002), vec2(0.044, 0.011), 0.004);
-    float poleD = sdSegment(tP, vec2(0.0, 0.006), vec2(0.0, 0.246)) - 0.0062;
-    float finialD = length(tP - vec2(0.0, 0.254)) - 0.0095;
-    float pokerD = sdSegment(tP, vec2(-0.022, 0.022), vec2(-0.018, 0.226)) - 0.0046;
-    float shovelHead = sdRoundBox(tP - vec2(0.022, 0.036), vec2(0.013, 0.018), 0.004);
-    float shovelD = min(sdSegment(tP, vec2(0.022, 0.048), vec2(0.018, 0.226)) - 0.0044, shovelHead);
-    float topBar = sdSegment(tP, vec2(-0.026, 0.232), vec2(0.026, 0.232)) - 0.0048;
+    float baseD = sdRoundBox(tP - vec2(0.0, 0.002), vec2(0.039, 0.010), 0.0035);
+    float poleD = sdSegment(tP, vec2(0.0, 0.005), vec2(0.0, 0.218)) - 0.0055;
+    float finialD = length(tP - vec2(0.0, 0.225)) - 0.0085;
+    float pokerD = sdSegment(tP, vec2(-0.019, 0.020), vec2(-0.016, 0.200)) - 0.0042;
+    float shovelHead = sdRoundBox(tP - vec2(0.019, 0.032), vec2(0.0115, 0.016), 0.0035);
+    float shovelD = min(sdSegment(tP, vec2(0.019, 0.043), vec2(0.016, 0.200)) - 0.0040, shovelHead);
+    float topBar = sdSegment(tP, vec2(-0.023, 0.206), vec2(0.023, 0.206)) - 0.0044;
     float toolD = min(min(min(baseD, poleD), finialD), min(min(pokerD, shovelD), topBar));
     float toolM = invSmooth(-0.0018, 0.0022, toolD);
     if (toolM > 0.001) {
@@ -458,8 +598,8 @@ void bakeAlpineFireplace(vec2 uv, float aspect) {
     }
   }
 
-  // 9. Left Indoor Stacked Woodpile in matte wrought-iron log cradle
-  blendWoodpile(uv, aspect, vec2(0.165, 0.138), 0.84, 0.0, true, albedo, normalXY, rough, gloss, exposure);
+  // 9. Left Indoor Abundant 11-Log Stacked Woodpile in wider matte wrought-iron log cradle
+  blendWoodpile(uv, aspect, vec2(0.158, 0.128), 0.78, 0.0, true, albedo, normalXY, rough, gloss, exposure);
 
   outAlbedo = vec4(albedo, gloss);
   outNormalMat = vec4(clamp(normalXY * 0.5 + 0.5, 0.0, 1.0), clamp(rough, 0.05, 1.0), clamp(exposure, 0.0, 1.0));
@@ -493,52 +633,78 @@ void bakeLofotenAurora(vec2 uv, float aspect) {
     albedo += evalRealConstellations(uv, aspect, skyFade * 0.78, 1.0);
   }
 
-  // 2. Majestic Lofoten / Reinefjord Dramatic Jagged Granite Snow Peaks (soaring flanking spires + central aurora valley!)
+  // 2. Photographic Lofoten / Reinefjord Glacial Granite Massif
+  //    Uses curved descending ridge-spine warping (ZERO vertical origami creases!) + diagonal glacial erosion & soft snow aprons!
   vec2 peaks = evalLofotenPeaks(uv.x, mx);
   float farPeak = peaks.x;
   float nearPeak = peaks.y;
+  float epsM = 0.014;
 
-  // Far soaring glacial range with deep Nordic atmospheric aerial depth
-  float farMask = invSmooth(farPeak - 0.0022, farPeak + 0.0022, uv.y);
+  // Far soaring glacial alpine range with natural diagonal ridge spurs & atmospheric valley depth
+  float farMask = invSmooth(farPeak - 0.0018, farPeak + 0.0018, uv.y);
   if (farMask > 0.001) {
-    float farRel = clamp((farPeak - uv.y) / 0.18, 0.0, 1.0);
-    float facetF = fbm3(vec2(mx * 14.0 + 1.2, uv.y * 22.0)) - fbm3(vec2(mx * 14.0 + 1.55, uv.y * 22.0));
-    float farSnow = smoothstep(farPeak - 0.105, farPeak - 0.006, uv.y)
-                  * smoothstep(0.28, 0.68, fbm3(vec2(mx * 15.0, uv.y * 24.0)) + facetF * 0.55);
-    vec3 farRock = vec3(0.015, 0.036, 0.068) * (0.85 + 0.35 * smoothstep(-0.18, 0.18, facetF));
-    vec3 farGlacier = vec3(0.095, 0.205, 0.285);
-    vec3 farCol = mix(farRock, farGlacier, farSnow);
-    // Subtle turquoise aurora grazing rim along high alpine crests
-    farCol += vec3(0.030, 0.165, 0.175) * smoothstep(farPeak - 0.018, farPeak, uv.y) * 0.42;
-    // Soft glacial valley haze separating far massif from near peaks
-    farCol = mix(farCol, vec3(0.028, 0.065, 0.106), smoothstep(0.25, 0.95, farRel) * 0.42);
+    float farRel = clamp((farPeak - uv.y) / 0.20, 0.0, 1.0);
+    // Warp horizontal sample organically along descending diagonal glacial ridges (eliminates straight vertical seams!)
+    float spineWarp = (fbm3(vec2(mx * 3.8 + 1.2, uv.y * 5.2)) - 0.5) * 0.09 + farRel * 0.045 * sin(mx * 2.8 + 0.9);
+    float wx = uv.x + spineWarp;
+    float fL = evalLofotenPeaks(wx - epsM, (wx - epsM) * aspect).x;
+    float fR = evalLofotenPeaks(wx + epsM, (wx + epsM) * aspect).x;
+    float farSlope = (fR - fL) / (2.0 * epsM);
+
+    // Organic diagonal geological rock strata & alpine snow gullies
+    float diagRidges = fbm4(vec2(mx * 6.8 + farRel * 1.6, uv.y * 12.5 - mx * 1.2));
+    float cragDetail = fbm3(vec2(mx * 26.0, uv.y * 34.0));
+    float litFace = smoothstep(-0.95, 0.95, farSlope * 0.72 + (diagRidges - 0.5) * 1.35);
+
+    float snowBlanket = smoothstep(farPeak - 0.14, farPeak - 0.006, uv.y) * smoothstep(0.26, 0.76, litFace * 0.55 + diagRidges * 0.65);
+    float snowGully = smoothstep(0.54, 0.78, diagRidges) * (0.35 + 0.45 * litFace);
+    float snowAmt = clamp(max(snowBlanket, snowGully * 0.65), 0.0, 1.0);
+
+    vec3 farRock = mix(vec3(0.011, 0.025, 0.048), vec3(0.026, 0.052, 0.088), cragDetail * 0.55 + litFace * 0.45);
+    vec3 farGlacier = mix(vec3(0.046, 0.104, 0.156), vec3(0.118, 0.228, 0.298), 0.28 + 0.72 * litFace);
+    vec3 farCol = mix(farRock, farGlacier, snowAmt);
+    farCol += vec3(0.028, 0.165, 0.172) * smoothstep(farPeak - 0.014, farPeak, uv.y) * (0.32 + 0.42 * litFace);
+    // Luminous misty fjord air separating far alpine peaks from near foreground massif
+    farCol = mix(farCol, vec3(0.026, 0.068, 0.108), smoothstep(0.15, 0.92, farRel) * 0.52);
     albedo = mix(albedo, farCol, farMask);
   }
 
-  // Near jagged Lofoten granite cliffs, steep snow couloirs & fjord waterline mist
-  float nearMask = invSmooth(nearPeak - 0.0022, nearPeak + 0.0022, uv.y);
+  // Near jagged dark Lofoten granite slopes, organic diagonal snow chutes & fjord waterline mist
+  float nearMask = invSmooth(nearPeak - 0.0018, nearPeak + 0.0018, uv.y);
   if (nearMask > 0.001) {
-    float ridgeRim = smoothstep(nearPeak - 0.030, nearPeak, uv.y);
-    float cliffGrad = fbm3(vec2(mx * 20.0, uv.y * 26.0)) - fbm3(vec2(mx * 20.0 + 0.28, uv.y * 26.0));
-    float chute = smoothstep(0.36, 0.72, fbm3(vec2(mx * 22.0, uv.y * 32.0)) + cliffGrad * 0.75);
-    float rockCrag = fbm3(vec2(mx * 42.0, uv.y * 54.0));
-    vec3 darkGranite = mix(vec3(0.007, 0.016, 0.032), vec3(0.022, 0.044, 0.072), rockCrag) * (0.78 + 0.44 * smoothstep(-0.2, 0.2, cliffGrad));
-    vec3 alpineSnow = vec3(0.088, 0.198, 0.262) * (0.82 + 0.32 * smoothstep(-0.18, 0.18, cliffGrad));
-    vec3 nearCol = mix(darkGranite, alpineSnow, chute * (0.38 + 0.92 * ridgeRim));
-    nearCol += vec3(0.032, 0.185, 0.185) * ridgeRim * 0.48;
-    // Delicate Nordic fjord mist hovering right above the distant shoreline
-    float baseMist = invSmooth(0.272, 0.335, uv.y) * (0.52 + 0.48 * fbm3(vec2(mx * 4.2, uv.y * 11.0)));
-    nearCol = mix(nearCol, vec3(0.048, 0.108, 0.156), baseMist * 0.42);
+    float nearRel = clamp((nearPeak - uv.y) / 0.18, 0.0, 1.0);
+    float ridgeRim = smoothstep(nearPeak - 0.016, nearPeak, uv.y);
+    float spineWarpN = (fbm3(vec2(mx * 4.4 - 2.3, uv.y * 6.0)) - 0.5) * 0.085 - nearRel * 0.042 * cos(mx * 3.1);
+    float wxN = uv.x + spineWarpN;
+    float nL = evalLofotenPeaks(wxN - epsM, (wxN - epsM) * aspect).y;
+    float nR = evalLofotenPeaks(wxN + epsM, (wxN + epsM) * aspect).y;
+    float nearSlope = (nR - nL) / (2.0 * epsM);
+
+    float strata = fbm4(vec2(mx * 9.2 - nearRel * 2.1, uv.y * 15.5 + mx * 1.4));
+    float rockMicro = fbm3(vec2(mx * 36.0, uv.y * 46.0));
+    float litFacet = smoothstep(-0.95, 0.95, nearSlope * 0.75 + (strata - 0.5) * 1.40);
+
+    float snowChute = smoothstep(0.52, 0.78, strata * 0.70 + rockMicro * 0.30) * (0.42 + 0.58 * litFacet);
+    float snowCrest = smoothstep(nearPeak - 0.082, nearPeak - 0.004, uv.y) * smoothstep(0.30, 0.74, litFacet * 0.62 + strata * 0.48);
+    float snowMask = clamp(max(snowChute * 0.80, snowCrest), 0.0, 1.0);
+
+    vec3 darkGranite = mix(vec3(0.005, 0.013, 0.026), vec3(0.022, 0.042, 0.068), rockMicro * 0.55 + litFacet * 0.45);
+    vec3 alpineSnow = mix(vec3(0.044, 0.104, 0.152), vec3(0.112, 0.222, 0.288), litFacet);
+    vec3 nearCol = mix(darkGranite, alpineSnow, snowMask);
+    nearCol += vec3(0.032, 0.195, 0.185) * ridgeRim * (0.35 + 0.40 * litFacet);
+    // Soft Nordic fjord mist hugging the waterline
+    float baseMist = invSmooth(0.270, 0.334, uv.y) * (0.50 + 0.50 * fbm3(vec2(mx * 4.2, uv.y * 11.0)));
+    nearCol = mix(nearCol, vec3(0.040, 0.098, 0.144), baseMist * 0.48);
     albedo = mix(albedo, nearCol, nearMask);
   }
 
-  // 3. Calm Arctic Fjord Lake (uv.y: shoreH .. lakeTop)
+  // 3. Calm Arctic Fjord Lake (uv.y: shoreH .. lakeTop, organic sweeping cove contour!)
   float lakeTop = 0.278;
-  float shoreH = 0.194 + 0.011 * sin(mx * 2.6 + 0.4) + 0.006 * tNoise(vec2(mx * 6.5, 2.1));
-  float lakeMask = invSmooth(lakeTop - 0.0025, lakeTop + 0.0025, uv.y)
-                 * smoothstep(shoreH - 0.003, shoreH + 0.003, uv.y);
+  float shoreH = evalAuroraShore(uv.x, mx);
+  float lakeMask = invSmooth(lakeTop - 0.0022, lakeTop + 0.0022, uv.y)
+                 * smoothstep(shoreH - 0.0028, shoreH + 0.0028, uv.y);
   if (lakeMask > 0.001) {
-    vec3 waterBase = mix(vec3(0.008, 0.024, 0.048), vec3(0.014, 0.036, 0.064), smoothstep(shoreH, lakeTop, uv.y));
+    vec3 waterBase = mix(vec3(0.007, 0.022, 0.044), vec3(0.014, 0.036, 0.064), smoothstep(shoreH, lakeTop, uv.y));
     albedo = mix(albedo, waterBase, lakeMask);
     normalXY = mix(normalXY, vec2(0.0), lakeMask);
     rough = mix(rough, 0.12, lakeMask);
@@ -546,15 +712,15 @@ void bakeLofotenAurora(vec2 uv, float aspect) {
     exposure = mix(exposure, 0.08, lakeMask);
   }
 
-  // 3b. Distant Mist-Veiled Boreal Conifer Treeline along the Far Fjord Shoreline (scale & landscape depth!)
-  if (uv.y > lakeTop - 0.004 && uv.y < lakeTop + 0.052) {
-    float farBayGap = smoothstep(0.06, 0.20, abs(uv.x - 0.50));
-    float farForest = (0.006 + 0.024 * fbm3(vec2(mx * 18.0 + 3.1, 1.2))
-                    + 0.014 * pow(0.5 + 0.5 * sin(mx * 88.0 + fbm3(vec2(mx * 14.0, 2.5)) * 7.0), 2.4)) * farBayGap;
-    float ffMask = invSmooth(lakeTop + farForest - 0.002, lakeTop + farForest + 0.002, uv.y)
+  // 3b. Distant Mist-Veiled Boreal Conifer Treeline along the Far Fjord Shoreline (fine needle rhythm!)
+  if (uv.y > lakeTop - 0.004 && uv.y < lakeTop + 0.048) {
+    float farBayGap = smoothstep(0.08, 0.24, abs(uv.x - 0.50));
+    float spireWave = pow(0.5 + 0.5 * sin(mx * 105.0 + fbm3(vec2(mx * 16.0, 2.5)) * 6.5), 2.8);
+    float farForest = (0.005 + 0.018 * fbm3(vec2(mx * 18.0 + 3.1, 1.2)) + 0.013 * spireWave) * farBayGap;
+    float ffMask = invSmooth(lakeTop + farForest - 0.0018, lakeTop + farForest + 0.0018, uv.y)
                  * smoothstep(lakeTop - 0.002, lakeTop + 0.002, uv.y) * smoothstep(0.003, 0.008, farForest);
     if (ffMask > 0.001) {
-      vec3 farPine = mix(vec3(0.008, 0.022, 0.038), vec3(0.038, 0.082, 0.118), 0.32);
+      vec3 farPine = mix(vec3(0.008, 0.022, 0.038), vec3(0.036, 0.082, 0.118), 0.36);
       albedo = mix(albedo, farPine, ffMask * 0.92);
       gloss = mix(gloss, 0.04, ffMask);
     }
@@ -578,122 +744,137 @@ void bakeLofotenAurora(vec2 uv, float aspect) {
     }
   }
 
-  // 5. Majestic Photorealistic Snow-Laden Nordic Spruce Forest Framing Left & Right Fjord Shores!
-  //    3 organic depth rows of ragged, asymmetric snow-draped boreal spruces (NOT geometric triangles, NOT low rocks!)
-  //    Keeps the central fjord bay & rorbuer cabins wide open while rising majestically up the flanks!
-  float treeZone = smoothstep(0.15, 0.34, abs(uv.x - 0.52));
-  if (treeZone > 0.01 && uv.y > shoreH - 0.015 && uv.y < shoreH + 0.34) {
+  // 5. Wild Organic Boreal Nordic Spruce Woods Framing Left & Right Fjord Shores!
+  //    Overlapping natural stands of asymmetric, irregular, feathery-needled spruces with organic snow pockets (ZERO chevron stripes!)
+  float treeZone = smoothstep(0.18, 0.34, abs(uv.x - 0.52));
+  if (treeZone > 0.01 && uv.y > shoreH - 0.020 && uv.y < shoreH + 0.36) {
     for (int row = 0; row < 3; row++) {
       float fRow = float(row);
-      float spacing = row == 0 ? 0.058 : (row == 1 ? 0.088 : 0.128);
-      float offset  = row == 0 ? 0.013 : (row == 1 ? 0.051 : 0.097);
+      float spacing = row == 0 ? 0.042 : (row == 1 ? 0.068 : 0.106);
+      float offset  = row == 0 ? 0.017 : (row == 1 ? 0.053 : 0.094);
       float baseId  = floor((mx + offset) / spacing);
-      // Check neighbor cells [-1, 0, +1] so tall wide boughs overlap naturally without cell-edge clipping!
       for (int nb = -1; nb <= 1; nb++) {
         float id = baseId + float(nb);
         float seed = hash21(vec2(id, fRow * 9.7 + 2.3));
         float hRnd = hash21(vec2(id, 5.1 + fRow * 3.1));
         float wRnd = hash21(vec2(id, 12.7 + fRow * 1.7));
-        float clump = smoothstep(0.18, 0.70, tNoise(vec2(id * 0.44 + fRow * 3.1, 2.4)));
+        float clump = smoothstep(0.14, 0.66, tNoise(vec2(id * 0.36 + fRow * 3.1, 2.4)));
         if (clump < 0.14) continue;
 
-        float centerX = (id + 0.5 + (seed - 0.5) * 0.62) * spacing - offset;
+        float centerX = (id + 0.5 + (seed - 0.5) * 0.68) * spacing - offset;
         float treeUvX = centerX / max(aspect, 0.5);
-        // Protect central fjord view & distant red cabins (x ≈ 0.74..0.78) from being blocked by tall foreground trees!
-        float localZone = smoothstep(0.15, 0.33, abs(treeUvX - 0.52));
-        float cabinClear = 1.0 - 0.62 * exp(-pow((treeUvX - 0.755) / 0.065, 2.0));
-        if (localZone < 0.08) continue;
+        float localZone = smoothstep(0.18, 0.33, abs(treeUvX - 0.52));
+        float cabinClear = 1.0 - 0.80 * exp(-pow((treeUvX - 0.755) / 0.072, 2.0));
+        if (localZone < 0.14) continue;
 
-        float baseShift = (row == 0 ? 0.002 : (row == 1 ? -0.003 : -0.009)) + (seed - 0.5) * 0.005;
-        float h = (0.068 + 0.165 * hRnd * (0.45 + 0.55 * clump)) * localZone * cabinClear * (row == 0 ? 0.72 : (row == 1 ? 1.02 : 1.24));
-        float w = h * (0.28 + 0.12 * wRnd);
-        vec2 lp = vec2(mx - centerX, uv.y - (shoreH + baseShift));
-        if (lp.y < -0.008 || lp.y > h * 1.05 || abs(lp.x) > w * 1.25) continue;
+        float treeShore = evalAuroraShore(treeUvX, centerX);
+        float baseShift = (row == 0 ? 0.002 : (row == 1 ? -0.004 : -0.011)) + (seed - 0.5) * 0.005;
+        float h = (0.068 + 0.165 * hRnd * (0.45 + 0.55 * clump)) * localZone * cabinClear * (row == 0 ? 0.66 : (row == 1 ? 0.96 : 1.24));
+        if (h < 0.050) continue;
+        float w = h * (0.25 + 0.11 * wRnd);
+        vec2 lp = vec2(mx - centerX, uv.y - (treeShore + baseShift));
+        if (lp.y < -0.008 || lp.y > h * 1.05 || abs(lp.x) > w * 1.38) continue;
 
         float tH = clamp(lp.y / max(h, 0.01), 0.0, 1.0);
-        // Subtle natural trunk lean & slender dark bole peeking at bottom
-        float sway = (seed - 0.5) * 0.025 * tH * tH;
+        float sway = (seed - 0.5) * 0.026 * tH * tH;
         float dx = lp.x - sway;
         float adx = abs(dx);
         float sideSign = dx >= 0.0 ? 1.0 : -1.0;
 
-        // Organic ragged conifer crown: irregular drooping asymmetric boughs + FBM needle perforation (ZERO triangle look!)
-        float tierFreq = 5.5 + 3.5 * seed;
-        float droop = tH + adx / max(w, 0.01) * 0.18;
-        float boughWave = fract(droop * tierFreq + seed * 3.7 + sideSign * 0.17);
-        float boughJut = 0.64 + 0.50 * pow(1.0 - boughWave, 1.35);
-        float branchNoise = fbm3(vec2(lp.x * 54.0 + seed * 19.0, lp.y * 46.0 + fRow * 7.3));
-        float fineNeedle  = fbm3(vec2(lp.x * 115.0 - seed * 11.0, lp.y * 105.0));
-        float asymm = 0.78 + 0.44 * fbm3(vec2(sideSign * 1.7 + seed * 8.0, tH * 7.5));
+        // Organic wild conifer crown: domain-warped asymmetrical bough clusters + feathery needle fringe (ZERO uniform stripes!)
+        vec2 bUv = vec2(lp.x * 52.0 + seed * 23.0, lp.y * 46.0 + fRow * 11.0);
+        float bWarp = (fbm3(bUv * 0.55) - 0.5) * 0.36;
+        float boughF = 5.4 + 4.2 * seed;
+        float normX = adx / max(w * (1.0 - tH * 0.72), 0.006);
+        float droop = tH + normX * 0.15 + bWarp * 0.10;
+        float bWave = sin((droop * boughF + sideSign * 0.24 + seed * 6.0) * 6.28318) * 0.5 + 0.5;
+        float asymm = 0.68 + 0.64 * fbm3(vec2(sideSign * 1.9 + seed * 9.0, tH * 6.8 + bWarp));
+        float frond = fbm3(vec2(lp.x * 155.0 - seed * 15.0, lp.y * 125.0 + lp.x * 40.0));
+        float clumpNoise = fbm3(bUv + vec2(bWarp * 4.0, -bWarp * 3.0));
 
-        float crownProfile = pow(max(1.0 - tH, 0.0), 0.78) * smoothstep(0.06, 0.20, tH);
-        float halfW = w * crownProfile * boughJut * asymm * (0.68 + 0.64 * branchNoise);
-        float edgeDist = adx - halfW + (fineNeedle - 0.5) * w * 0.24;
-        float foliageMask = invSmooth(-0.0032, 0.0028, edgeDist) * smoothstep(0.05, 0.14, tH) * invSmooth(0.96, 1.02, tH);
+        float crownProfile = pow(max(1.0 - tH, 0.0), 0.84) * smoothstep(0.03, 0.16, tH);
+        float halfW = w * crownProfile * asymm * (0.58 + 0.44 * bWave) * (0.64 + 0.62 * clumpNoise);
+        float edgeDist = adx - halfW + (frond - 0.5) * w * 0.22;
+        float foliageMask = invSmooth(-0.0022, 0.0020, edgeDist) * smoothstep(0.03, 0.10, tH) * invSmooth(0.95, 1.02, tH);
 
-        // Dark woody trunk supporting the lower boughs
-        float trunkW = w * 0.095 * (1.0 - tH * 0.72);
-        float trunkMask = invSmooth(trunkW - 0.0018, trunkW + 0.0018, adx) * smoothstep(-0.004, 0.004, lp.y) * invSmooth(0.22, 0.34, tH);
+        float trunkW = w * 0.078 * (1.0 - tH * 0.76);
+        float trunkMask = invSmooth(trunkW - 0.0014, trunkW + 0.0014, adx) * smoothstep(-0.004, 0.004, lp.y) * invSmooth(0.18, 0.28, tH);
         float treeMask = clamp(max(foliageMask, trunkMask), 0.0, 1.0);
 
         if (treeMask > 0.005) {
-          // Irregular wind-drifted snow clumps resting on upper surfaces of drooping boughs!
-          float boughTop = smoothstep(0.32, 0.78, boughWave) * smoothstep(0.18, 0.92, tH);
-          float snowClump = boughTop * smoothstep(0.38, 0.74, branchNoise * 0.65 + fineNeedle * 0.35) * foliageMask;
+          // Scattered organic snow tufts nestled randomly onto upper branch clusters (NOT regular stripes!)
+          float snowField = fbm3(vec2(lp.x * 46.0 + seed * 17.0, lp.y * 54.0 - 2.1));
+          float snowPocket = smoothstep(0.46, 0.78, snowField * 0.62 + bWave * 0.28 + frond * 0.22)
+                           * smoothstep(0.16, 0.92, tH) * smoothstep(0.10, 0.65, normX + 0.25) * foliageMask;
 
-          vec3 pineCore = row == 0 ? vec3(0.011, 0.028, 0.044) : (row == 1 ? vec3(0.006, 0.016, 0.025) : vec3(0.004, 0.011, 0.017));
-          vec3 pineRim  = vec3(0.016, 0.044, 0.054);
-          vec3 snowCol  = row == 0 ? vec3(0.065, 0.142, 0.195) : (row == 1 ? vec3(0.088, 0.188, 0.248) : vec3(0.105, 0.215, 0.278));
-          vec3 col = mix(pineCore, pineRim, smoothstep(0.45, 0.85, fineNeedle) * 0.55);
-          col = mix(col, snowCol, snowClump * (0.62 + 0.14 * fRow));
-          // Dark bark on lower exposed trunk
+          vec3 deepPine = row == 0 ? vec3(0.009, 0.025, 0.042) : (row == 1 ? vec3(0.005, 0.015, 0.023) : vec3(0.003, 0.010, 0.016));
+          vec3 midPine  = vec3(0.013, 0.036, 0.044);
+          vec3 snowTuft = row == 0 ? vec3(0.062, 0.138, 0.192) : (row == 1 ? vec3(0.088, 0.184, 0.246) : vec3(0.108, 0.215, 0.278));
+
+          vec3 col = mix(deepPine, midPine, smoothstep(0.42, 0.85, frond) * 0.52);
+          col = mix(col, snowTuft, snowPocket * (0.64 + 0.12 * fRow));
+          // Delicate emerald-teal aurora edge kiss on outer needle silhouettes
+          float outerRim = smoothstep(-0.004, 0.0015, edgeDist) * foliageMask * smoothstep(0.30, 0.95, tH);
+          col += vec3(0.018, 0.095, 0.092) * outerRim * (0.35 + 0.35 * fRow);
+
           if (trunkMask > foliageMask) {
-            col = vec3(0.012, 0.010, 0.012);
+            col = vec3(0.010, 0.009, 0.011);
           }
-          // Atmospheric shoreline mist separates back spruce grove from tall foreground silhouettes
           if (row == 0) {
-            col = mix(col, vec3(0.032, 0.072, 0.108), 0.30 * (1.0 - tH * 0.35));
+            col = mix(col, vec3(0.028, 0.070, 0.106), 0.34 * (1.0 - tH * 0.30));
+          } else if (row == 1) {
+            col = mix(col, vec3(0.018, 0.046, 0.072), 0.12 * (1.0 - tH * 0.40));
           }
-          // Inner trees facing the campfire receive subtle warm orange bounce on their fire-facing needles!
-          float fireSide = invSmooth(0.14, 0.45, abs(treeUvX - 0.52));
-          albedo = mix(albedo, col, treeMask * 0.96);
-          normalXY = mix(normalXY, vec2(sideSign * 0.38 + (branchNoise - 0.5) * 0.25, 0.36), treeMask);
+
+          float fireSide = invSmooth(0.16, 0.46, abs(treeUvX - 0.52));
+          albedo = mix(albedo, col, treeMask * 0.98);
+          normalXY = mix(normalXY, vec2(sideSign * 0.38 + (clumpNoise - 0.5) * 0.26, 0.36), treeMask);
           rough = mix(rough, 0.90, treeMask);
           gloss = mix(gloss, 0.05, treeMask);
-          exposure = mix(exposure, (row == 0 ? 0.10 : (row == 1 ? 0.22 : 0.34)) * (0.45 + 0.55 * fireSide), treeMask);
+          exposure = mix(exposure, (row == 0 ? 0.08 : (row == 1 ? 0.20 : 0.36)) * (0.40 + 0.60 * fireSide), treeMask);
         }
       }
     }
   }
 
-  // 6. Foreground Arctic Snowy Shore + Sculpted Snowdrifts + Melted-Snow Campfire Pit
+  // 6. Sculpted Luminous Arctic Snowfield (3D Wind-Carved Sastrugi Snowdrifts + Organic Cove Lip + Melted Campfire Pit!)
   vec2 fireUv = vec2(0.54, 0.132);
-  float groundMask = invSmooth(shoreH - 0.003, shoreH + 0.003, uv.y);
+  float groundMask = invSmooth(shoreH - 0.0028, shoreH + 0.0028, uv.y);
   if (groundMask > 0.001) {
-    // Snowdrift height field & analytical gradient for crisp snow normals
-    vec2 driftCoord = vec2(mx * 8.5, uv.y * 28.0);
-    float hC = fbm3(driftCoord);
-    float hX = fbm3(driftCoord + vec2(0.08, 0.0));
-    float hY = fbm3(driftCoord + vec2(0.0, 0.08));
-    vec2 snowNorm = vec2((hC - hX) * 2.4, 0.55 + (hC - hY) * 1.8);
+    // Perspective-foreshortened multi-scale wind-carved snowdrifts (macro rolling berms + fine oblique sastrugi ripples!)
+    float perspS = 0.22 / max(shoreH + 0.055 - uv.y, 0.032);
+    vec2 macroUv = vec2(mx * 3.4 + uv.y * 2.2, perspS * 0.48);
+    vec2 sastrugiUv = vec2(mx * 9.5 + uv.y * 7.5, perspS * 1.45);
+    float eH = 0.045;
+    float h0 = fbm3(macroUv) * 0.68 + fbm3(sastrugiUv) * 0.32;
+    float hX = fbm3(macroUv + vec2(eH, 0.0)) * 0.68 + fbm3(sastrugiUv + vec2(eH * 2.2, 0.0)) * 0.32;
+    float hY = fbm3(macroUv + vec2(0.0, eH)) * 0.68 + fbm3(sastrugiUv + vec2(0.0, eH * 2.2)) * 0.32;
+    vec2 snowNorm = clamp(vec2((h0 - hX) * 5.2, 0.48 + (h0 - hY) * 4.2), vec2(-0.85), vec2(0.85));
 
-    // Arctic Blue Hour deep twilight snow base (rich contrast against golden campfire!)
-    vec3 coldSnow = mix(vec3(0.016, 0.042, 0.076), vec3(0.054, 0.118, 0.168), hC);
-    float sparkle = smoothstep(0.90, 0.98, texture(uNoiseTex, vec2(mx * 4.2, uv.y * 6.5)).a);
-    coldSnow += vec3(0.10, 0.26, 0.34) * sparkle * 0.22;
+    // Rich sculptural twilight snow shading: deep Nordic cobalt troughs vs luminous aurora-silver drift crests!
+    float crest = smoothstep(0.28, 0.78, h0);
+    float depthFade = smoothstep(0.0, shoreH, uv.y);
+    vec3 troughCol = vec3(0.012, 0.032, 0.064);
+    vec3 crestCol  = vec3(0.072, 0.156, 0.222);
+    vec3 coldSnow = mix(troughCol, crestCol, crest) * (0.78 + 0.28 * depthFade);
 
-    // Melted-snow wet-earth/gravel ring directly beneath campfire (grounding!)
+    // Subtle crisp dark wet-ice & pebble shoreline lip right where the curved snowbank meets fjord water!
+    float shoreLip = smoothstep(shoreH - 0.012, shoreH - 0.001, uv.y);
+    float shorePebble = fbm3(vec2(mx * 38.0, uv.y * 60.0));
+    coldSnow = mix(coldSnow, vec3(0.010, 0.022, 0.036) * (0.7 + 0.6 * shorePebble), shoreLip * 0.68);
+
+    // Melted-snow dark wet-earth/gravel depression directly beneath the campfire stone ring
     vec2 cf = vec2((uv.x - fireUv.x) * aspect, (uv.y - (fireUv.y - 0.008)) * 2.55);
     float meltNoise = (fbm3(cf * 5.0) - 0.5) * 0.055;
-    float meltRing = invSmooth(0.155, 0.265, length(cf) + meltNoise);
-    vec3 wetEarth = mix(vec3(0.010, 0.010, 0.012), vec3(0.032, 0.025, 0.021), fbm3(cf * 14.0));
-    vec3 groundCol = mix(coldSnow, wetEarth, meltRing * 0.95);
+    float meltRing = invSmooth(0.155, 0.270, length(cf) + meltNoise);
+    vec3 wetEarth = mix(vec3(0.009, 0.009, 0.011), vec3(0.030, 0.023, 0.019), fbm3(cf * 14.0));
+    vec3 groundCol = mix(coldSnow, wetEarth, meltRing * 0.94);
 
     albedo = mix(albedo, groundCol, groundMask);
     normalXY = mix(normalXY, mix(snowNorm, vec2(0.0, 0.8), meltRing), groundMask);
-    rough = mix(rough, mix(0.65, 0.45, meltRing), groundMask);
-    gloss = mix(gloss, mix(0.22 + sparkle * 0.45, 0.35, meltRing), groundMask);
-    exposure = mix(exposure, 0.95, groundMask);
+    rough = mix(rough, mix(0.58, 0.44, meltRing), groundMask);
+    gloss = mix(gloss, mix(0.28 + crest * 0.22, 0.35, meltRing), groundMask);
+    exposure = mix(exposure, 0.96, groundMask);
   }
 
   // 7. Back Half of Sculpted Campfire Stone Ring (behind the logs; front stones render OVER logs in scene.glsl.js!)
@@ -702,7 +883,7 @@ void bakeLofotenAurora(vec2 uv, float aspect) {
   if (length(fp) < 0.38) {
     for (int i = 0; i < 7; i++) {
       float fi = float(i);
-      float ang = 0.18 + fi * 0.465; // Upper/back semicircle (behind fire logs)
+      float ang = 0.18 + fi * 0.465;
       vec2 sc = vec2(cos(ang) * 0.235, sin(ang) * 0.058 - 0.018);
       vec2 sp = fp - sc;
       float rJit = 0.034 + 0.010 * hash21(vec2(fi, 5.1));
@@ -723,11 +904,10 @@ void bakeLofotenAurora(vec2 uv, float aspect) {
     }
   }
 
-  // 8. Left-front snow-dusted firewood pile (nestled naturally into the Arctic snowbank)
+  // 8. Left-front abundant 11-log snow-dusted firewood pile (nestled deeply into Arctic snowbank)
   vec3 snowBase = albedo;
   vec3 pileAlb = albedo;
-  float isPile = blendWoodpile(uv, aspect, vec2(0.22, 0.112), 0.56, 0.78, false, pileAlb, normalXY, rough, gloss, exposure);
-  // Keep contact shadow on surrounding snow, tint only log surfaces to cold Arctic twilight + snow-drift lap
+  float isPile = blendWoodpile(uv, aspect, vec2(0.215, 0.112), 0.56, 0.78, false, pileAlb, normalXY, rough, gloss, exposure);
   float snowLap = invSmooth(0.052, 0.082, uv.y + (tNoise(vec2(mx * 8.0, 1.5)) - 0.5) * 0.014);
   albedo = mix(pileAlb, mix(pileAlb * vec3(0.32, 0.42, 0.54), snowBase, snowLap * 0.82), isPile);
 
@@ -927,8 +1107,8 @@ void bakeStarryBeach(vec2 uv, float aspect) {
     }
   }
 
-  // 6. Grounding shadow for left sun-bleached driftwood woodpile nestled in beach sand
-  blendWoodpile(uv, aspect, vec2(0.205, 0.110), 0.54, 0.0, false, albedo, normalXY, rough, gloss, exposure);
+  // 6. Grounding shadow for left abundant 11-log sun-bleached driftwood woodpile nestled in beach sand
+  blendWoodpile(uv, aspect, vec2(0.200, 0.110), 0.54, 0.0, false, albedo, normalXY, rough, gloss, exposure);
 
   outAlbedo = vec4(max(albedo, 0.0), clamp(gloss, 0.0, 1.0));
   outNormalMat = vec4(clamp(normalXY * 0.5 + 0.5, 0.0, 1.0), clamp(rough, 0.05, 1.0), clamp(exposure, 0.0, 1.0));

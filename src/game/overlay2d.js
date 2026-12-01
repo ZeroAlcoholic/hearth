@@ -129,8 +129,8 @@ function makeOrganicGrainTile(size = 128) {
  * Zero runtime vector clipart look & <0.08ms/frame drawImage cost!
  */
 function makeRibeyeTextures() {
-  const W = 200;
-  const H = 150;
+  const W = 240;
+  const H = 180;
   const cx = W * 0.50;
   const cy = H * 0.46;
 
@@ -163,9 +163,9 @@ function makeRibeyeTextures() {
 
     for (let y = 0; y < H; y++) {
       for (let x = 0; x < W; x++) {
-        const nx = (x - cx) / 82.0;
-        const ny = (y - cy) / 68.0;
-        const nySide = (y - (cy + 14.0)) / 68.0;
+        const nx = (x - cx) / 98.0;
+        const ny = (y - cy) / 82.0;
+        const nySide = (y - (cy + 16.5)) / 82.0;
 
         const dTop = ribeyeSDF(nx, ny);
         const dSide = ribeyeSDF(nx, nySide);
@@ -507,8 +507,11 @@ export class Overlay2D {
 
     const light = state.getLightingSample();
     const firePos = state.getFireScreenPos();
-    const fx = firePos.x * w;
-    const fy = firePos.y * h;
+    const fgOff = state.getParallaxOffset('fg');
+    const fx = (firePos.x + fgOff.dx) * w;
+    const fy = (firePos.y + fgOff.dy) * h;
+    const pDx = fgOff.dx * w;
+    const pDy = fgOff.dy * h;
     const sprites = this.sprites;
     const fireplaceW = state.getThemeWeight(0);
     const auroraW = state.getThemeWeight(1);
@@ -546,8 +549,8 @@ export class Overlay2D {
       if (life <= 0) continue;
       const frac = life / pArr[i + 5];
       const fade = Math.sin(frac * Math.PI);
-      const px = pArr[i] * w;
-      const py = pArr[i + 1] * h;
+      const px = pArr[i] * w + pDx;
+      const py = pArr[i + 1] * h + pDy;
       const rad = pArr[i + 6] * uiScale;
       const type = pArr[i + 7];
 
@@ -658,8 +661,8 @@ export class Overlay2D {
     for (let i = 0; i < sArr.length; i += 8) {
       const life = sArr[i + 4];
       if (life <= 0) continue;
-      const sx = sArr[i] * w;
-      const sy = sArr[i + 1] * h;
+      const sx = sArr[i] * w + pDx;
+      const sy = sArr[i + 1] * h + pDy;
       if (sx < -20 || sx > w + 20 || sy < -20 || sy > h + 20) continue;
       const frac = life / sArr[i + 5];
       const alpha = Math.min(1, frac * 2.2) * (0.65 + 0.35 * Math.sin(state.time * 18 + i));
@@ -694,13 +697,13 @@ export class Overlay2D {
       const ayNorm = aArr[i + 1];
       let flueFade = 1.0;
       if (indoors > 0.05) {
-        // Hearth arch sits around y=0.48..0.54 in top-down screen space
-        const archFade = Math.max(0, Math.min(1, (ayNorm - 0.455) / 0.085));
+        // Pulled-back hearth arch sits around y=0.51..0.56 in top-down screen space
+        const archFade = Math.max(0, Math.min(1, (ayNorm - 0.505) / 0.085));
         flueFade = lerp(1.0, archFade, indoors);
         if (flueFade < 0.02) continue;
       }
-      const ax = axNorm * w;
-      const ay = ayNorm * h;
+      const ax = axNorm * w + pDx;
+      const ay = ayNorm * h + pDy;
       const sc = (aMeta ? aMeta[m] : 1.0) * uiScale;
       const shape = aMeta ? (aMeta[m + 1] | 0) : 0;
       const emberPulse = 0.55 + 0.45 * Math.sin(state.time * 16.0 + i * 1.9);
@@ -806,16 +809,18 @@ export class Overlay2D {
       }
     }
 
-    // 8. Thrown Parabolic Items (Nestled INSIDE the hearth flames during settle with foreground licking flame veil!)
+    // 8. Thrown Parabolic Items (100% parallax-locked to static WebGL hearth/campfire once landed!)
     for (let i = 0; i < particles.thrown.length; i++) {
       const it = particles.thrown[i];
       if (!it.active) continue;
-      const x = it.x * w;
-      const y = it.y * h;
-      const gy = it.groundY * h;
+      // Smoothly lock from screen-space hand release (0) into WebGL world-space hearth plane (1) on landing
+      const parLock = it.phase === 'settle' ? 1.0 : (it.progress * it.progress);
+      const x = it.x * w + pDx * parLock;
+      const y = it.y * h + pDy * parLock;
+      const gy = it.groundY * h + pDy * parLock;
       const alt = Math.max(0, it.groundY - it.y);
       const isOak = it.itemId === 'oak';
-      const itemBoost = isOak ? 1.48 : (it.itemId === 'paper' ? 1.24 : 1.08);
+      const itemBoost = isOak ? 1.44 : (it.itemId === 'paper' ? 1.24 : 1.08);
 
       if (it.phase === 'flight') {
         const p = it.progress;
@@ -828,18 +833,18 @@ export class Overlay2D {
         ctx.fill();
 
         // Smooth depth perspective receding INTO the hearth as item approaches fire core!
-        const sc = lerp(1.24, 0.92, p) * itemBoost * uiScale;
+        const sc = lerp(1.22, 0.90, p) * itemBoost * uiScale;
         this._drawItemSprite(ctx, it.itemId, x, y, it.angle, sc, 1.0, light, p, 0);
         if (p > 0.84) {
           this._drawFlameEngulfVeil(ctx, x, y, (p - 0.84) / 0.16, sc, state.time + i * 2.1, light);
         }
       } else {
         const sp = Math.min(1.0, it.settleTime / Math.max(0.01, it.settleDuration));
-        const alpha = sp > 0.54 ? Math.max(0, (1.0 - sp) / 0.46) * 0.90 : 0.90;
-        const sc = lerp(0.92, 0.82, sp) * itemBoost * uiScale;
+        const alpha = sp > 0.58 ? Math.max(0, (1.0 - sp) / 0.42) * 0.92 : 0.92;
+        const sc = lerp(0.90, 0.82, sp) * itemBoost * uiScale;
         this._drawItemSprite(ctx, it.itemId, x, y, it.angle, sc, alpha, light, 1.0, sp);
         // Licking foreground fire tongues & warm ember haze wrapping OVER the item so it sits INSIDE the fire!
-        const veilAmt = Math.sin(Math.min(1, sp * 1.15) * Math.PI) * 0.85 + (1 - sp) * 0.35;
+        const veilAmt = Math.sin(Math.min(1, sp * 1.15) * Math.PI) * 0.92 + (1 - sp) * 0.40;
         this._drawFlameEngulfVeil(ctx, x, y, Math.min(1, veilAmt), sc, state.time + i * 2.1, light);
       }
     }
@@ -1309,47 +1314,47 @@ export class Overlay2D {
       ctx.fillStyle = subG;
       ctx.fillRect(-mw * 0.6, -mh * 0.6, mw * 1.2, mh * 1.4);
 
-      // True 3D cylindrical roll: 4 angle-anchored caramelization bands physically wrap over top & bottom!
+      // True 3D cylindrical roll: 4 soft organic toasted-caramel bands physically wrap over the marshmallow!
       const bandSeeds = [
-        [-mw * 0.18, 5.8, 3.0,  0.14],
-        [ mw * 0.14, 5.0, 2.5, -0.20],
-        [-mw * 0.02, 6.4, 2.8,  0.08],
-        [ mw * 0.22, 4.2, 2.2, -0.14]
+        [-mw * 0.16, 10.5, 5.2,  0.10],
+        [ mw * 0.14,  9.5, 4.8, -0.14],
+        [-mw * 0.02, 11.2, 5.4,  0.06],
+        [ mw * 0.18,  8.6, 4.4, -0.10]
       ];
       for (let q = 0; q < 4; q++) {
         const qDone = r.sides[q];
         if (qDone < 0.28) continue;
         const bAng = r.angle - q * (Math.PI * 0.5);
         const visCos = Math.cos(bAng);
-        if (visCos < -0.15) continue; // Currently hidden on back side of cylinder
-        const by = mh * 0.44 * Math.sin(bAng);
+        if (visCos < -0.15) continue;
+        const by = mh * 0.42 * Math.sin(bAng);
         const fore = Math.max(0.24, Math.abs(visCos));
         const toastAmt = Math.min(1, (qDone - 0.28) / 0.50);
-        // Stays appetizing toasted amber-brown through 1.05 before gradually blackening!
         const charF = Math.max(0, Math.min(1, (qDone - 1.04) / 0.32));
         const [bx, rx, ry, rot] = bandSeeds[q];
-        // Outer toasted caramel -> blackened char ring
-        ctx.fillStyle = charF > 0.45
-          ? `rgba(22, 12, 7, ${(0.82 * toastAmt * fore).toFixed(3)})`
-          : `rgba(138, 66, 20, ${(0.56 * toastAmt * fore).toFixed(3)})`;
+        // Soft feathered radial caramel crust (looks authentically fire-toasted, zero hard oval sticker spots!)
+        const bg = ctx.createRadialGradient(bx, by, 1.0, bx, by, rx);
+        if (charF > 0.45) {
+          bg.addColorStop(0, `rgba(24, 13, 8, ${(0.78 * toastAmt * fore).toFixed(3)})`);
+          bg.addColorStop(0.65, `rgba(74, 34, 14, ${(0.45 * toastAmt * fore).toFixed(3)})`);
+          bg.addColorStop(1, 'rgba(74, 34, 14, 0)');
+        } else {
+          bg.addColorStop(0, `rgba(156, 78, 22, ${(0.52 * toastAmt * fore).toFixed(3)})`);
+          bg.addColorStop(0.55, `rgba(208, 126, 42, ${(0.34 * toastAmt * fore).toFixed(3)})`);
+          bg.addColorStop(1, 'rgba(208, 126, 42, 0)');
+        }
+        ctx.fillStyle = bg;
         ctx.beginPath();
         ctx.ellipse(bx, by, rx, ry * fore, rot, 0, Math.PI * 2);
         ctx.fill();
-        // Glossy puffed golden-caramel sugar blister core
-        if (charF < 0.72) {
-          ctx.fillStyle = `rgba(224, 144, 56, ${(0.42 * toastAmt * (1 - charF) * fore).toFixed(3)})`;
-          ctx.beginPath();
-          ctx.ellipse(bx - rx * 0.12, by - ry * 0.12 * fore, rx * 0.54, ry * 0.48 * fore, rot, 0, Math.PI * 2);
-          ctx.fill();
-        }
         // Subtle molten gooey crack on golden toasted side
         if (qDone > 0.58 && qDone < 1.15 && fore > 0.45) {
-          ctx.strokeStyle = `rgba(255, 246, 224, ${(0.58 * fore).toFixed(3)})`;
-          ctx.lineWidth = 1.25;
+          ctx.strokeStyle = `rgba(255, 246, 224, ${(0.46 * fore).toFixed(3)})`;
+          ctx.lineWidth = 1.1;
           ctx.lineCap = 'round';
           ctx.beginPath();
-          ctx.moveTo(bx - rx * 0.55, by);
-          ctx.quadraticCurveTo(bx, by + 1.8 * fore, bx + rx * 0.55, by - 0.6);
+          ctx.moveTo(bx - rx * 0.38, by);
+          ctx.quadraticCurveTo(bx, by + 1.4 * fore, bx + rx * 0.38, by - 0.5);
           ctx.stroke();
         }
       }
@@ -1405,14 +1410,34 @@ export class Overlay2D {
       ctx.quadraticCurveTo(0, mh * 0.56 + meltSag * 1.15, mw * 0.34, mh * 0.46 + meltSag * 0.8);
       ctx.stroke();
 
-      // Perfect golden caramel specular sheen
+      // Perfect golden caramel specular sheen + delicate appetizing warm sparkle glints!
       const summary = state.getRoastSummary();
       if (summary.stage === 'perfect' && !r.onFire) {
         const glint = 0.58 + 0.42 * Math.sin(state.time * 5.2);
-        ctx.fillStyle = `rgba(255, 244, 196, ${(glint * 0.85).toFixed(3)})`;
+        ctx.fillStyle = `rgba(255, 246, 204, ${(glint * 0.88).toFixed(3)})`;
         ctx.beginPath();
-        ctx.ellipse(-6, -5, 5.2, 1.8, -0.18, 0, Math.PI * 2);
+        ctx.ellipse(-6, -5, 5.6, 1.9, -0.18, 0, Math.PI * 2);
         ctx.fill();
+        // Delicate culinary sparkle star cue on peak golden marshmallow
+        const spA = (0.45 + 0.55 * Math.sin(state.time * 6.4)) * 0.85;
+        ctx.save();
+        ctx.translate(-mw * 0.22, -mh * 0.34);
+        ctx.strokeStyle = `rgba(255, 244, 192, ${spA.toFixed(3)})`;
+        ctx.lineWidth = 1.25;
+        ctx.beginPath();
+        ctx.moveTo(-4.2, 0); ctx.lineTo(4.2, 0);
+        ctx.moveTo(0, -4.2); ctx.lineTo(0, 4.2);
+        ctx.stroke();
+        ctx.restore();
+      }
+      // Subtle diegetic sweet-spot thermal shimmer directly under food when roasting cleanly!
+      if (!r.eating && r.heatRate > 0.30 && !r.onFire) {
+        const heatVis = Math.min(1, (r.heatRate - 0.30) * 1.6);
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.globalAlpha = heatVis * 0.24 * (0.75 + 0.25 * Math.sin(state.time * 9.5));
+        ctx.drawImage(this.sprites.flameHalo, -mw * 0.72, mh * 0.14, mw * 1.44, mh * 0.95);
+        ctx.restore();
       }
 
       // Close Bite 1 clip and expose fluffy creamy interior + delicate stretchy melted marshmallow threads!
@@ -1538,16 +1563,44 @@ export class Overlay2D {
 
           if (r.sizzle > 0.18) {
             const shine = r.sizzle * (0.55 + 0.45 * Math.sin(state.time * 13.5));
-            const shG = ctx.createRadialGradient(-8, -4, 1, -6, -3, 22);
-            shG.addColorStop(0, `rgba(255, 224, 160, ${(shine * 0.36).toFixed(3)})`);
+            const shG = ctx.createRadialGradient(-8, -4, 1, -6, -3, 24);
+            shG.addColorStop(0, `rgba(255, 228, 168, ${(shine * 0.42).toFixed(3)})`);
             shG.addColorStop(1, 'rgba(255, 180, 90, 0)');
             ctx.fillStyle = shG;
             ctx.beginPath();
-            ctx.ellipse(-6, -3, 20, 10, -0.18, 0, Math.PI * 2);
+            ctx.ellipse(-6, -3, 22, 11, -0.18, 0, Math.PI * 2);
             ctx.fill();
+            // Delicate glistening sizzling beef tallow micro-bubbles dancing on hot seared crust!
+            if (r.sizzle > 0.32 && visibleDone > 0.22) {
+              for (let sb = 0; sb < 5; sb++) {
+                const ph = (state.time * 3.8 + sb * 1.7) % 1.0;
+                const bA = Math.sin(ph * Math.PI) * r.sizzle * 0.65;
+                const bx = ((sb * 17.3) % 44) - 22;
+                const by = ((sb * 11.7) % 24) - 10;
+                ctx.fillStyle = `rgba(255, 232, 182, ${bA.toFixed(3)})`;
+                ctx.beginPath();
+                ctx.arc(bx, by, 1.0 + ph * 1.4, 0, Math.PI * 2);
+                ctx.fill();
+              }
+            }
           }
           ctx.restore();
         }
+        ctx.restore();
+      }
+
+      // Appetizing peak medium-rare golden culinary glint when steak reaches perfect doneness!
+      const steakSum = state.getRoastSummary();
+      if (!r.eating && steakSum.stage === 'perfect') {
+        const spA = (0.48 + 0.52 * Math.sin(state.time * 5.8)) * 0.86;
+        ctx.save();
+        ctx.translate(-18, -14);
+        ctx.strokeStyle = `rgba(255, 238, 178, ${spA.toFixed(3)})`;
+        ctx.lineWidth = 1.35;
+        ctx.beginPath();
+        ctx.moveTo(-4.8, 0); ctx.lineTo(4.8, 0);
+        ctx.moveTo(0, -4.8); ctx.lineTo(0, 4.8);
+        ctx.stroke();
         ctx.restore();
       }
 

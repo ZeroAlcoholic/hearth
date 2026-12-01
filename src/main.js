@@ -52,6 +52,7 @@ const dockPillEl = document.getElementById('dock-pill');
 const fuelGroupEl = document.getElementById('fuel-group');
 const roastHudEl = document.getElementById('roast-hud');
 const roastRingEl = document.getElementById('roast-ring');
+const roastHeatDotEl = document.getElementById('roast-heat-dot');
 const roastQuadsGroupEl = document.getElementById('roast-quads');
 const btnRoastBlow = document.getElementById('btn-roast-blow');
 const btnRoastDone = document.getElementById('btn-roast-done');
@@ -269,8 +270,14 @@ function syncRoastRing() {
   const isPerfect = summary.stage === 'perfect' && !state.roast.onFire;
   roastRingEl.classList.toggle('perfect', isPerfect);
   btnRoastBlow.classList.toggle('visible', Boolean(state.roast.onFire));
-  btnRoastDone.classList.toggle('ready-eat', summary.avg >= 0.14 && !isPerfect);
+  btnRoastDone.classList.toggle('ready-eat', summary.avg >= 0.10 && !isPerfect);
   btnRoastDone.classList.toggle('perfect-eat', isPerfect);
+  if (roastHeatDotEl) {
+    const hot = state.roast.onFire || state.roast.nearIgnition > 0.55;
+    const warm = state.roast.heatRate > 0.30;
+    roastHeatDotEl.setAttribute('fill', hot ? '#ff4618' : (warm ? '#ffd068' : 'rgba(255,152,56,0.35)'));
+    roastHeatDotEl.setAttribute('r', hot ? '2.8' : (warm ? '2.4' : '1.7'));
+  }
 }
 
 function updateRoastUI() {
@@ -476,7 +483,7 @@ roastRingEl.addEventListener('pointerdown', (e) => {
   e.preventDefault();
   e.stopPropagation();
   markActive(e.pointerType);
-  if (state.getRoastSummary().avg >= 0.14) {
+  if (state.getRoastSummary().avg >= 0.10) {
     interactions.finishRoast();
   } else {
     interactions.flipRoast();

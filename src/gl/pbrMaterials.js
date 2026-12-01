@@ -139,7 +139,7 @@ function buildNormalAOFromHeight(heightField, aoField, size, strength) {
  */
 function bakeCharcoalBrickMaterial(gl) {
   const N = 1024;
-  const cols = 6, rows = 14;
+  const cols = 8, rows = 18;
   const alb = new Uint8Array(N * N * 4);
   const hgt = new Float32Array(N * N);
   const ao  = new Float32Array(N * N);
@@ -179,20 +179,20 @@ function bakeCharcoalBrickMaterial(gl) {
       const pits  = smoothstep(0.70, 0.90, tileableFbm(u, v, 96, 2, 503));
 
       // Authentic European heritage masonry: rich smoked slate-charcoal blended with subtle aged kiln-terracotta/umber nuance
-      const baseLum = 0.042 + 0.064 * bSeed;
-      const kilnWarm = smoothstep(0.28, 0.85, bTone) * 0.024;
-      const sootCool = smoothstep(0.45, 0.95, bSoot) * 0.014;
-      const shade = (0.74 + 0.42 * macro) * (0.86 + 0.22 * micro) * (0.92 + 0.16 * grain) * (1.0 - 0.30 * pits) * (0.82 + 0.18 * edgeWear);
+      const baseLum = 0.036 + 0.062 * bSeed;
+      const kilnWarm = smoothstep(0.24, 0.84, bTone) * 0.028;
+      const sootCool = smoothstep(0.42, 0.94, bSoot) * 0.016;
+      const shade = (0.72 + 0.44 * macro) * (0.85 + 0.24 * micro) * (0.91 + 0.18 * grain) * (1.0 - 0.34 * pits) * (0.80 + 0.20 * edgeWear);
 
       const rB = (baseLum + kilnWarm - sootCool * 0.6) * shade;
-      const gB = (baseLum + kilnWarm * 0.42 - sootCool * 0.3) * shade;
-      const bB = (baseLum - kilnWarm * 0.18 + sootCool * 0.4 + 0.004) * shade;
+      const gB = (baseLum + kilnWarm * 0.40 - sootCool * 0.3) * shade;
+      const bB = (baseLum - kilnWarm * 0.20 + sootCool * 0.4 + 0.004) * shade;
 
       // Granular recessed dark lime-ash mortar
-      const mTex = 0.68 + 0.40 * micro + 0.20 * grain;
-      const rM = 0.020 * mTex;
-      const gM = 0.019 * mTex;
-      const bM = 0.020 * mTex;
+      const mTex = 0.64 + 0.42 * micro + 0.22 * grain;
+      const rM = 0.017 * mTex;
+      const gM = 0.016 * mTex;
+      const bM = 0.017 * mTex;
 
       const r = rM + (rB - rM) * brickMask;
       const g = gM + (gB - gM) * brickMask;

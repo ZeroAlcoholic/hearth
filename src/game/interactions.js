@@ -55,24 +55,26 @@ export class InteractionController {
 
   _isInsideFireZone(nx, ny, isTouch = false) {
     const fp = this.state.getFireScreenPos();
+    const pOff = this.state.getParallaxOffset('fg');
     const pad = isTouch ? 1.24 : 1.0;
     const isOutdoor = this.state.getOutdoorWeight() > 0.5;
-    const rx = (isOutdoor ? 0.15 : 0.21) * pad;
-    const ry = (isOutdoor ? 0.17 : 0.25) * pad;
-    const dx = (nx - fp.x) / rx;
-    const dy = (ny - (fp.y - 0.05)) / ry;
+    const rx = (isOutdoor ? 0.15 : 0.19) * pad;
+    const ry = (isOutdoor ? 0.17 : 0.22) * pad;
+    const dx = (nx - (fp.x + pOff.dx)) / rx;
+    const dy = (ny - (fp.y + pOff.dy - 0.05)) / ry;
     return (dx * dx + dy * dy) <= 1.0;
   }
 
   _isOnWoodpile(nx, ny, isTouch = false) {
-    // Matches baked woodpile centers across all 3 themes (Fireplace / Aurora / Beach driftwood)
+    // Matches baked 11-log woodpile centers across all 3 themes (Fireplace / Aurora / Beach driftwood)
     const isOutdoor = this.state.getOutdoorWeight() > 0.5;
     const wp = this.state.getWoodpileScreenPos();
-    const pad = isTouch ? 1.30 : 1.05;
-    const rx = (isOutdoor ? 0.095 : 0.125) * pad;
-    const ry = (isOutdoor ? 0.095 : 0.125) * pad;
-    const dx = (nx - wp.x) / rx;
-    const dy = (ny - wp.y) / ry;
+    const pOff = this.state.getParallaxOffset('mid');
+    const pad = isTouch ? 1.32 : 1.08;
+    const rx = (isOutdoor ? 0.105 : 0.135) * pad;
+    const ry = (isOutdoor ? 0.100 : 0.130) * pad;
+    const dx = (nx - (wp.x + pOff.dx)) / rx;
+    const dy = (ny - (wp.y + pOff.dy)) / ry;
     return (dx * dx + dy * dy) <= 1.0;
   }
 
@@ -233,13 +235,13 @@ export class InteractionController {
         }
         if (this.activeGesture === 'roast-move') {
           const movedDist = Math.hypot(e.clientX - this.downX, e.clientY - this.downY);
-          // 36px single-touch forgiveness prevents coarse meeting-room screen finger jitter from cancelling tap-to-flip!
-          if (!this.dragMoved && movedDist > (isTouch ? 36 : 6)) {
+          // Responsive 18px touch steering (never feels sticky!), while quick taps (<24px & <260ms) still crisp-flip!
+          if (!this.dragMoved && movedDist > (isTouch ? 18 : 6)) {
             this.dragMoved = true;
           }
           if (this.dragMoved) {
-            const ox = isTouch ? -0.028 : 0;
-            const oy = isTouch ? -0.068 : 0;
+            const ox = isTouch ? -0.024 : 0;
+            const oy = isTouch ? -0.062 : 0;
             this.state.setRoastTarget(nx + ox, ny + oy);
           }
           return;
@@ -407,13 +409,14 @@ export class InteractionController {
           this._triggerWoodpileTake(nx, ny);
           this.tossItem('oak', nx, ny, 0.35, -0.55, true);
         } else if (gesture === 'roast-move') {
-          if (!this.dragMoved && (performance.now() - this.downTime) < 380) {
+          const totalDist = Math.hypot(e.clientX - this.downX, e.clientY - this.downY);
+          if ((!this.dragMoved || totalDist < 26) && (performance.now() - this.downTime) < 340) {
             // Quick forgiving touch tap while roasting -> crisp flip!
             this.flipRoast();
           } else if (this.dragMoved) {
             // Generous pull-back-to-eat zone: pull warmed/cooked skewer toward bottom-right to eat effortlessly!
             const sum = this.state.getRoastSummary();
-            if (sum.avg >= 0.14 && nx > 0.68 && ny > 0.60) {
+            if (sum.avg >= 0.10 && nx > 0.66 && ny > 0.58) {
               this.finishRoast();
             }
           }

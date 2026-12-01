@@ -315,8 +315,8 @@ export class ParticleSystem {
       slot.duration = Math.max(0.36, distDur * 1.04 - speedBoost * 0.65 + Math.random() * 0.05);
       slot.angle = Math.max(-0.55, Math.min(0.55, flickVx * 0.14 - 0.14));
       slot.spin = dirSign * (3.8 + Math.random() * 2.0 + speedBoost * 6.5);
-      slot.settleDuration = 3.20;
-      slot.bounceH = 0.022;
+      slot.settleDuration = 4.20;
+      slot.bounceH = 0.020;
       slot.bounceDirX = dirSign * (0.010 + Math.random() * 0.010);
     } else if (itemId === 'pinecone') {
       slot.duration = Math.max(0.32, distDur * 0.90 - speedBoost * 0.65 + Math.random() * 0.05);
@@ -417,11 +417,11 @@ export class ParticleSystem {
       this.wisps[o + 1] += this.wisps[o + 3] * dt;
     }
 
-    // 2. Hearth kettle steam (Theme 0 — aligned to exact aspect-corrected kettle spout!)
+    // 2. Hearth kettle steam (Theme 0 — aligned to exact aspect-corrected zoomed-out kettle spout!)
     if (fireplaceW > 0.6 && state.kettleHeat > 0.55) {
       this.kettleSteamAccum += dt * (3.5 + state.kettleHeat * 7.5);
-      const spoutX = 0.50 + 0.093 / Math.max(aspect, 0.5);
-      const spoutY = 0.681;
+      const spoutX = 0.50 + 0.081 / Math.max(aspect, 0.5);
+      const spoutY = 0.720;
       while (this.kettleSteamAccum >= 1.0) {
         this.kettleSteamAccum -= 1.0;
         this.spawnPuff(

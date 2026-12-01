@@ -182,12 +182,41 @@ float fireFlicker(float t, float effFire) {
   return mix(0.84, 1.15, flick) * (0.52 + 0.70 * effFire);
 }
 
-// Shared Lofoten Reinefjord dramatic granite peak heights (guaranteed 1:1 match between backdrop & aurora sky mask!)
+// Shared Lofoten Reinefjord dramatic faceted alpine peak heights (1:1 match between backdrop & aurora sky mask!)
+float evalTriPeak(float x, float center, float width, float height) {
+  float d = abs(x - center) / max(width, 0.001);
+  return height * pow(max(1.0 - d, 0.0), 1.28);
+}
+
 vec2 evalLofotenPeaks(float uvx, float mx) {
-  float valleyDip = 1.0 - 0.52 * exp(-pow((uvx - 0.50) * 3.0, 2.0));
-  float flankLift = 0.62 + 0.82 * smoothstep(0.10, 0.48, abs(uvx - 0.50));
-  float farPeak = 0.285 + (0.195 * ridgedFbm(vec2(mx * 1.15 + 0.75, 0.55)) + 0.032 * sin(mx * 1.55 + 0.4)) * valleyDip * (0.85 + 0.35 * flankLift);
-  float nearPeak = 0.264 + (0.178 * ridgedFbm(vec2(mx * 1.65 - 2.15, 1.92)) + 0.024 * cos(mx * 2.25)) * flankLift * (0.48 + 0.52 * smoothstep(0.06, 0.32, abs(uvx - 0.50)));
+  // Dramatic asymmetrical Reinebringen / Olstinden pyramidal alpine spires framing an open central aurora fjord!
+  float farSpires =
+      evalTriPeak(uvx, 0.06, 0.22, 0.195)
+    + evalTriPeak(uvx, 0.22, 0.20, 0.168)
+    + evalTriPeak(uvx, 0.36, 0.16, 0.072)
+    + evalTriPeak(uvx, 0.52, 0.18, 0.048)
+    + evalTriPeak(uvx, 0.69, 0.18, 0.118)
+    + evalTriPeak(uvx, 0.85, 0.22, 0.215)
+    + evalTriPeak(uvx, 0.98, 0.18, 0.145);
+  float farCrag = (ridgedFbm(vec2(mx * 2.15 + 0.85, 0.42)) - 0.35) * 0.056;
+  float farPeak = 0.284 + farSpires + farCrag * (0.45 + 0.55 * smoothstep(0.05, 0.30, abs(uvx - 0.49)));
+
+  float nearSpires =
+      evalTriPeak(uvx, 0.02, 0.18, 0.162)
+    + evalTriPeak(uvx, 0.16, 0.17, 0.132)
+    + evalTriPeak(uvx, 0.30, 0.14, 0.056)
+    + evalTriPeak(uvx, 0.77, 0.16, 0.125)
+    + evalTriPeak(uvx, 0.93, 0.20, 0.178);
+  float nearCrag = (ridgedFbm(vec2(mx * 3.10 - 1.95, 1.72)) - 0.38) * 0.042;
+  float nearPeak = 0.272 + nearSpires + nearCrag * smoothstep(0.08, 0.30, abs(uvx - 0.50));
   return vec2(farPeak, nearPeak);
+}
+
+// Shared organic sweeping Arctic fjord cove shoreline (eliminates straight horizontal ruler line!)
+float evalAuroraShore(float uvx, float mx) {
+  float cove = -0.015 * exp(-pow((uvx - 0.52) * 3.1, 2.0));
+  float banks = 0.014 * smoothstep(0.18, 0.46, abs(uvx - 0.52));
+  float meander = 0.008 * sin(mx * 2.1 - 0.6) + 0.004 * cos(mx * 4.8 + 1.3) + 0.003 * (tNoise(vec2(mx * 5.2, 2.4)) - 0.5);
+  return 0.194 + cove + banks + meander;
 }
 `;

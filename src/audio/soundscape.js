@@ -1232,17 +1232,18 @@ export class SoundscapeEngine {
       if (prune) this._pruneAccum = 0;
 
       const maxF = this._safeFreq(18000);
-      const rumbleLevel = (0.16 + fireNorm * 0.30) * firePresence * this.lapEnv;
+      // Warm cozy indoor stone-hearth convective rumble + timber body (richer oak character, same gentle Master gain!)
+      const rumbleLevel = (0.175 + fireNorm * 0.31) * firePresence * this.lapEnv;
       this._smoothParam(this.rumbleGain.gain, rumbleLevel, now, 0.05, 0, 1.5, prune);
-      this._smoothParam(this.rumbleFilter.frequency, 64 + this.lapEnv * 46 + fireNorm * 22, now, 0.065, 25, maxF, prune);
+      this._smoothParam(this.rumbleFilter.frequency, 66 + this.lapEnv * 48 + fireNorm * 24, now, 0.065, 25, maxF, prune);
 
-      // Warm Pink-Noise burning wood & glowing-coal body (the authentic organic texture of wood fire!)
-      const bodyLevel = (0.045 + fireNorm * 0.068) * firePresence * (0.72 + 0.35 * this.lapEnv);
+      // Warm Pink-Noise burning wood & glowing-coal body (the authentic organic texture of seasoned oak!)
+      const bodyLevel = (0.048 + fireNorm * 0.072) * firePresence * (0.74 + 0.34 * this.lapEnv);
       this._smoothParam(this.fireBodyGain.gain, bodyLevel, now, 0.08, 0, 1.0, prune);
-      this._smoothParam(this.fireBodyFilter.frequency, 520 + this.lapEnv * 260 + fireNorm * 190, now, 0.10, 120, maxF, prune);
+      this._smoothParam(this.fireBodyFilter.frequency, 490 + this.lapEnv * 250 + fireNorm * 185, now, 0.10, 120, maxF, prune);
 
-      // True Stereo Convolver room reflections strictly indoors (fades to 0 in both Aurora & Beach!)
-      this._smoothParam(this.reverbSendGain.gain, fireplaceMix * 0.30, now, 0.22, 0, 1.0, prune);
+      // True Stereo Convolver room reflections strictly indoors (enveloping stone hearth chamber warmth!)
+      this._smoothParam(this.reverbSendGain.gain, fireplaceMix * 0.35, now, 0.22, 0, 1.0, prune);
 
       // Convective draft whoosh swells on flares, bellows, AND when Arctic wind hits the campfire!
       const windFireCoupling = auroraMix * Math.max(0, this.windEnv - 0.52) * 0.07;

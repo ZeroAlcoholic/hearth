@@ -78,10 +78,10 @@ export class GameState {
       stereoSweep: 0.0      // -1..1 gentle lateral wave approach angle
     };
 
-    // Interactive Woodpile (4 dynamic upper logs over 3 baked base logs; never runs dry, smoothly restocks!)
+    // Interactive Woodpile (6 dynamic upper logs over 5 grounded base logs = 11 lush logs; smoothly restocks!)
     this.woodpile = {
-      count: 4,
-      maxCount: 4,
+      count: 6,
+      maxCount: 6,
       jostle: 0.0,
       jostlePhase: 0.0,
       restockTimer: 0.0,
@@ -168,28 +168,41 @@ export class GameState {
     return this.fromTheme !== this.toTheme;
   }
 
-  // Returns screen-space (0..1, top-down Y) center of current fire
+  // Exact screen-space parallax offset matching WebGL fgUv/midUv = uv + uParallax * gain
+  // Ensures landed logs, embers & kettle steam stay 100% pixel-locked to the static background when moving cursor!
+  getParallaxOffset(plane = 'fg') {
+    const w0 = this.getThemeWeight(0);
+    const g = plane === 'mid'
+      ? (0.012 * w0 + 0.011 * (1.0 - w0))
+      : (0.017 * w0 + 0.016 * (1.0 - w0));
+    return {
+      dx: -this.parallaxX * g,
+      dy: this.parallaxY * g
+    };
+  }
+
+  // Returns world-space (0..1, top-down Y) center of current fire (add getParallaxOffset('fg') for screen coords)
   getFireScreenPos() {
     // WebGL uv.y is bottom-up:
-    // Theme 0 Fireplace: (0.50, 0.245) -> screenY=0.755
-    // Theme 1 Aurora:    (0.54, 0.132) -> screenY=0.868
-    // Theme 2 Beach:     (0.53, 0.125) -> screenY=0.875
+    // Theme 0 Fireplace (pulled-back): (0.50, 0.218) -> screenY=0.782
+    // Theme 1 Aurora:                  (0.54, 0.132) -> screenY=0.868
+    // Theme 2 Beach:                   (0.53, 0.125) -> screenY=0.875
     const w0 = this.getThemeWeight(0);
     const w1 = this.getThemeWeight(1);
     const w2 = this.getThemeWeight(2);
     const fx = 0.50 * w0 + 0.54 * w1 + 0.53 * w2;
-    const fy = (1.0 - 0.245) * w0 + (1.0 - 0.132) * w1 + (1.0 - 0.125) * w2;
+    const fy = (1.0 - 0.218) * w0 + (1.0 - 0.132) * w1 + (1.0 - 0.125) * w2;
     return { x: fx, y: fy };
   }
 
-  // Returns screen-space (0..1, top-down Y) center of interactive woodpile
+  // Returns world-space (0..1, top-down Y) center of interactive woodpile
   getWoodpileScreenPos() {
     const w0 = this.getThemeWeight(0);
     const w1 = this.getThemeWeight(1);
     const w2 = this.getThemeWeight(2);
     return {
-      x: 0.165 * w0 + 0.220 * w1 + 0.205 * w2,
-      y: 0.862 * w0 + 0.888 * w1 + 0.890 * w2
+      x: 0.158 * w0 + 0.215 * w1 + 0.200 * w2,
+      y: 0.872 * w0 + 0.888 * w1 + 0.890 * w2
     };
   }
 
@@ -299,8 +312,9 @@ export class GameState {
     }
     // Glide straight into the golden sweet-spot so standing users don't have to hold their arm up!
     const fp = this.getFireScreenPos();
-    const spawnX = clamp(fp.x + 0.065, 0.22, 0.82);
-    const spawnY = clamp(fp.y - 0.135, 0.24, 0.72);
+    const pOff = this.getParallaxOffset('fg');
+    const spawnX = clamp(fp.x + pOff.dx + 0.058, 0.22, 0.82);
+    const spawnY = clamp(fp.y + pOff.dy - 0.122, 0.24, 0.74);
     this.roast.tool = tool;
     this.roast.targetX = spawnX;
     this.roast.targetY = spawnY;
@@ -553,8 +567,9 @@ export class GameState {
         if (this.roast.flipKick < 0.002) this.roast.flipKick = 0;
 
         const firePos = this.getFireScreenPos();
-        const dx = (this.roast.x - firePos.x) * 1.32;
-        const dy = (this.roast.y - (firePos.y - 0.105)) * 1.18;
+        const pOff = this.getParallaxOffset('fg');
+        const dx = (this.roast.x - (firePos.x + pOff.dx)) * 1.32;
+        const dy = (this.roast.y - (firePos.y + pOff.dy - 0.105)) * 1.18;
         const dist = Math.hypot(dx, dy);
         const effFire = this.fire + this.flare * 0.4;
 
