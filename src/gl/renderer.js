@@ -5,6 +5,7 @@ import { BACKDROP_FRAG } from '../shaders/backdrop.glsl.js';
 import { AURORA_FRAG } from '../shaders/aurora.glsl.js';
 import { SCENE_FRAG, FIRE_FRAG } from '../shaders/scene.glsl.js';
 import { BLOOM_DOWN_FRAG, BLOOM_UP_FRAG, COMPOSITE_FRAG } from '../shaders/post.glsl.js';
+import { anchorDefines } from '../game/sceneAnchors.js';
 
 /**
  * WebGL2 Multi-Pass HDR Renderer (3-Theme Two-Slot Dynamic MRT Architecture):
@@ -297,7 +298,8 @@ export class WebGL2Renderer {
   _describeProgram(name, fsSrc, defines, uniformNames) {
     return {
       name,
-      fsSrc: injectDefines(fsSrc, defines),
+      // Every program gets the scene anchors: the shared GLSL (common.glsl.js) refers to them.
+      fsSrc: injectDefines(fsSrc, anchorDefines() + defines),
       uniformNames,
       program: null,
       vs: null,

@@ -385,7 +385,7 @@ void compositeForegroundBoulders(
 #if !defined(THEME_ID) || THEME_ID == 0
 vec3 renderFireplaceDynamic(vec2 uv, float aspect, float t, float effFire, float emberBoost, float gust, vec3 fireLightCol, int slotIdx) {
   float flicker = fireFlicker(t, effFire);
-  vec2 fireUv = vec2(0.50, 0.218);
+  vec2 fireUv = FIRE_POS_0;
   vec2 midUv = uv + uParallax * 0.012;
   vec2 fgUv = uv + uParallax * 0.017;
 
@@ -466,6 +466,20 @@ vec3 renderFireplaceDynamic(vec2 uv, float aspect, float t, float effFire, float
   float roomSpill = exp(-distFlame * 1.48) * smoothstep(-0.04, 0.44, midUv.y) * (1.0 - hearthMask * 0.55);
   scene += fireLightCol * vec3(1.0, 0.72, 0.46) * roomSpill * flicker * 0.045;
 
+  // Moon in the window reflected by the brass mirror (see backdrop 4b). Drawn here because the baked
+  // surface only shows what the fire lights; a moon does not dim when the fire burns low.
+  vec2 mirMp = vec2((midUv.x - MOON_POS.x) * aspect, midUv.y - MOON_POS.y);
+  if (dot(mirMp, mirMp) < 0.0025) {
+    float mirFit = fireplaceMirrorFit(aspect);
+    float inGlass = invSmooth(MIRROR_GLASS_R - 0.0020, MIRROR_GLASS_R + 0.0005, length(mirMp)) * mirFit;
+    const float MIRROR_MOON_R = 0.0105;
+    vec2 win = fireplaceMirrorWindow(mirMp / MIRROR_GLASS_R);
+    vec3 night = mix(vec3(0.034, 0.058, 0.118), vec3(0.012, 0.024, 0.062), smoothstep(-0.45, 0.50, win.y));
+    scene += (night * win.x
+            + applyCrescentMoon(vec3(0.0), mirMp, MIRROR_MOON_R) * 0.80
+            + vec3(0.68, 0.80, 0.96) * moonGlint(mirMp * 1.6, t)) * inGlass;
+  }
+
   // Duo of flickering beeswax pillar candles on left mantle (warm bounce onto brick & painting frame!)
   for (int ci = 0; ci < 2; ci++) {
     vec2 cPos = ci == 0 ? vec2(0.50 - 0.345 / aspect, 0.172 + 0.461) : vec2(0.50 - 0.292 / aspect, 0.172 + 0.436);
@@ -535,7 +549,7 @@ vec3 renderFireplaceDynamic(vec2 uv, float aspect, float t, float effFire, float
 #if !defined(THEME_ID) || THEME_ID == 1
 vec3 renderAuroraDynamic(vec2 uv, float aspect, float t, float effFire, float emberBoost, float gust, vec3 fireLightCol, int slotIdx) {
   float flicker = fireFlicker(t, effFire);
-  vec2 fireUv = vec2(0.54, 0.132);
+  vec2 fireUv = FIRE_POS_1;
   vec2 skyUv = uv + uParallax * 0.005;
   vec2 midUv = uv + uParallax * 0.011;
   vec2 fgUv = uv + uParallax * 0.016;
@@ -578,9 +592,13 @@ vec3 renderAuroraDynamic(vec2 uv, float aspect, float t, float effFire, float em
   if (isSky > 0.001) {
     vec4 aurRaw = texture(uAuroraTex, clamp(uv, 0.001, 0.999));
     vec3 aurRgb = decodeHDR(aurRaw.rgb, uUseFloatHDR == 1);
-    float starMask = smoothstep(0.18, 0.52, dot(scene, vec3(0.333)));
+    vec2 moonMp = vec2((midUv.x - MOON_POS.x) * aspect, midUv.y - MOON_POS.y);
+    float notMoon = smoothstep(0.023, 0.032, length(moonMp));
+    float starMask = smoothstep(0.18, 0.52, dot(scene, vec3(0.333))) * notMoon;
     float twinkle = mix(1.0, 0.78 + 0.22 * sin(t * 2.8 + hash21(floor(midUv * 180.0)) * 45.0), starMask);
-    scene = scene * twinkle * (1.0 - clamp(aurRaw.a * 0.24, 0.0, 0.38)) + aurRgb * isSky;
+    // The aurora curtain is in front of the stars but the moon stays crisp through it
+    scene = scene * twinkle * (1.0 - clamp(aurRaw.a * 0.24, 0.0, 0.38) * notMoon) + aurRgb * isSky;
+    scene += vec3(0.68, 0.80, 0.96) * moonGlint(moonMp, t);
   }
 
   // 2. Calm Fjord Lake animated ripples + Shared Mirrored Aurora Reflection (0 duplicate raymarching!)
@@ -680,9 +698,9 @@ vec3 renderAuroraDynamic(vec2 uv, float aspect, float t, float effFire, float em
 #if !defined(THEME_ID) || THEME_ID == 2
 vec3 renderBeachDynamic(vec2 uv, float aspect, float t, float effFire, float emberBoost, float gust, vec3 fireLightCol, int slotIdx) {
   float flicker = fireFlicker(t, effFire);
-  vec2 fireUv = vec2(0.53, 0.125);
+  vec2 fireUv = FIRE_POS_2;
   float horizonY = 0.438;
-  float moonX = 0.70;
+  float moonX = MOON_POS.x;
   vec2 midUv = uv + uParallax * 0.011;
   vec2 fgUv = uv + uParallax * 0.016;
 
@@ -697,8 +715,10 @@ vec3 renderBeachDynamic(vec2 uv, float aspect, float t, float effFire, float emb
   // -----------------------------------------------------------------------
   if (midUv.y > horizonY + 0.004) {
     float starMask = smoothstep(0.16, 0.52, dot(albedo, vec3(0.333)));
-    float notMoon = smoothstep(0.023, 0.032, length(vec2((midUv.x - moonX) * aspect, midUv.y - 0.80)));
+    vec2 moonMp = vec2((midUv.x - moonX) * aspect, midUv.y - MOON_POS.y);
+    float notMoon = smoothstep(0.023, 0.032, length(moonMp));
     float twinkle = mix(1.0, 0.82 + 0.18 * sin(t * 2.5 + hash21(floor(midUv * 220.0)) * 47.0), starMask * notMoon);
+    albedo += vec3(0.68, 0.80, 0.96) * moonGlint(moonMp, t);
     vec3 skyCol = albedo * twinkle;
     // Ultra-delicate far-left coastal headland lighthouse warm beacon (slow 6.5s maritime pulse — scale anchor!)
     if (midUv.x < 0.16 && midUv.y < horizonY + 0.08) {
@@ -1101,25 +1121,25 @@ vec4 evalFireForTheme(int themeId, vec2 fgUv, float aspect, float effFire, float
   // Per-theme variant: a single evalFireAt() inline per program (was 4 call sites x 3 themes)
 #if THEME_ID == 0
   float indoorWind = uWindGust + 0.032 * sin(t * 1.15);
-  return evalFireAt(fgUv, aspect, vec2(0.50, 0.218), 0.78, indoorWind, effFire, t);
+  return evalFireAt(fgUv, aspect, FIRE_POS_0, 0.78, indoorWind, effFire, t);
 #elif THEME_ID == 1
   float arcticWind = 0.24 + 0.12 * sin(t * 0.42) + uWindGust;
-  return evalFireAt(fgUv, aspect, vec2(0.54, 0.132), 0.62, arcticWind, effFire, t);
+  return evalFireAt(fgUv, aspect, FIRE_POS_1, 0.62, arcticWind, effFire, t);
 #else
   float beachWind = 0.14 + 0.08 * sin(t * 0.52) + uWindGust;
-  return evalFireAt(fgUv, aspect, vec2(0.53, 0.125), 0.54, beachWind, effFire, t);
+  return evalFireAt(fgUv, aspect, FIRE_POS_2, 0.54, beachWind, effFire, t);
 #endif
 #else
   if (themeId == 0) {
     float indoorWind = uWindGust + 0.032 * sin(t * 1.15);
-    return evalFireAt(fgUv, aspect, vec2(0.50, 0.218), 0.78, indoorWind, effFire, t);
+    return evalFireAt(fgUv, aspect, FIRE_POS_0, 0.78, indoorWind, effFire, t);
   } else if (themeId == 1) {
     float arcticWind = 0.24 + 0.12 * sin(t * 0.42) + uWindGust;
-    return evalFireAt(fgUv, aspect, vec2(0.54, 0.132), 0.62, arcticWind, effFire, t);
+    return evalFireAt(fgUv, aspect, FIRE_POS_1, 0.62, arcticWind, effFire, t);
   }
   // Theme 2: Starry Night Beach bonfire (scale 0.54x, gentle coastal night breeze)
   float beachWind = 0.14 + 0.08 * sin(t * 0.52) + uWindGust;
-  return evalFireAt(fgUv, aspect, vec2(0.53, 0.125), 0.54, beachWind, effFire, t);
+  return evalFireAt(fgUv, aspect, FIRE_POS_2, 0.54, beachWind, effFire, t);
 #endif
 }
 

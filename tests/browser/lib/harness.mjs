@@ -177,8 +177,11 @@ export async function launchBrowser() {
       /** A real (trusted) mouse click at CSS pixel coordinates. */
       async click(x, y) {
         const base = { x, y, button: 'left', clickCount: 1 };
-        await cmd('Input.dispatchMouseEvent', Object.assign({ type: 'mousePressed' }, base));
-        await cmd('Input.dispatchMouseEvent', Object.assign({ type: 'mouseReleased' }, base));
+        // Sent together for the same reason as in tap(): the release must not wait for a busy page.
+        const down = cmd('Input.dispatchMouseEvent', Object.assign({ type: 'mousePressed' }, base));
+        const up = cmd('Input.dispatchMouseEvent', Object.assign({ type: 'mouseReleased' }, base));
+        await down;
+        await up;
       },
       /** Makes the page a touch device, so taps produce touch pointer events and clicks. */
       async enableTouch() {
@@ -186,11 +189,20 @@ export async function launchBrowser() {
       },
       /** A real (trusted) finger tap at CSS pixel coordinates: pointer events arrive with pointerType "touch". */
       async tap(x, y) {
-        await cmd('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
-        await cmd('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+        // Both are sent before the first is answered. Otherwise a busy page (shader compile on the
+        // software renderer) delays the release, and the tap turns into a long press.
+        const down = cmd('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+        const up = cmd('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+        await down;
+        await up;
       },
       async reload() {
         await cmd('Page.reload');
+      },
+      /** Screenshot as a PNG file buffer. */
+      async screenshotPng() {
+        const { data } = await cmd('Page.captureScreenshot', { format: 'png' });
+        return Buffer.from(data, 'base64');
       },
       /** Screenshot as { width, height, pixels } with RGBA bytes. */
       async screenshot() {

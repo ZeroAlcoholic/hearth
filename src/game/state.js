@@ -7,6 +7,8 @@
  * - Cast-iron kettle thermal simmer (Fireplace) & 4-phase Aurora Substorm cycle
  */
 
+import { FIRE } from './sceneAnchors.js';
+
 export const FIRE_MIN = 0.06;
 export const FIRE_MAX = 1.0;
 export const FIRE_BASE = 0.58;
@@ -184,14 +186,12 @@ export class GameState {
   // Returns world-space (0..1, top-down Y) center of current fire (add getParallaxOffset('fg') for screen coords)
   getFireScreenPos() {
     // WebGL uv.y is bottom-up:
-    // Theme 0 Fireplace (pulled-back): (0.50, 0.218) -> screenY=0.782
-    // Theme 1 Aurora:                  (0.54, 0.132) -> screenY=0.868
-    // Theme 2 Beach:                   (0.53, 0.125) -> screenY=0.875
+    // Fire centres come from sceneAnchors.js (shared with the shaders); screen y = 1 - uv y.
     const w0 = this.getThemeWeight(0);
     const w1 = this.getThemeWeight(1);
     const w2 = this.getThemeWeight(2);
-    const fx = 0.50 * w0 + 0.54 * w1 + 0.53 * w2;
-    const fy = (1.0 - 0.218) * w0 + (1.0 - 0.132) * w1 + (1.0 - 0.125) * w2;
+    const fx = FIRE[0].x * w0 + FIRE[1].x * w1 + FIRE[2].x * w2;
+    const fy = (1.0 - FIRE[0].y) * w0 + (1.0 - FIRE[1].y) * w1 + (1.0 - FIRE[2].y) * w2;
     return { x: fx, y: fy };
   }
 

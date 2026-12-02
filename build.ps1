@@ -16,6 +16,8 @@ $modules = @(
   @{ Path = 'src/shaders/aurora.glsl.js';   Name = 'aurora' }
   @{ Path = 'src/shaders/scene.glsl.js';    Name = 'scene' }
   @{ Path = 'src/shaders/post.glsl.js';     Name = 'post' }
+  @{ Path = 'src/game/sceneAnchors.js';     Name = 'sceneAnchors' }
+  @{ Path = 'src/game/moonHotspot.js';      Name = 'moonHotspot' }
   @{ Path = 'src/gl/noiseTexture.js';       Name = 'noiseTexture' }
   @{ Path = 'src/gl/pbrMaterials.js';       Name = 'pbrMaterials' }
   @{ Path = 'src/gl/renderer.js';           Name = 'renderer' }
@@ -45,6 +47,28 @@ function Resolve-Spec([string]$fromPath, [string]$spec) {
   return ($dir -join '/')
 }
 
+# Fingerprint of index.html, this script and every .js file under src/. tests/browser/standalone.test.mjs computes the
+# same value and fails when standalone.html was built from other sources. Line endings are ignored,
+# because git may check the files out with either kind.
+function Get-SourcesHash {
+  $rels = [System.Collections.Generic.List[string]]::new()
+  $rels.Add('index.html')
+  $rels.Add('build.ps1')
+  $srcRoot = Join-Path $root 'src'
+  foreach ($f in [System.IO.Directory]::GetFiles($srcRoot, '*.js', [System.IO.SearchOption]::AllDirectories)) {
+    $rels.Add('src/' + ($f.Substring($srcRoot.Length + 1) -replace '\\', '/'))
+  }
+  $arr = $rels.ToArray(); [Array]::Sort($arr, [StringComparer]::Ordinal)
+  $sb = [System.Text.StringBuilder]::new()
+  foreach ($rel in $arr) {
+    $text = [System.IO.File]::ReadAllText((Join-Path $root ($rel -replace '/', '\')), $enc)
+    [void]$sb.Append($rel).Append("`n").Append($text.Replace("`r", '')).Append("`n")
+  }
+  $sha = [System.Security.Cryptography.SHA256]::Create()
+  $bytes = $sha.ComputeHash($enc.GetBytes($sb.ToString()))
+  return (($bytes | ForEach-Object { $_.ToString('x2') }) -join '')
+}
+
 $out = [System.Collections.Generic.List[string]]::new()
 $html = [System.IO.File]::ReadAllLines((Join-Path $root 'index.html'), $enc)
 $tag = '  <script type="module" src="./src/main.js"></script>'
@@ -55,6 +79,7 @@ for ($k = 0; $k -lt $tagIdx; $k++) { $out.Add($html[$k]) }
 $out.Add('  <script>')
 $out.Add('(function () {')
 $out.Add('  "use strict";')
+$out.Add("  // sources-sha256: $(Get-SourcesHash)")
 $out.Add('  const __M = Object.create(null);')
 
 $loaded = @{}

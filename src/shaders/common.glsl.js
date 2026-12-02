@@ -187,6 +187,70 @@ float fireFlicker(float t, float effFire) {
 }
 
 // Shared Lofoten Reinefjord dramatic faceted alpine peak heights (1:1 match between backdrop & aurora sky mask!)
+// ---- Crescent moon, shared by all three scenes -------------------------------------------------
+// mp = offset from the moon centre, x already multiplied by the aspect ratio.
+// The shape is defined at a reference radius; other radii scale the input, so every scene shows
+// the same moon at its own size.
+const float MOON_REF_R = 0.0205;
+
+float moonDiscMask(vec2 mp, float moonR) {
+  return invSmooth(MOON_REF_R - 0.0011, MOON_REF_R + 0.0011, length(mp) * (MOON_REF_R / moonR));
+}
+
+// Returns base with the forward-scatter halo and the thin sunlit crescent added. The dark side keeps
+// the colour behind it (plus faint earthshine), so there is never a dark disc cut out of the sky.
+vec3 applyCrescentMoon(vec3 base, vec2 mpIn, float moonR) {
+  vec2 mp = mpIn * (MOON_REF_R / moonR);
+  float dMoon = length(mp);
+  float moonDisc = invSmooth(MOON_REF_R - 0.0011, MOON_REF_R + 0.0011, dMoon);
+  vec2 sunlitDir = normalize(vec2(0.88, -0.47));
+  float dArc = length(mp - sunlitDir * (MOON_REF_R * 0.85));
+  float moonHalo = exp(-dArc * 28.0) * 0.036 + exp(-dArc * 74.0) * 0.068;
+  vec3 col = base + vec3(0.68, 0.80, 0.96) * moonHalo;
+  if (moonDisc > 0.001) {
+    float shadowDist = length(mp + sunlitDir * (MOON_REF_R * 0.20));
+    float shadowMask = invSmooth(MOON_REF_R - 0.0011, MOON_REF_R + 0.0011, shadowDist);
+    float crescent = clamp(moonDisc * (1.0 - shadowMask), 0.0, 1.0);
+    float limbTerm = smoothstep(0.0, 0.0045, shadowDist - MOON_REF_R);
+    float maria = fbm3(mp * 62.0 + vec2(3.1, 1.7));
+    float softEarth = invSmooth(0.0, MOON_REF_R, dMoon) * (0.35 + 0.65 * smoothstep(-0.4, 0.85, dot(normalize(mp + vec2(1e-5)), sunlitDir)));
+    vec3 earthshine = col + vec3(0.0016, 0.0026, 0.0048) * softEarth * (0.7 + 0.4 * maria);
+    vec3 silverArc = vec3(1.12, 1.20, 1.32) * (0.66 + 0.34 * limbTerm) * (0.90 + 0.12 * maria);
+    col = mix(earthshine, silverArc, crescent);
+  }
+  return col;
+}
+
+// The only hint that the moon can be tapped: a faint glow that swells for a few seconds about every
+// 40 s. Costs nothing outside a small circle around the moon.
+float moonGlint(vec2 mp, float t) {
+  float d2 = dot(mp, mp);
+  if (d2 > 0.012) return 0.0;
+  float swell = pow(0.5 + 0.5 * sin(t * 0.157), 20.0);
+  return exp(-sqrt(d2) * 46.0) * 0.075 * swell;
+}
+
+// The fireplace mirror hangs on the chimney breast between the painting and the edge of the breast.
+// Its distance from the centre grows with the aspect ratio: narrower than 16:10 it would overlap the
+// painting, on ultrawide screens it would leave the breast. Outside that range it is not drawn.
+float fireplaceMirrorFit(float aspect) {
+  float cx = (MOON_POS.x - 0.50) * aspect;
+  return smoothstep(0.300, 0.318, cx) * (1.0 - smoothstep(0.430, 0.448, cx));
+}
+
+// Convex mirror: g = position on the glass (-1..1). Returns how much of the pixel is open window pane
+// (x) and the vertical position inside the window (y). The baked glass and the scene pass both call
+// this, so the night sky that the scene pass adds lands exactly on the baked panes.
+const float MIRROR_GLASS_R = 0.0485;
+vec2 fireplaceMirrorWindow(vec2 g) {
+  vec2 refl = g * (1.0 + 0.55 * dot(g, g));
+  // Three lights side by side; the moon is in the middle one, clear of the glazing bars.
+  vec2 wq = refl - vec2(0.0, 0.04);
+  float winM = invSmooth(-0.015, 0.015, sdRoundBox(wq, vec2(0.56, 0.50), 0.01));
+  float bar = max(invSmooth(0.012, 0.026, abs(abs(wq.x) - 0.31)), invSmooth(0.012, 0.026, abs(wq.y - 0.33)));
+  return vec2(winM * (1.0 - bar), wq.y);
+}
+
 float evalTriPeak(float x, float center, float width, float height) {
   float d = abs(x - center) / max(width, 0.001);
   return height * pow(max(1.0 - d, 0.0), 1.28);

@@ -62,6 +62,26 @@ MUTATIONS.push({
   from: 'if (frameBody(now)) frameErrorCount = 0;', to: 'frameBody(now); frameErrorCount = 0;',
   test: 'tests/browser/recovery.test.mjs', expectFail: /error thrown every frame/
 });
+MUTATIONS.push(
+  {
+    name: 'moon: the tap switches the scene while roasting',
+    file: 'src/main.js',
+    from: "canSwitch: () => state.roast.tool === 'none',", to: 'canSwitch: () => true,',
+    test: 'tests/browser/moon.test.mjs', expectFail: /while roasting/
+  },
+  {
+    name: 'moon: any tap on the picture switches the scene',
+    file: 'src/game/moonHotspot.js',
+    from: 'if (!isMoonHit(e.clientX, e.clientY, win.innerWidth, win.innerHeight, hooks.getParallax())) return;', to: '',
+    test: 'tests/browser/moon.test.mjs', expectFail: /does not change/
+  },
+  {
+    name: 'moon: a long press counts as a tap',
+    file: 'src/game/moonHotspot.js',
+    from: 'return nowMs - a.t <= TAP_MAX_MS;', to: 'return true;',
+    test: 'tests/browser/moon.test.mjs', expectFail: /does not change/
+  }
+);
 // Run a subset with:  MUTATION_FILTER=<text in the name> npm run test:mutation
 const only = process.env.MUTATION_FILTER;
 for (const m of MUTATIONS.filter((x) => !only || x.name.includes(only))) {

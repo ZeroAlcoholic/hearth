@@ -11,6 +11,7 @@ import { createRecoveryController } from './app/recoveryController.js';
 import { createFrameHeartbeat } from './app/frameHeartbeat.js';
 import { registerOfflineCache } from './app/offlineCache.js';
 import { shouldRestoreFullscreen } from './ui/fullscreenPolicy.js';
+import { attachMoonHotspot } from './game/moonHotspot.js';
 
 /**
  * Hearth — Main Entry
@@ -520,13 +521,24 @@ function syncThemeUI() {
   });
 }
 
-// Dock tool bindings (blur buttons after click so Spacebar bellows never re-clicks them)
-document.getElementById('btn-theme').addEventListener('click', (e) => {
-  e.currentTarget.blur();
+function switchToNextTheme(source) {
   audio.ensureInit();
   markActive();
   state.setTargetTheme((state.targetTheme + 1) % 3);
   syncThemeUI();
+  eventLog.record('theme', `${state.targetTheme} via ${source}`);
+}
+
+// Dock tool bindings (blur buttons after click so Spacebar bellows never re-clicks them)
+document.getElementById('btn-theme').addEventListener('click', (e) => {
+  e.currentTarget.blur();
+  switchToNextTheme('button');
+});
+
+attachMoonHotspot(uiCanvas, window, {
+  getParallax: () => ({ x: state.parallaxX, y: state.parallaxY }),
+  canSwitch: () => state.roast.tool === 'none',
+  onTap: () => switchToNextTheme('moon')
 });
 
 document.getElementById('btn-marshmallow').addEventListener('click', (e) => {

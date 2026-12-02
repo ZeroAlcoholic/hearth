@@ -343,6 +343,51 @@ void bakeAlpineFireplace(vec2 uv, float aspect) {
   float mantleCastShadow = smoothstep(mantleY - 0.080, mantleY - 0.026, hp.y) * invSmooth(mantleY - 0.026, mantleY - 0.018, hp.y) * invSmooth(0.468, 0.505, abs(hp.x));
   albedo *= (1.0 - 0.56 * mantleCastShadow);
 
+  // 4b. Round brass-framed convex mirror on the chimney breast, right of the painting. Its centre is the
+  //     shared moon position: the glass reflects the dim room and the window opposite, and the scene pass
+  //     draws the moon in that window. A mirror, not a window: there is a flue behind this wall.
+  float mirFit = fireplaceMirrorFit(aspect);
+  vec2 mq = hp - vec2((MOON_POS.x - 0.50) * aspect, MOON_POS.y - 0.172);
+  float mirR = 0.060;
+  float mirD = length(mq);
+  if (mirFit > 0.001 && mirD < mirR + 0.06) {
+    // Wall shadow thrown up and away from the fire below
+    float mirSh = invSmooth(mirR - 0.006, mirR + 0.024, length(mq - vec2(0.008, 0.013)));
+    albedo *= (1.0 - 0.50 * mirSh * mirFit * smoothstep(mirR - 0.002, mirR + 0.003, mirD));
+    float mirMask = invSmooth(mirR - 0.0015, mirR + 0.0015, mirD) * mirFit;
+    if (mirMask > 0.001) {
+      float glassR = MIRROR_GLASS_R;
+      float inGlass = invSmooth(glassR - 0.0012, glassR + 0.0012, mirD);
+      vec2 rn = mq / max(mirD, 1e-4);
+
+      // Reeded brass ring with a rounded profile
+      float ringT = clamp((mirD - glassR) / (mirR - glassR), 0.0, 1.0);
+      float ringProfile = ringT * 2.0 - 1.0;
+      // Only on the ring: atan(0, 0) at the centre of the glass is undefined.
+      float reed = inGlass > 0.999 ? 0.5 : 0.5 + 0.5 * sin(atan(mq.y, mq.x) * 72.0);
+      vec3 brass = vec3(0.36, 0.245, 0.088) * (0.76 + 0.24 * reed) * (1.0 - 0.40 * abs(ringProfile));
+      vec2 ringN = rn * ringProfile * 0.66;
+
+      // Convex glass: a wide-angle view, compressed toward the rim
+      vec2 g = mq / glassR;
+      float g2 = dot(g, g);
+      vec2 refl = g * (1.0 + 0.55 * g2);
+      vec3 room = mix(vec3(0.052, 0.036, 0.024), vec3(0.016, 0.014, 0.016), smoothstep(-0.9, 0.5, refl.y));
+      room += vec3(0.105, 0.050, 0.016) * exp(-sq((refl.y + 1.05) * 1.7));
+      // Tall window in the far wall; the moon sits in its middle light, at the centre of the glass.
+      // The panes are baked black: firelight does not light a night sky. The scene pass adds the sky.
+      float pane = fireplaceMirrorWindow(g).x;
+      vec3 glassCol = mix(room, vec3(0.004, 0.004, 0.005), pane);
+      glassCol *= 1.0 - 0.60 * smoothstep(0.50, 1.0, g2);
+
+      albedo = mix(albedo, mix(brass, glassCol, inGlass), mirMask);
+      normalXY = mix(normalXY, mix(ringN, g * 0.55, inGlass), mirMask);
+      rough = mix(rough, mix(0.36, 0.10, inGlass), mirMask);
+      gloss = mix(gloss, mix(0.50, 0.85, inGlass), mirMask);
+      exposure = mix(exposure, mix(0.90, 0.22, inGlass), mirMask);
+    }
+  }
+
   // 5. Atmospheric Wall Decor Above Mantle & In Flanking Brick Alcoves!
   // 5a) Centerpiece: Antique Walnut & Gilded-Brass Framed Alpine Twilight Oil Painting (catches live firelight!)
   vec2 artP = vec2(hp.x, hp.y - 0.585);
@@ -631,8 +676,11 @@ void bakeLofotenAurora(vec2 uv, float aspect) {
     float mwCore = exp(-mwDist * 5.2);
     float mw = mwCore * fbm3(vec2(mx * 3.4, uv.y * 3.4)) * 0.055;
     albedo += vec3(0.32, 0.48, 0.74) * mw * skyFade;
-    albedo += evalOrganicStarfield(uv, aspect, mwCore * 0.85, skyFade, 1.0);
-    albedo += evalRealConstellations(uv, aspect, skyFade * 0.78, 1.0);
+    vec2 moonMp = vec2((uv.x - MOON_POS.x) * aspect, uv.y - MOON_POS.y);
+    float moonStarOccl = 1.0 - moonDiscMask(moonMp, MOON_REF_R);
+    albedo += evalOrganicStarfield(uv, aspect, mwCore * 0.85, skyFade, moonStarOccl);
+    albedo += evalRealConstellations(uv, aspect, skyFade * 0.78, moonStarOccl);
+    albedo = applyCrescentMoon(albedo, moonMp, MOON_REF_R);
   }
 
   // 2. Photographic Nocturnal Lofoten / Reinefjord Granite Massif
@@ -861,7 +909,7 @@ void bakeLofotenAurora(vec2 uv, float aspect) {
   }
 
   // 6. Photorealistic Perspective-Projected Sculpted Arctic Snowfield (3D Sastrugi Drifts + Woodland Grounding Shadows!)
-  vec2 fireUv = vec2(0.54, 0.132);
+  vec2 fireUv = FIRE_POS_1;
   float groundMask = invSmooth(shoreH - 0.0028, shoreH + 0.0028, uv.y);
   if (groundMask > 0.001) {
     // True perspective-foreshortened ground plane with bounded horizon compression (zero radial stretching!)
@@ -993,13 +1041,10 @@ void bakeStarryBeach(vec2 uv, float aspect) {
     float skyFade = smoothstep(horizonY - 0.002, horizonY + 0.14, uv.y);
 
     // Razor-Thin Astronomical Crescent Moon (24mm wide-angle realistic scale, ZERO dark circular cutout!)
-    vec2 moonPos = vec2(0.70, 0.80);
-    vec2 mp = vec2((uv.x - moonPos.x) * aspect, uv.y - moonPos.y);
-    float moonR = 0.0205;
-    float dMoon = length(mp);
+    vec2 mp = vec2((uv.x - MOON_POS.x) * aspect, uv.y - MOON_POS.y);
+    float moonR = MOON_REF_R;
     // Sharp lunar silhouette ONLY occludes point stars behind the moon — NEVER punches a hole in sky/Milky Way!
-    float moonDisc = invSmooth(moonR - 0.0011, moonR + 0.0011, dMoon);
-    float moonStarOccl = 1.0 - moonDisc;
+    float moonStarOccl = 1.0 - moonDiscMask(mp, moonR);
 
     // Photographic Milky Way Galactic Band + Dark Interstellar Great Rift Dust Filaments
     vec2 mwUv = vec2((uv.x - 0.44) * aspect, uv.y - 0.68);
@@ -1029,26 +1074,8 @@ void bakeStarryBeach(vec2 uv, float aspect) {
     albedo += evalOrganicStarfield(uv, aspect, mwCore * (1.0 - dustAbsorb * 0.55), skyFade, moonStarOccl);
     albedo += evalRealConstellations(uv, aspect, skyFade, moonStarOccl);
 
-    // Whisper-subtle atmospheric forward-scatter strictly around the sunlit crescent limb
-    vec2 sunlitDir = normalize(vec2(0.88, -0.47));
-    vec2 arcCenter = mp - sunlitDir * (moonR * 0.85);
-    float dArc = length(arcCenter);
-    float moonHalo = exp(-dArc * 28.0) * 0.036 + exp(-dArc * 74.0) * 0.068;
-    albedo += vec3(0.68, 0.80, 0.96) * moonHalo;
-
-    // True Astronomical 2-Equal-Circle Razor Crescent (~6% phase, needle-sharp tips, ZERO dark-circle seam!)
-    if (moonDisc > 0.001) {
-      float shadowDist = length(mp + sunlitDir * (moonR * 0.20));
-      float shadowMask = invSmooth(moonR - 0.0011, moonR + 0.0011, shadowDist);
-      float crescent = clamp(moonDisc * (1.0 - shadowMask), 0.0, 1.0);
-      float limbTerm = smoothstep(0.0, 0.0045, shadowDist - moonR);
-      float maria = fbm3(mp * 62.0 + vec2(3.1, 1.7));
-      // Ultra-soft feathered Earthshine ONLY slightly illuminating the inner terminator (NEVER a hard disc!)
-      float softEarth = invSmooth(0.0, moonR, dMoon) * (0.35 + 0.65 * smoothstep(-0.4, 0.85, dot(normalize(mp + vec2(1e-5)), sunlitDir)));
-      vec3 earthshine = albedo + vec3(0.0016, 0.0026, 0.0048) * softEarth * (0.7 + 0.4 * maria);
-      vec3 silverArc = vec3(1.12, 1.20, 1.32) * (0.66 + 0.34 * limbTerm) * (0.90 + 0.12 * maria);
-      albedo = mix(earthshine, silverArc, crescent);
-    }
+    // Halo around the sunlit limb + razor crescent (shared with the other scenes, see common.glsl.js)
+    albedo = applyCrescentMoon(albedo, mp, moonR);
 
     // 2. Sculpted Multi-Layer Distant Coastal Headlands & Sea Stacks (organic atmospheric silhouettes!)
     // Far-left coastal headland & jagged sea-cliff tapering gracefully into the open horizon
@@ -1091,7 +1118,7 @@ void bakeStarryBeach(vec2 uv, float aspect) {
   }
 
   // 4. Foreground Dark Coastal Beach Sand, Wind-Rippled Micro-Dunes & Scattered Shore Pebbles (y: 0.00 .. 0.252)
-  vec2 fireUv = vec2(0.53, 0.125);
+  vec2 fireUv = FIRE_POS_2;
   float sandTop = 0.252;
   float sandMask = invSmooth(sandTop - 0.006, sandTop + 0.006, uv.y);
   if (sandMask > 0.001) {
