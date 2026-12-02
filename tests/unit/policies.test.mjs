@@ -190,3 +190,14 @@ test('carry-over: read once, then gone; absent or damaged gives null', () => {
   assert.equal(takeCarryOver(fakeStorage({ 'hearth.carry.v1': 'not json' })), null);
   assert.equal(takeCarryOver(brokenStorage), null);
 });
+
+test('event log: a backward clock step does not postpone the save beyond one interval', () => {
+  let now = 1000000;
+  const deferred = [];
+  const log = createEventLog({ storage: fakeStorage(), wallClock: () => now, saveEveryMs: 2000, defer: (fn, ms) => deferred.push(ms) });
+  log.record('a', '1');
+  now -= 3600000;
+  log.record('a', '2');
+  assert.equal(deferred.length, 1);
+  assert.ok(deferred[0] <= 2000, `waits ${deferred[0]} ms`);
+});

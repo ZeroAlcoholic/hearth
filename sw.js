@@ -22,9 +22,17 @@ function withTimeout(promise, ms) {
 }
 
 async function respond(request) {
-  const cache = await caches.open(CACHE);
   const key = keyOf(request.url);
-  const cached = await cache.match(key);
+  let cache;
+  let cached;
+  try {
+    cache = await caches.open(CACHE);
+    cached = await cache.match(key);
+  } catch (err) {
+    // Cache storage itself is broken: behave as if this worker were not installed.
+    console.warn('hearth sw: cache unavailable', err);
+    return fetch(request);
+  }
   let response;
   try {
     // Without a cached copy there is nothing to fall back to, so wait for the network as usual.

@@ -11,6 +11,8 @@ import { openStorage } from './safeStorage.js';
 const STABLE_FRAMES = 300;
 const OFFLINE_RECHECK_MS = 30000;
 const REACH_TIMEOUT_MS = 8000;
+// Without working storage the reload history is lost on every reload, so the growing delay cannot work.
+const RELOAD_DELAY_WITHOUT_HISTORY_MS = 120000;
 
 export function createRecoveryController(env) {
   const win = env.window;
@@ -27,6 +29,7 @@ export function createRecoveryController(env) {
   const persist = () => {
     const err = saveRecovery(local.storage, record);
     if (err) log.record('recovery', err);
+    return err;
   };
 
   const boot = planBoot(record, Date.now(), maxPenalty);
@@ -122,7 +125,7 @@ export function createRecoveryController(env) {
       }
       reloadPlanned = true;
       const plan = planFatal(record, Date.now());
-      persist();
+      if (persist()) plan.delayMs = Math.max(plan.delayMs, RELOAD_DELAY_WITHOUT_HISTORY_MS);
       const carryErr = saveCarryOver(session.storage, carryState);
       log.record('fatal', `${reason}; reload in ${Math.round(plan.delayMs / 1000)} s${carryErr ? ` (state not carried: ${carryErr})` : ''}`);
       win.setTimeout(reloadWhenReachable, plan.delayMs);

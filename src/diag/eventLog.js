@@ -60,7 +60,8 @@ export function createEventLog(opts) {
 
   function persist() {
     if (!storage || savePending) return;
-    const wait = saveEveryMs - (wallClock() - lastSaveMs);
+    // Capped: if the system clock steps backwards the difference turns large, and the save must not wait for it.
+    const wait = Math.min(saveEveryMs, saveEveryMs - (wallClock() - lastSaveMs));
     if (wait <= 0) {
       saveNow();
       return;

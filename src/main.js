@@ -790,8 +790,9 @@ function handleItemLand(itemId, x, y) {
 // An exception in the simulation, audio or overlay step must not repeat forever on a frozen picture.
 function frameLoop(now) {
   try {
-    frameBody(now);
-    frameErrorCount = 0;
+    // Only a frame that ran to the end clears the count. A frame skipped by the frame-rate limit
+    // returns early, and on a 60 Hz panel at 30 fps that is every other callback.
+    if (frameBody(now)) frameErrorCount = 0;
   } catch (err) {
     eventLog.record('frame-error', (err && err.message) || err);
     if (++frameErrorCount >= MAX_FRAME_ERRORS) stopLoopFatal(err);
@@ -946,6 +947,7 @@ function frameBody(now) {
     lastWakeLockCheckMs = now;
     requestWakeLock();
   }
+  return true;
 }
 
 document.addEventListener('visibilitychange', () => {

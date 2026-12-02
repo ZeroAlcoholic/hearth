@@ -163,7 +163,8 @@ test('offline copy is off on localhost without ?sw=1', async () => {
 });
 
 test('error thrown every frame outside the renderer: logged once (folded), then the page reloads itself', async () => {
-  const page = await open('', CLEAR_ONCE);
+  // Embedded profile on purpose: 30 fps on a 60 Hz display, so every other callback is a skipped frame.
+  const page = await open('?lowend=1', CLEAR_ONCE);
   try {
     await page.eval(`window.__beforeReload = true; __LIVE_BACKDROP__.audio.update = () => { throw new Error('injected step failure'); };`);
     await page.waitFor(`!window.__beforeReload && ${READY}`, 20000, 'reload after repeated frame errors');

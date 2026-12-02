@@ -56,7 +56,15 @@ MUTATIONS.push(
     test: 'tests/browser/fullscreen.test.mjs', expectFail: /automatic reload while fullscreen/
   }
 );
-for (const m of MUTATIONS) {
+MUTATIONS.push({
+  name: 'frame loop: a skipped frame clears the error count',
+  file: 'src/main.js',
+  from: 'if (frameBody(now)) frameErrorCount = 0;', to: 'frameBody(now); frameErrorCount = 0;',
+  test: 'tests/browser/recovery.test.mjs', expectFail: /error thrown every frame/
+});
+// Run a subset with:  MUTATION_FILTER=<text in the name> npm run test:mutation
+const only = process.env.MUTATION_FILTER;
+for (const m of MUTATIONS.filter((x) => !only || x.name.includes(only))) {
   const original = fs.readFileSync(m.file, 'utf8');
   let mutated;
   if (m.keepFirst) {

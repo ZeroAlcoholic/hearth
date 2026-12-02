@@ -10092,7 +10092,8 @@ function createEventLog(opts) {
 
   function persist() {
     if (!storage || savePending) return;
-    const wait = saveEveryMs - (wallClock() - lastSaveMs);
+    // Capped: if the system clock steps backwards the difference turns large, and the save must not wait for it.
+    const wait = Math.min(saveEveryMs, saveEveryMs - (wallClock() - lastSaveMs));
     if (wait <= 0) {
       saveNow();
       return;
@@ -10394,6 +10395,8 @@ const { openStorage } = __M.safeStorage;
 const STABLE_FRAMES = 300;
 const OFFLINE_RECHECK_MS = 30000;
 const REACH_TIMEOUT_MS = 8000;
+// Without working storage the reload history is lost on every reload, so the growing delay cannot work.
+const RELOAD_DELAY_WITHOUT_HISTORY_MS = 120000;
 
 function createRecoveryController(env) {
   const win = env.window;
@@ -10410,6 +10413,7 @@ function createRecoveryController(env) {
   const persist = () => {
     const err = saveRecovery(local.storage, record);
     if (err) log.record('recovery', err);
+    return err;
   };
 
   const boot = planBoot(record, Date.now(), maxPenalty);
@@ -10505,7 +10509,7 @@ function createRecoveryController(env) {
       }
       reloadPlanned = true;
       const plan = planFatal(record, Date.now());
-      persist();
+      if (persist()) plan.delayMs = Math.max(plan.delayMs, RELOAD_DELAY_WITHOUT_HISTORY_MS);
       const carryErr = saveCarryOver(session.storage, carryState);
       log.record('fatal', `${reason}; reload in ${Math.round(plan.delayMs / 1000)} s${carryErr ? ` (state not carried: ${carryErr})` : ''}`);
       win.setTimeout(reloadWhenReachable, plan.delayMs);
@@ -11388,8 +11392,9 @@ function handleItemLand(itemId, x, y) {
 // An exception in the simulation, audio or overlay step must not repeat forever on a frozen picture.
 function frameLoop(now) {
   try {
-    frameBody(now);
-    frameErrorCount = 0;
+    // Only a frame that ran to the end clears the count. A frame skipped by the frame-rate limit
+    // returns early, and on a 60 Hz panel at 30 fps that is every other callback.
+    if (frameBody(now)) frameErrorCount = 0;
   } catch (err) {
     eventLog.record('frame-error', (err && err.message) || err);
     if (++frameErrorCount >= MAX_FRAME_ERRORS) stopLoopFatal(err);
@@ -11544,6 +11549,7 @@ function frameBody(now) {
     lastWakeLockCheckMs = now;
     requestWakeLock();
   }
+  return true;
 }
 
 document.addEventListener('visibilitychange', () => {
