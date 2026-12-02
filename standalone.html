@@ -485,7 +485,7 @@
   <script>
 (function () {
   "use strict";
-  // sources-sha256: b12c652d06ef9c027544c8535a065de4ba0cbf2b94739e97bf3320a4fc193d0b
+  // sources-sha256: c73817d07230e466bd7d6db200a3d2d29f88cced4160dac9f18c9e055900e8cb
   const __M = Object.create(null);
   // --- src/shaders/common.glsl.js ---
   __M.common = (function() {
@@ -3246,7 +3246,7 @@ float evalVolumetricTongue(vec2 p, vec2 origin, float width, float height, float
   float turb = medLobe * 0.60 + fineLick * 0.40;
   float crevice = smoothstep(0.28, 0.62, abs(medLobe - fineLick) * 1.65);
   float env = invSmooth(0.16, 1.08, d + h * 0.46) * smoothstep(-0.025, 0.035, q.y) * invSmooth(0.76, 1.28, h);
-  float wisp = smoothstep(0.24, 0.76, turb + (1.0 - clamp(h, 0.0, 1.0)) * 0.50 - h * 0.22) * (1.0 - crevice * 0.24 * h);
+  float wisp = smoothstep(0.20, 0.72, turb + (1.0 - clamp(h, 0.0, 1.0)) * 0.50 - h * 0.22) * (1.0 - crevice * 0.24 * h);
 
   return env * wisp;
 }
@@ -3283,13 +3283,22 @@ vec4 evalFireAt(vec2 uv, float aspect, vec2 fireUv, float fireScale, float wind,
   frontD += evalVolumetricTongue(fp, vec2( 0.048 * wScale, -0.010), 0.068 * wScale, 0.22 * hScale, t * 1.24, 19.4, wind) * 0.88;
   frontD += evalVolumetricTongue(fp, vec2( 0.002 * wScale, -0.018), 0.062 * wScale, 0.19 * hScale, t * 1.30, 27.9, wind) * 0.78;
 
-  float density = backD * 0.72 + frontD * 0.82;
+  // Flame body: the continuous volume of burning gas the tongues grow out of. Without it the tongues
+  // read as separate scraps above a white spot. Analytic (no texture fetch); it leans with the wind
+  // and sways, and it is hidden behind the front logs like the back plumes.
+  float bodyH = clamp(fp.y / (0.21 * hScale), 0.0, 1.5);
+  float bodyX = (fp.x - wind * fp.y * 0.50) / (0.150 * wScale) + 0.22 * sin(t * 3.1 + bodyH * 3.2) * bodyH;
+  float body = exp(-bodyX * bodyX * (1.0 + 2.4 * bodyH)) * invSmooth(0.50, 1.25, bodyH) * smoothstep(-0.03, 0.02, fp.y);
+  // A fire that has burned down to embers has no gas volume: the body fades out with the fire level.
+  body *= (1.0 - logOcc * 0.86) * (0.55 + 0.45 * effFire) * smoothstep(0.10, 0.45, effFire);
+
+  float density = backD * 0.72 + frontD * 0.82 + body * 0.36;
   // Balanced temperature curve: preserves deep molten orange & crimson texture instead of flat white blowout
   float temp = clamp(pow(max(density, 0.0001), 0.92) * (0.56 + 0.34 * effFire), 0.0, 1.0);
 
   // Sample physical Blackbody LUT with natural HDR peak only in hottest inner core
   vec3 bbCol = texture(uBlackbodyLUT, vec2(temp, 0.5)).rgb;
-  float hdrGain = mix(0.75, 2.05, smoothstep(0.45, 0.98, temp)) * (0.82 + 0.32 * effFire);
+  float hdrGain = mix(0.80, 1.85, smoothstep(0.45, 0.98, temp)) * (0.82 + 0.32 * effFire);
   vec3 col = bbCol * hdrGain * smoothstep(0.035, 0.17, density);
 
   // Flame chemistry reaction (Copper sea-salt peacock teal or Potassium violet)
