@@ -570,6 +570,7 @@ export class Overlay2D {
     this.cssW = 1;
     this.cssH = 1;
     this.hasDirtyContent = true;
+    this.maxDpr = 1.25; // lowered to 1.0 by main.js on embedded GPUs
 
     // Pre-baked soft radial glow sprites + photographic pixel-level Ribeye & thick 3D edge textures!
     this.sprites = {
@@ -592,7 +593,7 @@ export class Overlay2D {
   resize(cssWidth, cssHeight) {
     const cw = Math.max(1, cssWidth);
     const ch = Math.max(1, cssHeight);
-    const dpr = Math.min(window.devicePixelRatio || 1, 1.25);
+    const dpr = Math.min(window.devicePixelRatio || 1, this.maxDpr || 1.25);
     // Cap backing resolution to 1920x1080 (prevents 8.3M-pixel 4K software/compositor lag on meeting-room TVs!)
     const rawW = cw * dpr;
     const rawH = ch * dpr;

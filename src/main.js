@@ -1,4 +1,4 @@
-import { WebGL2Renderer } from './gl/renderer.js';
+import { WebGL2Renderer, MAX_QUALITY_TIER } from './gl/renderer.js';
 import { GameState, THROW_ITEMS } from './game/state.js';
 import { ParticleSystem } from './game/particles.js';
 import { Overlay2D } from './game/overlay2d.js';
@@ -25,19 +25,57 @@ const uiCanvas = document.getElementById('overlay-canvas');
 const fallbackEl = document.getElementById('fallback-msg');
 
 let renderer;
+let fatalShown = false;
+
+function showFatalError(err) {
+  if (fatalShown) return;
+  fatalShown = true;
+  console.error(err);
+  const code = err && err.code;
+  const reason = code === 'WEBGL1_ONLY'
+    ? '此瀏覽器僅支援 WebGL1，不支援本作所需的 WebGL2（請更新系統／瀏覽器，或改用 Chrome／Edge）。若此裝置先前曾因本頁當機，瀏覽器可能已暫時封鎖 WebGL：請完全關閉瀏覽器（或重新開機）後再試。'
+    : code === 'NO_WEBGL'
+      ? '瀏覽器未提供 WebGL：可能未啟用硬體加速，或裝置先前發生 GPU 當機後瀏覽器已暫時封鎖 WebGL。請完全關閉瀏覽器（或重新開機）後再試。'
+      : code === 'CONTEXT_LOST'
+        ? '顯示晶片在載入著色器時重置（GPU 負載過高）。請重新整理頁面，或於網址加上 ?quality=4 以安全模式啟動。'
+        : '顯示晶片初始化失敗（著色器或繪圖緩衝不相容）。可嘗試於網址加上 ?quality=4 以安全模式啟動。';
+  let gpu = '';
+  try { gpu = (renderer && renderer.profile && renderer.profile.gpu) || ''; } catch (_) { /* ignore */ }
+  fallbackEl.textContent = '';
+  const title = document.createElement('div');
+  title.textContent = '無法初始化 WebGL2';
+  title.style.cssText = 'font-size:18px;margin-bottom:10px;';
+  const desc = document.createElement('div');
+  desc.textContent = reason;
+  const detail = document.createElement('div');
+  detail.textContent = `${(err && err.message) || err}${gpu ? `\nGPU: ${gpu}` : ''}\n${navigator.userAgent}`;
+  detail.style.cssText = 'margin-top:14px;font-size:11px;opacity:.55;white-space:pre-wrap;word-break:break-all;max-height:40vh;overflow:auto;';
+  const box = document.createElement('div');
+  box.style.maxWidth = '720px';
+  box.appendChild(title);
+  box.appendChild(desc);
+  box.appendChild(detail);
+  fallbackEl.appendChild(box);
+  fallbackEl.style.display = 'flex';
+}
+
 try {
   renderer = new WebGL2Renderer(glCanvas);
 } catch (err) {
-  console.error(err);
-  fallbackEl.style.display = 'flex';
+  showFatalError(err);
   throw err;
 }
+
+const LOW_END = renderer.lowEnd;
+if (LOW_END) document.body.classList.add('low-end');
 
 const state = new GameState();
 const particles = new ParticleSystem();
 const overlay = new Overlay2D(uiCanvas);
 const audio = new SoundscapeEngine();
 
+// Embedded GPUs share memory bandwidth with the 2D compositor: keep the overlay backing at 1x DPR.
+overlay.maxDpr = LOW_END ? 1.0 : 1.25;
 overlay.resize(window.innerWidth, window.innerHeight);
 
 // Pointer-type aware auto-hide dock (desktop hover proximity + effortless touchscreen reveal!)
@@ -609,15 +647,29 @@ let lastUiMeterUpdate = 0;
 let currentTargetFps = 30;
 let emaFrameMs = 16.7;
 let slowFrameSec = 0;
-let qualityTier = 0;
+let qualityTier = renderer.qualityTier;
 let wasRoasting = false;
+let contextLostSinceMs = 0;
+let renderErrorCount = 0;
 
 const fireBarFill = document.getElementById('fire-bar-fill');
+
+function stopLoopFatal(err) {
+  if (rafId !== null) {
+    cancelAnimationFrame(rafId);
+    rafId = null;
+  }
+  loopHalted = true;
+  showFatalError(err);
+}
+let loopHalted = false;
 
 function computeTargetFps(now) {
   if (document.hidden) return 0;
   const recentTouchOrInput = (now - lastActivityTime) < ACTIVE_FPS_HOLD_MS;
   if (!document.hasFocus() && !recentTouchOrInput) return 24;
+  // Embedded / Android signage GPUs: hold a steady 30fps ceiling to avoid thermal + GPU watchdog stalls.
+  if (LOW_END) return 30;
   const activeInteraction =
     recentTouchOrInput ||
     state.roast.tool !== 'none' ||
@@ -648,11 +700,27 @@ function handleItemLand(itemId, x, y) {
 }
 
 function frameLoop(now) {
-  if (document.hidden) {
+  if (document.hidden || loopHalted) {
     rafId = null;
     return;
   }
   rafId = requestAnimationFrame(frameLoop);
+
+  if (renderer.fatalError) {
+    stopLoopFatal(renderer.fatalError);
+    return;
+  }
+  // A GPU reset that is never restored (Chromium blocks WebGL after repeated crashes) must surface a message
+  if (renderer.contextLost) {
+    if (!contextLostSinceMs) contextLostSinceMs = now;
+    if (now - contextLostSinceMs > 12000) {
+      const err = new Error('WebGL context lost and not restored');
+      err.code = 'CONTEXT_LOST';
+      stopLoopFatal(err);
+    }
+    return;
+  }
+  contextLostSinceMs = 0;
 
   currentTargetFps = computeTargetFps(now);
   const frameInterval = 1000 / currentTargetFps;
@@ -682,7 +750,8 @@ function frameLoop(now) {
   }
   audio.update(rawDt, state);
 
-  renderer.render({
+  try {
+    renderer.render({
     time: state.time,
     fire: state.fire,
     flare: state.flare,
@@ -705,9 +774,21 @@ function frameLoop(now) {
     woodpileRestockFade: state.woodpile.restockFade,
     woodpileHover: state.woodpile.hoverGlow
   });
+    renderErrorCount = 0;
+  } catch (err) {
+    // Context loss mid-compile is recoverable (restore handler recompiles); anything else is fatal — stop
+    // instead of re-throwing every frame and pinning the GPU/CPU on a black screen.
+    if ((err && err.code === 'CONTEXT_LOST') || renderer.contextLost) {
+      if (++renderErrorCount > 3) { stopLoopFatal(err); return; }
+    } else {
+      stopLoopFatal(err);
+      return;
+    }
+  }
   overlay.render(state, particles, interactions.dragPreview);
 
   // Real GPU-aware frame-pacing Auto-Quality Guard (measures actual delivered frame delta at 60fps!)
+  qualityTier = renderer.qualityTier;
   if (currentTargetFps === 60 && qualityTier < 2) {
     emaFrameMs = emaFrameMs * 0.90 + deltaMs * 0.10;
     const thresholdMs = qualityTier === 0 ? 23.5 : 29.0;
@@ -717,6 +798,21 @@ function frameLoop(now) {
         qualityTier++;
         slowFrameSec = 0;
         emaFrameMs = 16.7;
+        renderer.setQualityTier(qualityTier);
+      }
+    } else {
+      slowFrameSec = Math.max(0, slowFrameSec - rawDt * 0.5);
+    }
+  } else if (LOW_END && currentTargetFps > 0 && qualityTier < MAX_QUALITY_TIER) {
+    // Embedded profile: keep stepping down toward the 432p safe tier while the delivered cadence lags.
+    const budgetMs = 1000 / currentTargetFps;
+    emaFrameMs = emaFrameMs * 0.90 + deltaMs * 0.10;
+    if (emaFrameMs > budgetMs * 1.4) {
+      slowFrameSec += rawDt;
+      if (slowFrameSec >= 2.4) {
+        qualityTier++;
+        slowFrameSec = 0;
+        emaFrameMs = budgetMs;
         renderer.setQualityTier(qualityTier);
       }
     } else {
@@ -764,7 +860,7 @@ document.addEventListener('visibilitychange', () => {
     simAccumulator = 0;
     audio.resume();
     requestWakeLock();
-    if (rafId === null) rafId = requestAnimationFrame(frameLoop);
+    if (rafId === null && !loopHalted) rafId = requestAnimationFrame(frameLoop);
   }
 });
 

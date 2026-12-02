@@ -69,7 +69,12 @@ void main() {
   float accA = 0.0;
 
   // March upward through 3D atmospheric emission layer with full stochastic sub-step jitter (zero banding/slicing!)
-  for (int i = 0; i < 28; i++) {
+  // AURORA_MAX_STEPS is injected by the renderer (28 desktop; smaller on embedded GPUs so drivers that fully
+  // unroll constant-bound loops emit a proportionally smaller program).
+#ifndef AURORA_MAX_STEPS
+#define AURORA_MAX_STEPS 28
+#endif
+  for (int i = 0; i < AURORA_MAX_STEPS; i++) {
     if (i >= steps) break;
     float fi = float(i);
     float hNorm = (fi + dither) / max(float(steps), 1.0);

@@ -216,6 +216,7 @@ float blendWoodpile(
 // THEME 0: Alpine Stone & Brick Hearth (Pulled-Back 28mm Cozy Lodge Framing,
 //          1024px Heritage Brick Masonry, Framed Alpine Oil Painting & Warm Sconces!)
 // =========================================================================
+#if !defined(THEME_ID) || THEME_ID == 0
 void bakeAlpineFireplace(vec2 uv, float aspect) {
   vec2 hp = vec2((uv.x - 0.50) * aspect, uv.y - 0.172);
 
@@ -604,10 +605,12 @@ void bakeAlpineFireplace(vec2 uv, float aspect) {
   outAlbedo = vec4(albedo, gloss);
   outNormalMat = vec4(clamp(normalXY * 0.5 + 0.5, 0.0, 1.0), clamp(rough, 0.05, 1.0), clamp(exposure, 0.0, 1.0));
 }
+#endif
 
 // =========================================================================
 // THEME 1: Lofoten / Tromso Arctic Fjord (24mm Wide-Angle)
 // =========================================================================
+#if !defined(THEME_ID) || THEME_ID == 1
 void bakeLofotenAurora(vec2 uv, float aspect) {
   float mx = uv.x * aspect;
 
@@ -964,10 +967,12 @@ void bakeLofotenAurora(vec2 uv, float aspect) {
   outAlbedo = vec4(albedo, gloss);
   outNormalMat = vec4(clamp(normalXY * 0.5 + 0.5, 0.0, 1.0), clamp(rough, 0.05, 1.0), clamp(exposure, 0.0, 1.0));
 }
+#endif
 
 // =========================================================================
 // THEME 2: Starry Night Beach & Surging Surf Bonfire (24mm Coastal Wide-Angle)
 // =========================================================================
+#if !defined(THEME_ID) || THEME_ID == 2
 void bakeStarryBeach(vec2 uv, float aspect) {
   float mx = uv.x * aspect;
   float horizonY = 0.438;
@@ -1171,11 +1176,23 @@ void bakeStarryBeach(vec2 uv, float aspect) {
   outAlbedo = vec4(max(albedo, 0.0), clamp(gloss, 0.0, 1.0));
   outNormalMat = vec4(clamp(normalXY * 0.5 + 0.5, 0.0, 1.0), clamp(rough, 0.05, 1.0), clamp(exposure, 0.0, 1.0));
 }
+#endif
 
 void main() {
   // 3% overscan mapping: vUv [0,1] -> world uv [-0.03, 1.03]
   vec2 uv = vUv * 1.06 - 0.03;
   float aspect = uRes.x / max(uRes.y, 1.0);
+#if defined(THEME_ID)
+  // Per-theme program variant (injected by renderer): only one theme is compiled -> ~1/3 driver
+  // compile size, which keeps embedded GLES drivers (Mali / Android) clear of compile timeouts.
+#if THEME_ID == 0
+  bakeAlpineFireplace(uv, aspect);
+#elif THEME_ID == 1
+  bakeLofotenAurora(uv, aspect);
+#else
+  bakeStarryBeach(uv, aspect);
+#endif
+#else
   if (uTheme == 0) {
     bakeAlpineFireplace(uv, aspect);
   } else if (uTheme == 1) {
@@ -1183,5 +1200,6 @@ void main() {
   } else {
     bakeStarryBeach(uv, aspect);
   }
+#endif
 }
 `;

@@ -28,7 +28,10 @@
 
     #gl-canvas, #overlay-canvas {
       position: fixed;
-      inset: 0;
+      top: 0;
+      right: 0;
+      bottom: 0;
+      left: 0;
       width: 100vw;
       height: 100vh;
       display: block;
@@ -346,7 +349,7 @@
 
     #fallback-msg {
       position: fixed;
-      inset: 0;
+      top: 0; right: 0; bottom: 0; left: 0;
       display: none;
       align-items: center;
       justify-content: center;
@@ -356,6 +359,19 @@
       text-align: center;
       padding: 24px;
       z-index: 60;
+    }
+
+    /* Embedded / Android signage profile (set by main.js only on weak GPUs; desktop untouched):
+       backdrop blur re-samples the full 4K WebGL layer every composite on shared-memory GPUs. */
+    body.low-end #visual-dock,
+    body.low-end #roast-hud {
+      backdrop-filter: none;
+      -webkit-backdrop-filter: none;
+      background: rgba(10, 11, 15, 0.82);
+    }
+    body.low-end #btn-roast-blow,
+    body.low-end #btn-roast-done.perfect-eat {
+      animation: none;
     }
   </style>
 </head>
@@ -923,6 +939,7 @@ float blendWoodpile(
 // THEME 0: Alpine Stone & Brick Hearth (Pulled-Back 28mm Cozy Lodge Framing,
 //          1024px Heritage Brick Masonry, Framed Alpine Oil Painting & Warm Sconces!)
 // =========================================================================
+#if !defined(THEME_ID) || THEME_ID == 0
 void bakeAlpineFireplace(vec2 uv, float aspect) {
   vec2 hp = vec2((uv.x - 0.50) * aspect, uv.y - 0.172);
 
@@ -1311,10 +1328,12 @@ void bakeAlpineFireplace(vec2 uv, float aspect) {
   outAlbedo = vec4(albedo, gloss);
   outNormalMat = vec4(clamp(normalXY * 0.5 + 0.5, 0.0, 1.0), clamp(rough, 0.05, 1.0), clamp(exposure, 0.0, 1.0));
 }
+#endif
 
 // =========================================================================
 // THEME 1: Lofoten / Tromso Arctic Fjord (24mm Wide-Angle)
 // =========================================================================
+#if !defined(THEME_ID) || THEME_ID == 1
 void bakeLofotenAurora(vec2 uv, float aspect) {
   float mx = uv.x * aspect;
 
@@ -1671,10 +1690,12 @@ void bakeLofotenAurora(vec2 uv, float aspect) {
   outAlbedo = vec4(albedo, gloss);
   outNormalMat = vec4(clamp(normalXY * 0.5 + 0.5, 0.0, 1.0), clamp(rough, 0.05, 1.0), clamp(exposure, 0.0, 1.0));
 }
+#endif
 
 // =========================================================================
 // THEME 2: Starry Night Beach & Surging Surf Bonfire (24mm Coastal Wide-Angle)
 // =========================================================================
+#if !defined(THEME_ID) || THEME_ID == 2
 void bakeStarryBeach(vec2 uv, float aspect) {
   float mx = uv.x * aspect;
   float horizonY = 0.438;
@@ -1878,11 +1899,23 @@ void bakeStarryBeach(vec2 uv, float aspect) {
   outAlbedo = vec4(max(albedo, 0.0), clamp(gloss, 0.0, 1.0));
   outNormalMat = vec4(clamp(normalXY * 0.5 + 0.5, 0.0, 1.0), clamp(rough, 0.05, 1.0), clamp(exposure, 0.0, 1.0));
 }
+#endif
 
 void main() {
   // 3% overscan mapping: vUv [0,1] -> world uv [-0.03, 1.03]
   vec2 uv = vUv * 1.06 - 0.03;
   float aspect = uRes.x / max(uRes.y, 1.0);
+#if defined(THEME_ID)
+  // Per-theme program variant (injected by renderer): only one theme is compiled -> ~1/3 driver
+  // compile size, which keeps embedded GLES drivers (Mali / Android) clear of compile timeouts.
+#if THEME_ID == 0
+  bakeAlpineFireplace(uv, aspect);
+#elif THEME_ID == 1
+  bakeLofotenAurora(uv, aspect);
+#else
+  bakeStarryBeach(uv, aspect);
+#endif
+#else
   if (uTheme == 0) {
     bakeAlpineFireplace(uv, aspect);
   } else if (uTheme == 1) {
@@ -1890,6 +1923,7 @@ void main() {
   } else {
     bakeStarryBeach(uv, aspect);
   }
+#endif
 }
 `;
 
@@ -1968,7 +2002,12 @@ void main() {
   float accA = 0.0;
 
   // March upward through 3D atmospheric emission layer with full stochastic sub-step jitter (zero banding/slicing!)
-  for (int i = 0; i < 28; i++) {
+  // AURORA_MAX_STEPS is injected by the renderer (28 desktop; smaller on embedded GPUs so drivers that fully
+  // unroll constant-bound loops emit a proportionally smaller program).
+#ifndef AURORA_MAX_STEPS
+#define AURORA_MAX_STEPS 28
+#endif
+  for (int i = 0; i < AURORA_MAX_STEPS; i++) {
     if (i >= steps) break;
     float fi = float(i);
     float hNorm = (fi + dither) / max(float(steps), 1.0);
@@ -2072,6 +2111,7 @@ uniform float uWindGust;      // -1.0 .. 1.0
 uniform int uThemeA;          // Theme ID currently baked in Slot A (0=Fireplace, 1=Aurora, 2=Beach)
 uniform int uThemeB;          // Theme ID currently baked in Slot B
 uniform float uSlotMix;       // 0.0 = pure Slot A, 1.0 = pure Slot B
+uniform int uSlotIdx;         // Per-theme variant: which baked MRT slot (0 = A, 1 = B) this pass samples
 uniform vec4 uOceanParams;    // x=swashLine, y=wetLine, z=crestEnergy, w=foamEnergy
 uniform vec2 uParallax;       // -1 .. 1
 uniform vec3 uFlameTint;      // chemistry flame tint (e.g. copper peacock teal / violet)
@@ -2335,6 +2375,7 @@ vec4 renderBurningLogs(vec2 p, float t, float effFire, float emberBoost, float f
 //   - Irregular overlapping rock sizes, tilts & geological fracture facets (ZERO smooth bean-ring!)
 //   - Per-pixel 3D heightfield bump normals + directional inner firelight & specular mineral glints
 //   - Authentic charcoal soot patina on fire-facing edges + outer ground contact shadow & snow/sand collar!
+#if !defined(THEME_ID) || THEME_ID != 0
 void compositeForegroundBoulders(
   inout vec3 scene, vec2 fp, float flicker, vec3 fireLightCol, bool isSnow, float seedOff
 ) {
@@ -2419,12 +2460,14 @@ void compositeForegroundBoulders(
     }
   }
 }
+#endif
 
 // Aurora is rendered into dedicated Half-Rate 0.5x FBO (aurora.glsl.js) and sampled via uAuroraTex!
 
 // =========================================================================
 // THEME 0 DYNAMIC PASS: Pulled-Back Alpine Fireplace + Duo Candles + Warm Wall Sconces
 // =========================================================================
+#if !defined(THEME_ID) || THEME_ID == 0
 vec3 renderFireplaceDynamic(vec2 uv, float aspect, float t, float effFire, float emberBoost, float gust, vec3 fireLightCol, int slotIdx) {
   float flicker = fireFlicker(t, effFire);
   vec2 fireUv = vec2(0.50, 0.218);
@@ -2569,10 +2612,12 @@ vec3 renderFireplaceDynamic(vec2 uv, float aspect, float t, float effFire, float
 
   return scene;
 }
+#endif
 
 // =========================================================================
 // THEME 1 DYNAMIC PASS: Lofoten Arctic Fjord
 // =========================================================================
+#if !defined(THEME_ID) || THEME_ID == 1
 vec3 renderAuroraDynamic(vec2 uv, float aspect, float t, float effFire, float emberBoost, float gust, vec3 fireLightCol, int slotIdx) {
   float flicker = fireFlicker(t, effFire);
   vec2 fireUv = vec2(0.54, 0.132);
@@ -2710,12 +2755,14 @@ vec3 renderAuroraDynamic(vec2 uv, float aspect, float t, float effFire, float em
 
   return scene;
 }
+#endif
 
 // =========================================================================
 // THEME 2 DYNAMIC PASS: Starry Night Beach & Surging Surf Bonfire
 // (4-Band Vertical Early-Out + 3-Band Wave Normals + GGX Silver Moon Glitter
 //  + Asymmetric Swash Lace Foam + 4-6s Delayed Wet-Sand Mirror + Driftwood)
 // =========================================================================
+#if !defined(THEME_ID) || THEME_ID == 2
 vec3 renderBeachDynamic(vec2 uv, float aspect, float t, float effFire, float emberBoost, float gust, vec3 fireLightCol, int slotIdx) {
   float flicker = fireFlicker(t, effFire);
   vec2 fireUv = vec2(0.53, 0.125);
@@ -2958,7 +3005,9 @@ vec3 renderBeachDynamic(vec2 uv, float aspect, float t, float effFire, float emb
 
   return scene;
 }
+#endif
 
+#if !defined(THEME_ID)
 vec3 renderThemeById(int themeId, int slotIdx, vec2 uv, float aspect, float t, float effFire, float emberBoost, float gust, vec3 fireLightCol) {
   if (themeId == 0) {
     return renderFireplaceDynamic(uv, aspect, t, effFire, emberBoost, gust, fireLightCol, slotIdx);
@@ -2967,6 +3016,7 @@ vec3 renderThemeById(int themeId, int slotIdx, vec2 uv, float aspect, float t, f
   }
   return renderBeachDynamic(uv, aspect, t, effFire, emberBoost, gust, fireLightCol, slotIdx);
 }
+#endif
 
 void main() {
   float aspect = uRes.x / max(uRes.y, 1.0);
@@ -2977,6 +3027,18 @@ void main() {
   vec3 fireLightCol = mix(baseWarm, uFlameTint, uFlameChemMix * 0.92);
 
   vec3 col;
+#if defined(THEME_ID)
+  // Per-theme program variant: exactly ONE inlined theme body per program (was 4 call sites x 3 themes).
+  // Theme crossfades are composited by the renderer as two passes with constant-alpha hardware blending,
+  // which is mathematically identical to mix(colA, colB, smoothstep(uSlotMix)) on RGBA16F targets.
+#if THEME_ID == 0
+  col = renderFireplaceDynamic(vUv, aspect, uTime, effFire, uEmberBoost, uWindGust, fireLightCol, uSlotIdx);
+#elif THEME_ID == 1
+  col = renderAuroraDynamic(vUv, aspect, uTime, effFire, uEmberBoost, uWindGust, fireLightCol, uSlotIdx);
+#else
+  col = renderBeachDynamic(vUv, aspect, uTime, effFire, uEmberBoost, uWindGust, fireLightCol, uSlotIdx);
+#endif
+#else
   if (uSlotMix <= 0.001) {
     col = renderThemeById(uThemeA, 0, vUv, aspect, uTime, effFire, uEmberBoost, uWindGust, fireLightCol);
   } else if (uSlotMix >= 0.999) {
@@ -2987,6 +3049,7 @@ void main() {
     vec3 colB = renderThemeById(uThemeB, 1, vUv, aspect, uTime, effFire, uEmberBoost, uWindGust, fireLightCol);
     col = mix(colA, colB, m);
   }
+#endif
 
   outColor = encodeHDR(col, 1.0, uUseFloatHDR == 1);
 }
@@ -3119,6 +3182,19 @@ vec4 evalFireAt(vec2 uv, float aspect, vec2 fireUv, float fireScale, float wind,
 }
 
 vec4 evalFireForTheme(int themeId, vec2 fgUv, float aspect, float effFire, float t) {
+#if defined(THEME_ID)
+  // Per-theme variant: a single evalFireAt() inline per program (was 4 call sites x 3 themes)
+#if THEME_ID == 0
+  float indoorWind = uWindGust + 0.032 * sin(t * 1.15);
+  return evalFireAt(fgUv, aspect, vec2(0.50, 0.218), 0.78, indoorWind, effFire, t);
+#elif THEME_ID == 1
+  float arcticWind = 0.24 + 0.12 * sin(t * 0.42) + uWindGust;
+  return evalFireAt(fgUv, aspect, vec2(0.54, 0.132), 0.62, arcticWind, effFire, t);
+#else
+  float beachWind = 0.14 + 0.08 * sin(t * 0.52) + uWindGust;
+  return evalFireAt(fgUv, aspect, vec2(0.53, 0.125), 0.54, beachWind, effFire, t);
+#endif
+#else
   if (themeId == 0) {
     float indoorWind = uWindGust + 0.032 * sin(t * 1.15);
     return evalFireAt(fgUv, aspect, vec2(0.50, 0.218), 0.78, indoorWind, effFire, t);
@@ -3129,6 +3205,7 @@ vec4 evalFireForTheme(int themeId, vec2 fgUv, float aspect, float effFire, float
   // Theme 2: Starry Night Beach bonfire (scale 0.54x, gentle coastal night breeze)
   float beachWind = 0.14 + 0.08 * sin(t * 0.52) + uWindGust;
   return evalFireAt(fgUv, aspect, vec2(0.53, 0.125), 0.54, beachWind, effFire, t);
+#endif
 }
 
 void main() {
@@ -3137,6 +3214,9 @@ void main() {
   vec2 fgUv = vUv + uParallax * 0.017;
 
   vec4 fireRes;
+#if defined(THEME_ID)
+  fireRes = evalFireForTheme(THEME_ID, fgUv, aspect, effFire, uTime);
+#else
   if (uSlotMix <= 0.001) {
     fireRes = evalFireForTheme(uThemeA, fgUv, aspect, effFire, uTime);
   } else if (uSlotMix >= 0.999) {
@@ -3147,6 +3227,7 @@ void main() {
     vec4 fB = evalFireForTheme(uThemeB, fgUv, aspect, effFire, uTime);
     fireRes = mix(fA, fB, m);
   }
+#endif
 
   outColor = encodeHDR(fireRes.rgb, fireRes.a, uUseFloatHDR == 1);
 }
@@ -3575,8 +3656,10 @@ function buildNormalAOFromHeight(heightField, aoField, size, strength) {
  *    Crisp kiln-fired charcoal-umber & weathered slate brick courses with recessed sand mortar,
  *    chipped hand-laid edges, fine mineral pitting, and sharp Sobel bump relief (zero plastic gloss).
  */
-function bakeCharcoalBrickMaterial(gl) {
-  const N = 1024;
+function bakeCharcoalBrickMaterial(gl, size) {
+  const N = size || 1024;
+  // Sobel gradients scale with texel density -> keep identical bump relief at reduced bake sizes
+  const normalStrength = 1.85 * (N / 1024);
   const cols = 8, rows = 18;
   const alb = new Uint8Array(N * N * 4);
   const hgt = new Float32Array(N * N);
@@ -3652,7 +3735,7 @@ function bakeCharcoalBrickMaterial(gl) {
 
   return {
     albedoRough: uploadMipmappedRGBA(gl, N, alb),
-    normalAO: uploadMipmappedRGBA(gl, N, buildNormalAOFromHeight(hgt, ao, N, 1.85))
+    normalAO: uploadMipmappedRGBA(gl, N, buildNormalAOFromHeight(hgt, ao, N, normalStrength))
   };
 }
 
@@ -3815,9 +3898,15 @@ function bakeWoodMaterial(gl) {
   };
 }
 
-function createProceduralPBRMaterials(gl) {
+/**
+ * @param {WebGL2RenderingContext} gl
+ * @param {{ lowEnd?: boolean }} [opts] lowEnd halves the 1024^2 brick bake (~4x less main-thread CPU
+ *   and 8MB less shared VRAM) on embedded GPUs; desktop keeps the full 1024^2 bake.
+ */
+function createProceduralPBRMaterials(gl, opts) {
+  const lowEnd = Boolean(opts && opts.lowEnd);
   return {
-    brick: bakeCharcoalBrickMaterial(gl),
+    brick: bakeCharcoalBrickMaterial(gl, lowEnd ? 512 : 1024),
     marble: bakeMarbleMaterial(gl),
     stone: bakeStoneMaterial(gl),
     wood: bakeWoodMaterial(gl)
@@ -3838,16 +3927,76 @@ const { SCENE_FRAG, FIRE_FRAG } = __M.scene;
 const { BLOOM_DOWN_FRAG, BLOOM_UP_FRAG, COMPOSITE_FRAG } = __M.post;
 /**
  * WebGL2 Multi-Pass HDR Renderer (3-Theme Two-Slot Dynamic MRT Architecture):
- * - Layer 0: Two-Slot Dynamic MRT Static Backdrop Cache (Slot A / Slot B) baked on demand (<2ms)
- *            with 512x512 Mipmapped PBR Materials -> 0 extra resident VRAM across 3 themes!
+ * - Layer 0: Two-Slot Dynamic MRT Static Backdrop Cache (Slot A / Slot B) baked on demand
+ *            with Mipmapped PBR Materials -> 0 extra resident VRAM across 3 themes!
  * - Layer 0.5: Half-Res (0.5x) Half-Rate (every 2nd frame) Dual-Curtain Volumetric Aurora FBO
  *              (100% skipped on Fireplace & Starry Night Beach!)
  * - Layer 1: Dynamic Dual-Point Firelight, Fjord Reflections & Starry Beach Ocean/Wet-Sand Mirror (RGBA16F HDR)
  * - Layer 2: Half-Res (0.5x / 0.38x) 2-Stage Recursive Domain-Warped Wood Fire & Smoke (RGBA16F HDR)
  * - Layer 3: Dual Kawase Bloom (0.25x -> 0.125x -> 0.25x) + ACES Filmic + IGN Anti-Banding Dither
+ * - Per-theme shader variants (THEME_ID define): each program inlines exactly ONE theme, so GLES
+ *   drivers compile ~1/3..1/12 of the former monolithic scene/fire/backdrop programs. Theme crossfades
+ *   are composited with constant-alpha hardware blending (identical to the former in-shader mix()).
+ * - Embedded-GPU profile (Mali / Adreno <= 6xx / PowerVR / software): lower starting quality tier,
+ *   staged shader compilation, scissor-banded backdrop bakes (short GPU jobs -> no driver watchdog reset).
  * - KHR_parallel_shader_compile graceful fallback (non-blocking startup when supported)
- * - Automatic WebGL Context Lost/Restored recovery + strict VRAM cleanup on resize
+ * - Automatic WebGL Context Lost/Restored recovery (+ quality step-down after a GPU reset)
  */
+
+// Quality tiers. Tiers 0-2 are unchanged from the original desktop ladder; 3-4 exist for embedded GPUs.
+const QUALITY_TIERS = [
+  { maxW: 1920, maxH: 1080, fireScale: 0.50, auroraSteps: 28 }, // 0 High
+  { maxW: 1920, maxH: 1080, fireScale: 0.38, auroraSteps: 18 }, // 1 Balanced
+  { maxW: 1280, maxH: 720,  fireScale: 0.36, auroraSteps: 14 }, // 2 Perf
+  { maxW: 960,  maxH: 540,  fireScale: 0.34, auroraSteps: 12 }, // 3 Embedded
+  { maxW: 768,  maxH: 432,  fireScale: 0.30, auroraSteps: 10 }  // 4 Embedded safe-mode
+];
+const MAX_QUALITY_TIER = QUALITY_TIERS.length - 1;
+
+// GPUs that cannot sustain the desktop pipeline at 1080p (Bifrost/Midgard/Utgard Mali, older Adreno,
+// PowerVR, Vivante, VideoCore, Tegra) and software rasterizers.
+const WEAK_GPU_RE = /Mali-(?:4\d\d|T\d+|G31|G51|G52|G57|G68|G71|G72|G76)|Mali-[^G]|Adreno\D*(?:[1-5]\d\d|6[0-1]\d)\b|PowerVR|Vivante|VideoCore|\bGC\d{3,4}\b|Tegra|SwiftShader|llvmpipe|softpipe|Software|Microsoft Basic Render/i;
+
+/**
+ * Classifies the GPU once per context. URL overrides for field diagnostics:
+ *   ?quality=0..4  forces the starting tier, ?lowend=1|0 forces the embedded profile on/off.
+ */
+function detectDeviceProfile(gl) {
+  let gpu = '';
+  try {
+    const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+    gpu = String((dbg && gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL)) || gl.getParameter(gl.RENDERER) || '');
+  } catch (_) { /* privacy-restricted browsers */ }
+
+  const ua = (typeof navigator !== 'undefined' && navigator.userAgent) || '';
+  const mem = (typeof navigator !== 'undefined' && navigator.deviceMemory) || 0;
+  const cores = (typeof navigator !== 'undefined' && navigator.hardwareConcurrency) || 0;
+  const isAndroid = /Android/i.test(ua);
+
+  let lowEnd = WEAK_GPU_RE.test(gpu) || (isAndroid && ((mem > 0 && mem <= 2) || (cores > 0 && cores <= 4)));
+
+  let forcedTier = -1;
+  try {
+    const q = new URLSearchParams(window.location.search);
+    if (q.has('lowend')) lowEnd = q.get('lowend') !== '0';
+    if (q.has('quality')) {
+      const t = parseInt(q.get('quality'), 10);
+      if (t >= 0 && t <= MAX_QUALITY_TIER) forcedTier = t;
+    }
+  } catch (_) { /* file:// or sandboxed iframe */ }
+
+  const initialTier = forcedTier >= 0 ? forcedTier : (lowEnd ? 3 : 0);
+  return { gpu, lowEnd, initialTier, isAndroid, deviceMemory: mem, cores };
+}
+
+function injectDefines(src, defines) {
+  if (!defines) return src;
+  // Defines must follow the #version line (GLSL ES requires #version first).
+  const m = /^\s*#version[^\n]*\n/.exec(src);
+  if (!m) return defines + src;
+  return src.slice(0, m[0].length) + defines + src.slice(m[0].length);
+}
+
 class WebGL2Renderer {
   constructor(canvas) {
     this.canvas = canvas;
@@ -3857,20 +4006,28 @@ class WebGL2Renderer {
     this.extParallel = null;
     this.parallelCompileSupported = false;
     this.shadersReady = false;
-    this.qualityTier = 0; // 0 = High (1080p), 1 = Balanced (lower fire/aurora), 2 = Perf (720p cap)
+    this.profile = null;
+    this.lowEnd = false;
+    this.qualityTier = 0; // 0 = High (1080p) ... 4 = Embedded safe-mode (432p)
     this.fireScale = 0.5;
     this.auroraSteps = 28;
+    this.auroraMaxSteps = 28;
     this.maxWidth = 1920;
     this.maxHeight = 1080;
+    this.bakeBands = 1;
     this.cssWidth = 1;
     this.cssHeight = 1;
 
     this.width = 1;
     this.height = 1;
     this.contextLost = false;
+    this.contextLossCount = 0;
+    this.fatalError = null;
     this.auroraFrameCounter = 0;
     this.auroraNeedsPrime = true;
     this.wasAuroraActive = false;
+    this.frameCount = 0;
+    this.deferredQueue = [];
 
     // Two-slot MRT backdrop theme tracking (-1 = unbaked)
     this.slotATheme = -1;
@@ -3885,19 +4042,55 @@ class WebGL2Renderer {
     this._bindContextEvents();
   }
 
+  _applyTierParams(tier) {
+    const p = QUALITY_TIERS[tier];
+    this.qualityTier = tier;
+    this.fireScale = p.fireScale;
+    this.maxWidth = p.maxW;
+    this.maxHeight = p.maxH;
+    this.auroraSteps = Math.min(p.auroraSteps, this.auroraMaxSteps);
+  }
+
   _initContext() {
-    const gl = this.canvas.getContext('webgl2', {
+    const baseAttrs = {
       alpha: false,
       antialias: false,
       depth: false,
       stencil: false,
-      powerPreference: 'low-power',
       preserveDrawingBuffer: false
-    });
+    };
+    // Some TV / embedded browsers reject non-default powerPreference on the first attempt;
+    // retry with the default attributes before giving up.
+    let gl = null;
+    const attempts = [
+      Object.assign({ powerPreference: 'low-power' }, baseAttrs),
+      baseAttrs
+    ];
+    for (const attrs of attempts) {
+      try { gl = this.canvas.getContext('webgl2', attrs); } catch (_) { gl = null; }
+      if (gl) break;
+    }
     if (!gl) {
-      throw new Error('WebGL2 is not supported in this browser.');
+      let hasWebGL1 = false;
+      try {
+        const probe = document.createElement('canvas');
+        hasWebGL1 = Boolean(probe.getContext('webgl') || probe.getContext('experimental-webgl'));
+      } catch (_) { /* ignore */ }
+      const err = new Error(hasWebGL1
+        ? 'WebGL2 unavailable (WebGL1 only) - browser too old, GPU blocklisted, or WebGL temporarily blocked after a GPU crash.'
+        : 'WebGL unavailable - hardware acceleration disabled, GPU blocklisted, or WebGL temporarily blocked after a GPU crash.');
+      err.code = hasWebGL1 ? 'WEBGL1_ONLY' : 'NO_WEBGL';
+      throw err;
     }
     this.gl = gl;
+
+    if (!this.profile) {
+      this.profile = detectDeviceProfile(gl);
+      this.lowEnd = this.profile.lowEnd;
+      this.auroraMaxSteps = this.lowEnd ? 14 : 28;
+      this.bakeBands = this.lowEnd ? 12 : 1;
+      this._applyTierParams(Math.min(MAX_QUALITY_TIER, Math.max(0, this.profile.initialTier)));
+    }
 
     const extFloat = gl.getExtension('EXT_color_buffer_float');
     gl.getExtension('OES_texture_half_float_linear');
@@ -3907,50 +4100,73 @@ class WebGL2Renderer {
     this.shadersReady = false;
     this.slotATheme = -1;
     this.slotBTheme = -1;
+    this.frameCount = 0;
+    this.auroraNeedsPrime = true;
 
     this.vao = gl.createVertexArray();
     gl.bindVertexArray(this.vao);
 
     this.textures.noise = createSeamlessNoiseTexture(gl);
     this.textures.blackbody = createBlackbodyLUT(gl);
-    this.pbr = createProceduralPBRMaterials(gl);
+    this.pbr = createProceduralPBRMaterials(gl, { lowEnd: this.lowEnd });
 
-    // Queue all 7 programs up-front so GPU drivers with KHR_parallel_shader_compile link them concurrently
+    const backdropUniforms = [
+      'uNoiseTex', 'uBrickAlb', 'uBrickNor', 'uMarbleAlb', 'uMarbleNor',
+      'uStoneAlb', 'uStoneNor', 'uWoodAlb', 'uWoodNor', 'uRes', 'uTheme'
+    ];
+    const sceneUniforms = [
+      'uNoiseTex', 'uBackdropAlbedo0', 'uBackdropNormal0', 'uBackdropAlbedo1', 'uBackdropNormal1',
+      'uAuroraTex', 'uRes', 'uTime', 'uFire', 'uFlare', 'uEmberBoost', 'uWindGust',
+      'uSlotIdx', 'uOceanParams',
+      'uParallax', 'uFlameTint', 'uFlameChemMix', 'uAuroraSubstorm',
+      'uWoodpileCount', 'uWoodpileAnim', 'uWoodpileHover', 'uUseFloatHDR'
+    ];
+    const fireUniforms = [
+      'uNoiseTex', 'uBlackbodyLUT', 'uRes', 'uTime', 'uFire', 'uFlare', 'uWindGust',
+      'uParallax', 'uFlameTint', 'uFlameChemMix', 'uUseFloatHDR'
+    ];
+    const themeDef = (t) => `#define THEME_ID ${t}\n`;
+
+    // Program descriptors are created lazily (begin = compile+link submitted to the GPU process).
     this.programs = {
-      backdrop: this._beginProgram(FULLSCREEN_VERT, BACKDROP_FRAG, [
-        'uNoiseTex', 'uBrickAlb', 'uBrickNor', 'uMarbleAlb', 'uMarbleNor',
-        'uStoneAlb', 'uStoneNor', 'uWoodAlb', 'uWoodNor', 'uRes', 'uTheme'
-      ]),
-      aurora: this._beginProgram(FULLSCREEN_VERT, AURORA_FRAG, [
+      backdrop: [0, 1, 2].map((t) => this._describeProgram(`backdrop${t}`, BACKDROP_FRAG, themeDef(t), backdropUniforms)),
+      scene: [0, 1, 2].map((t) => this._describeProgram(`scene${t}`, SCENE_FRAG, themeDef(t), sceneUniforms)),
+      fire: [0, 1, 2].map((t) => this._describeProgram(`fire${t}`, FIRE_FRAG, themeDef(t), fireUniforms)),
+      aurora: this._describeProgram('aurora', AURORA_FRAG, `#define AURORA_MAX_STEPS ${this.auroraMaxSteps}\n`, [
         'uNoiseTex', 'uRes', 'uTime', 'uParallax', 'uAuroraSubstorm', 'uAuroraSteps', 'uUseFloatHDR'
       ]),
-      scene: this._beginProgram(FULLSCREEN_VERT, SCENE_FRAG, [
-        'uNoiseTex', 'uBackdropAlbedo0', 'uBackdropNormal0', 'uBackdropAlbedo1', 'uBackdropNormal1',
-        'uAuroraTex', 'uRes', 'uTime', 'uFire', 'uFlare', 'uEmberBoost', 'uWindGust',
-        'uThemeA', 'uThemeB', 'uSlotMix', 'uOceanParams',
-        'uParallax', 'uFlameTint', 'uFlameChemMix', 'uAuroraSubstorm',
-        'uWoodpileCount', 'uWoodpileAnim', 'uWoodpileHover', 'uUseFloatHDR'
-      ]),
-      fire: this._beginProgram(FULLSCREEN_VERT, FIRE_FRAG, [
-        'uNoiseTex', 'uBlackbodyLUT', 'uRes', 'uTime', 'uFire', 'uFlare', 'uWindGust',
-        'uThemeA', 'uThemeB', 'uSlotMix', 'uParallax', 'uFlameTint', 'uFlameChemMix', 'uUseFloatHDR'
-      ]),
-      bloomDown: this._beginProgram(FULLSCREEN_VERT, BLOOM_DOWN_FRAG, [
+      bloomDown: this._describeProgram('bloomDown', BLOOM_DOWN_FRAG, '', [
         'uSrcTex', 'uFireTex', 'uTexelSize', 'uFirstPass', 'uUseFloatHDR'
       ]),
-      bloomUp: this._beginProgram(FULLSCREEN_VERT, BLOOM_UP_FRAG, [
+      bloomUp: this._describeProgram('bloomUp', BLOOM_UP_FRAG, '', [
         'uSrcTex', 'uTexelSize', 'uUseFloatHDR'
       ]),
-      composite: this._beginProgram(FULLSCREEN_VERT, COMPOSITE_FRAG, [
+      composite: this._describeProgram('composite', COMPOSITE_FRAG, '', [
         'uSceneTex', 'uFireTex', 'uBloomTex', 'uTime', 'uOutdoorMix', 'uBloomStrength', 'uUseFloatHDR'
       ])
     };
 
-    if (!this.extParallel) {
-      // Seamless synchronous fallback when KHR_parallel_shader_compile is unavailable
-      this._finalizeAllPrograms();
+    // Startup set = everything the initial Fireplace theme needs.
+    const p = this.programs;
+    const startup = [p.backdrop[0], p.scene[0], p.fire[0], p.bloomDown, p.bloomUp, p.composite];
+    const rest = [p.aurora, p.backdrop[1], p.scene[1], p.fire[1], p.backdrop[2], p.scene[2], p.fire[2]];
+    for (const e of startup) this._beginProgram(e);
+
+    if (this.lowEnd) {
+      // Embedded GPUs: stage the remaining theme programs one at a time after the first frames are on
+      // screen, so the GPU process never has to translate+compile ~all shaders in one blocking burst.
+      this.deferredQueue = rest.slice();
     } else {
-      // Non-blocking poll; finishes immediately if driver already completed compilation
+      // Desktop: queue everything up-front exactly as before (parallel compile when available).
+      for (const e of rest) this._beginProgram(e);
+      this.deferredQueue = [];
+    }
+
+    if (!this.extParallel) {
+      // Synchronous fallback when KHR_parallel_shader_compile is unavailable: surface link errors early.
+      for (const e of startup) this._finalizeProgram(e);
+      if (!this.lowEnd) for (const e of rest) this._finalizeProgram(e);
+    } else {
       this._pollParallelPrograms();
     }
 
@@ -3961,6 +4177,7 @@ class WebGL2Renderer {
     this.canvas.addEventListener('webglcontextlost', (e) => {
       e.preventDefault();
       this.contextLost = true;
+      this.contextLossCount++;
       this.shadersReady = false;
       this.slotATheme = -1;
       this.slotBTheme = -1;
@@ -3971,18 +4188,42 @@ class WebGL2Renderer {
 
     this.canvas.addEventListener('webglcontextrestored', () => {
       this.contextLost = false;
-      this._initContext();
+      // Embedded profile: a GPU reset almost always means overload -> come back one tier lighter.
+      // (Desktop keeps its tier: resets there are usually driver updates / sleep, not overload.)
+      if (this.lowEnd && this.qualityTier < MAX_QUALITY_TIER) this._applyTierParams(this.qualityTier + 1);
+      try {
+        this._initContext();
+      } catch (err) {
+        // Surface to the frame loop instead of dying silently inside the event handler (black screen).
+        if (!err.code) err.code = 'CONTEXT_LOST';
+        this.fatalError = err;
+      }
     }, false);
   }
 
-  _beginProgram(vsSrc, fsSrc, uniformNames) {
+  _describeProgram(name, fsSrc, defines, uniformNames) {
+    return {
+      name,
+      fsSrc: injectDefines(fsSrc, defines),
+      uniformNames,
+      program: null,
+      vs: null,
+      fs: null,
+      uniforms: {},
+      begun: false,
+      linked: false
+    };
+  }
+
+  _beginProgram(entry) {
+    if (entry.begun) return entry;
     const gl = this.gl;
     const vs = gl.createShader(gl.VERTEX_SHADER);
-    gl.shaderSource(vs, vsSrc);
+    gl.shaderSource(vs, FULLSCREEN_VERT);
     gl.compileShader(vs);
 
     const fs = gl.createShader(gl.FRAGMENT_SHADER);
-    gl.shaderSource(fs, fsSrc);
+    gl.shaderSource(fs, entry.fsSrc);
     gl.compileShader(fs);
 
     const prog = gl.createProgram();
@@ -3990,11 +4231,16 @@ class WebGL2Renderer {
     gl.attachShader(prog, fs);
     gl.linkProgram(prog);
 
-    return { program: prog, vs, fs, uniformNames, uniforms: {}, linked: false };
+    entry.program = prog;
+    entry.vs = vs;
+    entry.fs = fs;
+    entry.begun = true;
+    return entry;
   }
 
   _finalizeProgram(entry) {
     if (entry.linked) return;
+    if (!entry.begun) this._beginProgram(entry);
     const gl = this.gl;
     const { program, vs, fs, uniformNames } = entry;
     const linked = gl.getProgramParameter(program, gl.LINK_STATUS);
@@ -4002,10 +4248,13 @@ class WebGL2Renderer {
       const vsLog = vs && !gl.getShaderParameter(vs, gl.COMPILE_STATUS) ? gl.getShaderInfoLog(vs) : '';
       const fsLog = fs && !gl.getShaderParameter(fs, gl.COMPILE_STATUS) ? gl.getShaderInfoLog(fs) : '';
       const progLog = gl.getProgramInfoLog(program) || '';
+      const lost = gl.isContextLost();
       if (vs) gl.deleteShader(vs);
       if (fs) gl.deleteShader(fs);
       gl.deleteProgram(program);
-      throw new Error(`Shader/Program link error: ${vsLog} ${fsLog} ${progLog}`.trim());
+      const err = new Error(`Shader/Program link error [${entry.name}]${lost ? ' (context lost during compile)' : ''}: ${vsLog} ${fsLog} ${progLog}`.trim());
+      err.code = lost ? 'CONTEXT_LOST' : 'SHADER_LINK';
+      throw err;
     }
     if (vs) gl.deleteShader(vs);
     if (fs) gl.deleteShader(fs);
@@ -4017,31 +4266,49 @@ class WebGL2Renderer {
     entry.linked = true;
   }
 
-  _finalizeAllPrograms() {
-    for (const key of Object.keys(this.programs)) {
-      this._finalizeProgram(this.programs[key]);
+  /** Non-blocking readiness check: begins the program if needed; finalizes once the driver is done. */
+  _isProgramReady(entry) {
+    if (entry.linked) return true;
+    if (!entry.begun) {
+      this._beginProgram(entry);
+      const idx = this.deferredQueue.indexOf(entry);
+      if (idx >= 0) this.deferredQueue.splice(idx, 1);
     }
-    this.shadersReady = true;
+    if (this.extParallel && !this.gl.getProgramParameter(entry.program, this.extParallel.COMPLETION_STATUS_KHR)) {
+      return false;
+    }
+    this._finalizeProgram(entry);
+    return true;
+  }
+
+  _allEntries() {
+    const p = this.programs;
+    return [...p.backdrop, ...p.scene, ...p.fire, p.aurora, p.bloomDown, p.bloomUp, p.composite];
   }
 
   _pollParallelPrograms() {
     if (this.shadersReady) return true;
-    const gl = this.gl;
     const compEnum = this.extParallel ? this.extParallel.COMPLETION_STATUS_KHR : null;
     let allDone = true;
-    for (const key of Object.keys(this.programs)) {
-      const entry = this.programs[key];
+    for (const entry of this._allEntries()) {
       if (entry.linked) continue;
-      if (compEnum !== null && !gl.getProgramParameter(entry.program, compEnum)) {
+      if (!entry.begun) { allDone = false; continue; }
+      if (compEnum !== null && !this.gl.getProgramParameter(entry.program, compEnum)) {
         allDone = false;
         continue;
       }
       this._finalizeProgram(entry);
     }
-    if (allDone) {
-      this.shadersReady = true;
-    }
+    if (allDone) this.shadersReady = true;
     return this.shadersReady;
+  }
+
+  _pumpDeferredCompiles() {
+    // Embedded profile: after ~2s of stable frames, submit one more theme program every ~1s.
+    if (!this.deferredQueue.length) return;
+    if (this.frameCount < 60 || (this.frameCount % 30) !== 0) return;
+    const entry = this.deferredQueue.shift();
+    this._beginProgram(entry);
   }
 
   _createColorTexture(w, h, hdr) {
@@ -4066,6 +4333,9 @@ class WebGL2Renderer {
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
     const status = gl.checkFramebufferStatus(gl.FRAMEBUFFER);
     if (status !== gl.FRAMEBUFFER_COMPLETE) {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.deleteFramebuffer(fbo);
+      gl.deleteTexture(tex);
       throw new Error(`FBO incomplete: 0x${status.toString(16)} (${w}x${h}, hdr=${hdr})`);
     }
     return { fbo, tex, w, h };
@@ -4084,6 +4354,10 @@ class WebGL2Renderer {
     gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1]);
     const status = gl.checkFramebufferStatus(gl.FRAMEBUFFER);
     if (status !== gl.FRAMEBUFFER_COMPLETE) {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.deleteFramebuffer(fbo);
+      gl.deleteTexture(albedoTex);
+      gl.deleteTexture(normalTex);
       throw new Error(`MRT FBO incomplete: 0x${status.toString(16)}`);
     }
     return { fbo, albedoTex, normalTex, w, h };
@@ -4104,29 +4378,21 @@ class WebGL2Renderer {
   }
 
   setQualityTier(tierOrBool) {
-    const tier = typeof tierOrBool === 'boolean' ? (tierOrBool ? 1 : 0) : Math.max(0, Math.min(2, tierOrBool | 0));
+    const tier = typeof tierOrBool === 'boolean'
+      ? (tierOrBool ? 1 : 0)
+      : Math.max(0, Math.min(MAX_QUALITY_TIER, tierOrBool | 0));
     if (tier === this.qualityTier) return;
-    this.qualityTier = tier;
 
-    const targetFireScale = tier === 0 ? 0.50 : (tier === 1 ? 0.38 : 0.36);
-    const targetMaxW = tier === 2 ? 1280 : 1920;
-    const targetMaxH = tier === 2 ? 720 : 1080;
-    this.auroraSteps = tier === 0 ? 28 : (tier === 1 ? 18 : 14);
+    const p = QUALITY_TIERS[tier];
+    const resChanged = (p.maxW !== this.maxWidth || p.maxH !== this.maxHeight);
+    const fireChanged = Math.abs(p.fireScale - this.fireScale) > 0.01;
+    this._applyTierParams(tier);
 
-    const resChanged = (targetMaxW !== this.maxWidth || targetMaxH !== this.maxHeight);
-    this.maxWidth = targetMaxW;
-    this.maxHeight = targetMaxH;
-
+    if (this.contextLost || !this.gl) return;
     if (resChanged) {
-      this.fireScale = targetFireScale;
-      if (!this.contextLost && this.gl) {
-        this.resize(this.cssWidth || window.innerWidth, this.cssHeight || window.innerHeight);
-      }
-    } else if (Math.abs(targetFireScale - this.fireScale) > 0.01) {
-      this.fireScale = targetFireScale;
-      if (!this.contextLost && this.gl) {
-        this._rebuildFireFBO();
-      }
+      this.resize(this.cssWidth || window.innerWidth, this.cssHeight || window.innerHeight);
+    } else if (fireChanged) {
+      this._rebuildFireFBO();
     }
   }
 
@@ -4146,7 +4412,6 @@ class WebGL2Renderer {
     this.cssWidth = cssWidth;
     this.cssHeight = cssHeight;
     if (this.contextLost || !this.gl) return;
-    const gl = this.gl;
 
     const scale = Math.min(1.0, this.maxWidth / Math.max(cssWidth, 1), this.maxHeight / Math.max(cssHeight, 1));
     const w = Math.max(64, Math.round(cssWidth * scale));
@@ -4159,7 +4424,22 @@ class WebGL2Renderer {
     this.canvas.height = h;
     this.auroraNeedsPrime = true;
 
+    try {
+      this._buildFBOs(w, h);
+    } catch (err) {
+      if (!this.useFloatHDR) throw err;
+      // Driver advertises EXT_color_buffer_float but RGBA16F attachments are incomplete
+      // (seen on some Mali / TV GPUs) -> fall back to RGBA8 targets (shaders switch to range-compressed HDR).
+      console.warn('HDR float FBOs unsupported, falling back to RGBA8:', err);
+      this.useFloatHDR = false;
+      this._buildFBOs(w, h);
+    }
+  }
+
+  _buildFBOs(w, h) {
+    const gl = this.gl;
     this._disposeFBOs();
+    // Backdrop slots are (re)baked lazily by render() for exactly the theme(s) on screen.
     this.slotATheme = -1;
     this.slotBTheme = -1;
 
@@ -4189,19 +4469,16 @@ class WebGL2Renderer {
     this.fbos.bloomDown2 = this._createSingleFBO(b2w, b2h, true);
     this.fbos.bloomUp1 = this._createSingleFBO(b1w, b1h, true);
 
-    if (this.shadersReady) {
-      // Only bake the active starting theme (Theme 0) eagerly; idle slot bakes on demand in <2ms!
-      this._bakeBackdropSlot('A', 0);
-    }
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
   }
 
   _bakeBackdropSlot(slotName, themeId) {
     const gl = this.gl;
     const targetFbo = slotName === 'A' ? this.fbos.slotA : this.fbos.slotB;
-    if (!targetFbo || !this.programs.backdrop || !this.programs.backdrop.linked) return;
+    const entry = this.programs.backdrop[themeId];
+    if (!targetFbo || !entry || !entry.linked) return;
 
-    const { program, uniforms } = this.programs.backdrop;
+    const { program, uniforms } = entry;
     gl.useProgram(program);
     gl.bindVertexArray(this.vao);
 
@@ -4221,11 +4498,28 @@ class WebGL2Renderer {
     bindTex(7, this.pbr.wood.albedoRough, uniforms.uWoodAlb);
     bindTex(8, this.pbr.wood.normalAO, uniforms.uWoodNor);
     gl.uniform2f(uniforms.uRes, this.width, this.height);
+    gl.uniform1i(uniforms.uTheme, themeId);
 
     gl.bindFramebuffer(gl.FRAMEBUFFER, targetFbo.fbo);
     gl.viewport(0, 0, this.width, this.height);
-    gl.uniform1i(uniforms.uTheme, themeId);
-    gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+    const bands = Math.max(1, this.bakeBands | 0);
+    if (bands === 1) {
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+    } else {
+      // Scissor-banded bake: identical pixels, but each band is its own short GPU job (flushed separately),
+      // so embedded drivers never see one multi-hundred-millisecond fragment job (job watchdog / GPU reset).
+      gl.enable(gl.SCISSOR_TEST);
+      for (let b = 0; b < bands; b++) {
+        const y0 = Math.floor((this.height * b) / bands);
+        const y1 = Math.floor((this.height * (b + 1)) / bands);
+        if (y1 <= y0) continue;
+        gl.scissor(0, y0, this.width, y1 - y0);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+        gl.flush();
+      }
+      gl.disable(gl.SCISSOR_TEST);
+    }
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
 
     if (slotName === 'A') {
@@ -4236,7 +4530,7 @@ class WebGL2Renderer {
   }
 
   /**
-   * Ensures both fromTheme and toTheme are resident in the 2 MRT slots (rebaking only an idle slot in <2ms).
+   * Ensures both fromTheme and toTheme are resident in the 2 MRT slots (rebaking only an idle slot).
    * Returns { themeA, themeB, slotMix } where slotMix=0 selects Slot A and slotMix=1 selects Slot B.
    */
   _prepareBackdropSlots(fromTheme, toTheme, themeMix) {
@@ -4268,22 +4562,68 @@ class WebGL2Renderer {
     };
   }
 
+  _drawThemePasses(passes) {
+    // passes: [{ theme, slot, blend }] - blend === null -> opaque write, else constant-alpha crossfade weight
+    const gl = this.gl;
+    for (const pass of passes) {
+      if (pass.blend !== null) {
+        gl.enable(gl.BLEND);
+        gl.blendColor(pass.blend, pass.blend, pass.blend, pass.blend);
+        gl.blendFunc(gl.CONSTANT_ALPHA, gl.ONE_MINUS_CONSTANT_ALPHA);
+      }
+      pass.draw(pass.theme, pass.slot);
+      if (pass.blend !== null) gl.disable(gl.BLEND);
+    }
+  }
+
   render(params) {
     if (this.contextLost || !this.gl || !this.fbos.scene) return;
-    if (!this.shadersReady && !this._pollParallelPrograms()) return;
-
     const gl = this.gl;
-    const hdrFlag = this.useFloatHDR ? 1 : 0;
+    if (gl.isContextLost()) return;
 
-    const fromTheme = params.fromTheme ?? 0;
-    const toTheme = params.toTheme ?? fromTheme;
+    const clampTheme = (t) => Math.max(0, Math.min(2, t | 0));
+    const fromTheme = clampTheme(params.fromTheme ?? 0);
+    const toTheme = clampTheme(params.toTheme ?? fromTheme);
     const themeMix = params.themeMix ?? 0.0;
     const auroraWeight = params.auroraWeight ?? ((fromTheme === 1 ? (1 - themeMix) : 0) + (toTheme === 1 ? themeMix : 0));
     const outdoorMix = params.outdoorMix ?? (1.0 - ((fromTheme === 0 ? (1 - themeMix) : 0) + (toTheme === 0 ? themeMix : 0)));
     const oc = params.ocean || { swashLine: 0.24, wetLine: 0.42, crestEnergy: 0.0, foamEnergy: 0.22 };
 
-    // On-demand two-slot MRT backdrop management (<2ms rebake on theme change, 0 extra VRAM)
+    // Readiness gate (non-blocking with KHR_parallel_shader_compile): keep the last frame until every
+    // program for the on-screen theme(s) is linked.
+    const P = this.programs;
+    const needed = [P.bloomDown, P.bloomUp, P.composite];
+    const themesOnScreen = (fromTheme === toTheme || themeMix <= 0.001) ? [fromTheme] : [fromTheme, toTheme];
+    for (const t of themesOnScreen) needed.push(P.backdrop[t], P.scene[t], P.fire[t]);
+    if (auroraWeight > 0.001) needed.push(P.aurora);
+    let ready = true;
+    for (const e of needed) {
+      if (!this._isProgramReady(e)) ready = false;
+    }
+    if (!ready) return;
+    this.frameCount++;
+    if (this.lowEnd) this._pumpDeferredCompiles();
+    else if (!this.shadersReady && this.extParallel) this._pollParallelPrograms();
+
+    const hdrFlag = this.useFloatHDR ? 1 : 0;
+
+    // On-demand two-slot MRT backdrop management (rebake on theme change, 0 extra VRAM)
     const { themeA, themeB, slotMix } = this._prepareBackdropSlots(fromTheme, toTheme, themeMix);
+
+    // Equivalent of the former in-shader branch: slotMix<=0.001 -> Slot A, >=0.999 -> Slot B, else
+    // mix(A, B, smoothstep(0,1,slotMix)) via hardware constant-alpha blending of a second pass.
+    let passes;
+    if (slotMix <= 0.001) {
+      passes = [{ theme: clampTheme(themeA), slot: 0, blend: null }];
+    } else if (slotMix >= 0.999) {
+      passes = [{ theme: clampTheme(themeB), slot: 1, blend: null }];
+    } else {
+      const m = slotMix * slotMix * (3.0 - 2.0 * slotMix);
+      passes = [
+        { theme: clampTheme(themeA), slot: 0, blend: null },
+        { theme: clampTheme(themeB), slot: 1, blend: m }
+      ];
+    }
 
     gl.bindVertexArray(this.vao);
 
@@ -4298,7 +4638,7 @@ class WebGL2Renderer {
       this.auroraFrameCounter++;
       if (this.auroraNeedsPrime || (this.auroraFrameCounter & 1) === 1) {
         this.auroraNeedsPrime = false;
-        const { program, uniforms } = this.programs.aurora;
+        const { program, uniforms } = P.aurora;
         gl.useProgram(program);
         gl.bindFramebuffer(gl.FRAMEBUFFER, this.fbos.aurora.fbo);
         gl.viewport(0, 0, this.fbos.aurora.w, this.fbos.aurora.h);
@@ -4321,34 +4661,29 @@ class WebGL2Renderer {
     // ---------------------------------------------------------
     // Pass 1: Dynamic Dual-Light Scene (Fireplace / Aurora Fjord / Starry Night Beach)
     // ---------------------------------------------------------
-    {
-      const { program, uniforms } = this.programs.scene;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.fbos.scene.fbo);
+    gl.viewport(0, 0, this.fbos.scene.w, this.fbos.scene.h);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, this.textures.noise);
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, this.fbos.slotA.albedoTex);
+    gl.activeTexture(gl.TEXTURE2);
+    gl.bindTexture(gl.TEXTURE_2D, this.fbos.slotA.normalTex);
+    gl.activeTexture(gl.TEXTURE3);
+    gl.bindTexture(gl.TEXTURE_2D, this.fbos.slotB.albedoTex);
+    gl.activeTexture(gl.TEXTURE4);
+    gl.bindTexture(gl.TEXTURE_2D, this.fbos.slotB.normalTex);
+    gl.activeTexture(gl.TEXTURE5);
+    gl.bindTexture(gl.TEXTURE_2D, this.fbos.aurora.tex);
+
+    const drawScene = (theme, slot) => {
+      const { program, uniforms } = P.scene[theme];
       gl.useProgram(program);
-      gl.bindFramebuffer(gl.FRAMEBUFFER, this.fbos.scene.fbo);
-      gl.viewport(0, 0, this.fbos.scene.w, this.fbos.scene.h);
-
-      gl.activeTexture(gl.TEXTURE0);
-      gl.bindTexture(gl.TEXTURE_2D, this.textures.noise);
       gl.uniform1i(uniforms.uNoiseTex, 0);
-
-      gl.activeTexture(gl.TEXTURE1);
-      gl.bindTexture(gl.TEXTURE_2D, this.fbos.slotA.albedoTex);
       gl.uniform1i(uniforms.uBackdropAlbedo0, 1);
-
-      gl.activeTexture(gl.TEXTURE2);
-      gl.bindTexture(gl.TEXTURE_2D, this.fbos.slotA.normalTex);
       gl.uniform1i(uniforms.uBackdropNormal0, 2);
-
-      gl.activeTexture(gl.TEXTURE3);
-      gl.bindTexture(gl.TEXTURE_2D, this.fbos.slotB.albedoTex);
       gl.uniform1i(uniforms.uBackdropAlbedo1, 3);
-
-      gl.activeTexture(gl.TEXTURE4);
-      gl.bindTexture(gl.TEXTURE_2D, this.fbos.slotB.normalTex);
       gl.uniform1i(uniforms.uBackdropNormal1, 4);
-
-      gl.activeTexture(gl.TEXTURE5);
-      gl.bindTexture(gl.TEXTURE_2D, this.fbos.aurora.tex);
       gl.uniform1i(uniforms.uAuroraTex, 5);
 
       gl.uniform2f(uniforms.uRes, this.width, this.height);
@@ -4357,9 +4692,7 @@ class WebGL2Renderer {
       gl.uniform1f(uniforms.uFlare, params.flare);
       gl.uniform1f(uniforms.uEmberBoost, params.emberBoost);
       gl.uniform1f(uniforms.uWindGust, params.windGust);
-      gl.uniform1i(uniforms.uThemeA, themeA);
-      gl.uniform1i(uniforms.uThemeB, themeB);
-      gl.uniform1f(uniforms.uSlotMix, slotMix);
+      gl.uniform1i(uniforms.uSlotIdx, slot);
       gl.uniform4f(uniforms.uOceanParams, oc.swashLine, oc.wetLine, oc.crestEnergy, oc.foamEnergy);
       gl.uniform2f(uniforms.uParallax, params.parallaxX, params.parallaxY);
       gl.uniform3f(uniforms.uFlameTint, params.flameTint[0], params.flameTint[1], params.flameTint[2]);
@@ -4369,48 +4702,43 @@ class WebGL2Renderer {
       gl.uniform3f(uniforms.uWoodpileAnim, params.woodpileJostle ?? 0, params.woodpileJostlePhase ?? 0, params.woodpileRestockFade ?? 1);
       gl.uniform1f(uniforms.uWoodpileHover, params.woodpileHover ?? 0);
       gl.uniform1i(uniforms.uUseFloatHDR, hdrFlag);
-
       gl.drawArrays(gl.TRIANGLES, 0, 3);
-    }
+    };
+    this._drawThemePasses(passes.map((p) => ({ theme: p.theme, slot: p.slot, blend: p.blend, draw: drawScene })));
 
     // ---------------------------------------------------------
     // Pass 2: Half-Res Recursive Domain-Warped Wood Fire & Smoke
     // ---------------------------------------------------------
-    {
-      const { program, uniforms } = this.programs.fire;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.fbos.fire.fbo);
+    gl.viewport(0, 0, this.fbos.fire.w, this.fbos.fire.h);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, this.textures.noise);
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, this.textures.blackbody);
+
+    const drawFire = (theme) => {
+      const { program, uniforms } = P.fire[theme];
       gl.useProgram(program);
-      gl.bindFramebuffer(gl.FRAMEBUFFER, this.fbos.fire.fbo);
-      gl.viewport(0, 0, this.fbos.fire.w, this.fbos.fire.h);
-
-      gl.activeTexture(gl.TEXTURE0);
-      gl.bindTexture(gl.TEXTURE_2D, this.textures.noise);
       gl.uniform1i(uniforms.uNoiseTex, 0);
-
-      gl.activeTexture(gl.TEXTURE1);
-      gl.bindTexture(gl.TEXTURE_2D, this.textures.blackbody);
       gl.uniform1i(uniforms.uBlackbodyLUT, 1);
-
       gl.uniform2f(uniforms.uRes, this.width, this.height);
       gl.uniform1f(uniforms.uTime, params.time);
       gl.uniform1f(uniforms.uFire, params.fire);
       gl.uniform1f(uniforms.uFlare, params.flare);
       gl.uniform1f(uniforms.uWindGust, params.windGust);
-      gl.uniform1i(uniforms.uThemeA, themeA);
-      gl.uniform1i(uniforms.uThemeB, themeB);
-      gl.uniform1f(uniforms.uSlotMix, slotMix);
       gl.uniform2f(uniforms.uParallax, params.parallaxX, params.parallaxY);
       gl.uniform3f(uniforms.uFlameTint, params.flameTint[0], params.flameTint[1], params.flameTint[2]);
       gl.uniform1f(uniforms.uFlameChemMix, params.flameChemMix);
       gl.uniform1i(uniforms.uUseFloatHDR, hdrFlag);
-
       gl.drawArrays(gl.TRIANGLES, 0, 3);
-    }
+    };
+    this._drawThemePasses(passes.map((p) => ({ theme: p.theme, slot: p.slot, blend: p.blend, draw: drawFire })));
 
     // ---------------------------------------------------------
     // Pass 3a: Dual Kawase Bloom Downsample 1 (0.25x) + Threshold
     // ---------------------------------------------------------
     {
-      const { program, uniforms } = this.programs.bloomDown;
+      const { program, uniforms } = P.bloomDown;
       gl.useProgram(program);
       gl.bindFramebuffer(gl.FRAMEBUFFER, this.fbos.bloomDown1.fbo);
       gl.viewport(0, 0, this.fbos.bloomDown1.w, this.fbos.bloomDown1.h);
@@ -4433,7 +4761,7 @@ class WebGL2Renderer {
     // Pass 3b: Dual Kawase Bloom Downsample 2 (0.125x)
     // ---------------------------------------------------------
     {
-      const { program, uniforms } = this.programs.bloomDown;
+      const { uniforms } = P.bloomDown;
       gl.bindFramebuffer(gl.FRAMEBUFFER, this.fbos.bloomDown2.fbo);
       gl.viewport(0, 0, this.fbos.bloomDown2.w, this.fbos.bloomDown2.h);
 
@@ -4450,7 +4778,7 @@ class WebGL2Renderer {
     // Pass 3c: Dual Kawase Bloom Upsample (0.125x -> 0.25x)
     // ---------------------------------------------------------
     {
-      const { program, uniforms } = this.programs.bloomUp;
+      const { program, uniforms } = P.bloomUp;
       gl.useProgram(program);
       gl.bindFramebuffer(gl.FRAMEBUFFER, this.fbos.bloomUp1.fbo);
       gl.viewport(0, 0, this.fbos.bloomUp1.w, this.fbos.bloomUp1.h);
@@ -4467,7 +4795,7 @@ class WebGL2Renderer {
     // Pass 4: Final Composite + ACES Filmic + IGN Anti-Banding Dither
     // ---------------------------------------------------------
     {
-      const { program, uniforms } = this.programs.composite;
+      const { program, uniforms } = P.composite;
       gl.useProgram(program);
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
       gl.viewport(0, 0, this.width, this.height);
@@ -4493,7 +4821,7 @@ class WebGL2Renderer {
   }
 }
 
-return { WebGL2Renderer };
+return { MAX_QUALITY_TIER, detectDeviceProfile, WebGL2Renderer };
   })();
 
   // --- src/game/state.js ---
@@ -7017,6 +7345,7 @@ class Overlay2D {
     this.cssW = 1;
     this.cssH = 1;
     this.hasDirtyContent = true;
+    this.maxDpr = 1.25; // lowered to 1.0 by main.js on embedded GPUs
 
     // Pre-baked soft radial glow sprites + photographic pixel-level Ribeye & thick 3D edge textures!
     this.sprites = {
@@ -7039,7 +7368,7 @@ class Overlay2D {
   resize(cssWidth, cssHeight) {
     const cw = Math.max(1, cssWidth);
     const ch = Math.max(1, cssHeight);
-    const dpr = Math.min(window.devicePixelRatio || 1, 1.25);
+    const dpr = Math.min(window.devicePixelRatio || 1, this.maxDpr || 1.25);
     // Cap backing resolution to 1920x1080 (prevents 8.3M-pixel 4K software/compositor lag on meeting-room TVs!)
     const rawW = cw * dpr;
     const rawH = ch * dpr;
@@ -9486,7 +9815,7 @@ return { SoundscapeEngine };
 
   // --- src/main.js ---
   __M.main = (function() {
-const { WebGL2Renderer } = __M.renderer;
+const { WebGL2Renderer, MAX_QUALITY_TIER } = __M.renderer;
 const { GameState, THROW_ITEMS } = __M.state;
 const { ParticleSystem } = __M.particles;
 const { Overlay2D } = __M.overlay2d;
@@ -9512,19 +9841,57 @@ const uiCanvas = document.getElementById('overlay-canvas');
 const fallbackEl = document.getElementById('fallback-msg');
 
 let renderer;
+let fatalShown = false;
+
+function showFatalError(err) {
+  if (fatalShown) return;
+  fatalShown = true;
+  console.error(err);
+  const code = err && err.code;
+  const reason = code === 'WEBGL1_ONLY'
+    ? '此瀏覽器僅支援 WebGL1，不支援本作所需的 WebGL2（請更新系統／瀏覽器，或改用 Chrome／Edge）。若此裝置先前曾因本頁當機，瀏覽器可能已暫時封鎖 WebGL：請完全關閉瀏覽器（或重新開機）後再試。'
+    : code === 'NO_WEBGL'
+      ? '瀏覽器未提供 WebGL：可能未啟用硬體加速，或裝置先前發生 GPU 當機後瀏覽器已暫時封鎖 WebGL。請完全關閉瀏覽器（或重新開機）後再試。'
+      : code === 'CONTEXT_LOST'
+        ? '顯示晶片在載入著色器時重置（GPU 負載過高）。請重新整理頁面，或於網址加上 ?quality=4 以安全模式啟動。'
+        : '顯示晶片初始化失敗（著色器或繪圖緩衝不相容）。可嘗試於網址加上 ?quality=4 以安全模式啟動。';
+  let gpu = '';
+  try { gpu = (renderer && renderer.profile && renderer.profile.gpu) || ''; } catch (_) { /* ignore */ }
+  fallbackEl.textContent = '';
+  const title = document.createElement('div');
+  title.textContent = '無法初始化 WebGL2';
+  title.style.cssText = 'font-size:18px;margin-bottom:10px;';
+  const desc = document.createElement('div');
+  desc.textContent = reason;
+  const detail = document.createElement('div');
+  detail.textContent = `${(err && err.message) || err}${gpu ? `\nGPU: ${gpu}` : ''}\n${navigator.userAgent}`;
+  detail.style.cssText = 'margin-top:14px;font-size:11px;opacity:.55;white-space:pre-wrap;word-break:break-all;max-height:40vh;overflow:auto;';
+  const box = document.createElement('div');
+  box.style.maxWidth = '720px';
+  box.appendChild(title);
+  box.appendChild(desc);
+  box.appendChild(detail);
+  fallbackEl.appendChild(box);
+  fallbackEl.style.display = 'flex';
+}
+
 try {
   renderer = new WebGL2Renderer(glCanvas);
 } catch (err) {
-  console.error(err);
-  fallbackEl.style.display = 'flex';
+  showFatalError(err);
   throw err;
 }
+
+const LOW_END = renderer.lowEnd;
+if (LOW_END) document.body.classList.add('low-end');
 
 const state = new GameState();
 const particles = new ParticleSystem();
 const overlay = new Overlay2D(uiCanvas);
 const audio = new SoundscapeEngine();
 
+// Embedded GPUs share memory bandwidth with the 2D compositor: keep the overlay backing at 1x DPR.
+overlay.maxDpr = LOW_END ? 1.0 : 1.25;
 overlay.resize(window.innerWidth, window.innerHeight);
 
 // Pointer-type aware auto-hide dock (desktop hover proximity + effortless touchscreen reveal!)
@@ -10096,15 +10463,29 @@ let lastUiMeterUpdate = 0;
 let currentTargetFps = 30;
 let emaFrameMs = 16.7;
 let slowFrameSec = 0;
-let qualityTier = 0;
+let qualityTier = renderer.qualityTier;
 let wasRoasting = false;
+let contextLostSinceMs = 0;
+let renderErrorCount = 0;
 
 const fireBarFill = document.getElementById('fire-bar-fill');
+
+function stopLoopFatal(err) {
+  if (rafId !== null) {
+    cancelAnimationFrame(rafId);
+    rafId = null;
+  }
+  loopHalted = true;
+  showFatalError(err);
+}
+let loopHalted = false;
 
 function computeTargetFps(now) {
   if (document.hidden) return 0;
   const recentTouchOrInput = (now - lastActivityTime) < ACTIVE_FPS_HOLD_MS;
   if (!document.hasFocus() && !recentTouchOrInput) return 24;
+  // Embedded / Android signage GPUs: hold a steady 30fps ceiling to avoid thermal + GPU watchdog stalls.
+  if (LOW_END) return 30;
   const activeInteraction =
     recentTouchOrInput ||
     state.roast.tool !== 'none' ||
@@ -10135,11 +10516,27 @@ function handleItemLand(itemId, x, y) {
 }
 
 function frameLoop(now) {
-  if (document.hidden) {
+  if (document.hidden || loopHalted) {
     rafId = null;
     return;
   }
   rafId = requestAnimationFrame(frameLoop);
+
+  if (renderer.fatalError) {
+    stopLoopFatal(renderer.fatalError);
+    return;
+  }
+  // A GPU reset that is never restored (Chromium blocks WebGL after repeated crashes) must surface a message
+  if (renderer.contextLost) {
+    if (!contextLostSinceMs) contextLostSinceMs = now;
+    if (now - contextLostSinceMs > 12000) {
+      const err = new Error('WebGL context lost and not restored');
+      err.code = 'CONTEXT_LOST';
+      stopLoopFatal(err);
+    }
+    return;
+  }
+  contextLostSinceMs = 0;
 
   currentTargetFps = computeTargetFps(now);
   const frameInterval = 1000 / currentTargetFps;
@@ -10169,7 +10566,8 @@ function frameLoop(now) {
   }
   audio.update(rawDt, state);
 
-  renderer.render({
+  try {
+    renderer.render({
     time: state.time,
     fire: state.fire,
     flare: state.flare,
@@ -10192,9 +10590,21 @@ function frameLoop(now) {
     woodpileRestockFade: state.woodpile.restockFade,
     woodpileHover: state.woodpile.hoverGlow
   });
+    renderErrorCount = 0;
+  } catch (err) {
+    // Context loss mid-compile is recoverable (restore handler recompiles); anything else is fatal — stop
+    // instead of re-throwing every frame and pinning the GPU/CPU on a black screen.
+    if ((err && err.code === 'CONTEXT_LOST') || renderer.contextLost) {
+      if (++renderErrorCount > 3) { stopLoopFatal(err); return; }
+    } else {
+      stopLoopFatal(err);
+      return;
+    }
+  }
   overlay.render(state, particles, interactions.dragPreview);
 
   // Real GPU-aware frame-pacing Auto-Quality Guard (measures actual delivered frame delta at 60fps!)
+  qualityTier = renderer.qualityTier;
   if (currentTargetFps === 60 && qualityTier < 2) {
     emaFrameMs = emaFrameMs * 0.90 + deltaMs * 0.10;
     const thresholdMs = qualityTier === 0 ? 23.5 : 29.0;
@@ -10204,6 +10614,21 @@ function frameLoop(now) {
         qualityTier++;
         slowFrameSec = 0;
         emaFrameMs = 16.7;
+        renderer.setQualityTier(qualityTier);
+      }
+    } else {
+      slowFrameSec = Math.max(0, slowFrameSec - rawDt * 0.5);
+    }
+  } else if (LOW_END && currentTargetFps > 0 && qualityTier < MAX_QUALITY_TIER) {
+    // Embedded profile: keep stepping down toward the 432p safe tier while the delivered cadence lags.
+    const budgetMs = 1000 / currentTargetFps;
+    emaFrameMs = emaFrameMs * 0.90 + deltaMs * 0.10;
+    if (emaFrameMs > budgetMs * 1.4) {
+      slowFrameSec += rawDt;
+      if (slowFrameSec >= 2.4) {
+        qualityTier++;
+        slowFrameSec = 0;
+        emaFrameMs = budgetMs;
         renderer.setQualityTier(qualityTier);
       }
     } else {
@@ -10251,7 +10676,7 @@ document.addEventListener('visibilitychange', () => {
     simAccumulator = 0;
     audio.resume();
     requestWakeLock();
-    if (rafId === null) rafId = requestAnimationFrame(frameLoop);
+    if (rafId === null && !loopHalted) rafId = requestAnimationFrame(frameLoop);
   }
 });
 

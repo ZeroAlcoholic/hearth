@@ -26,6 +26,7 @@ uniform float uWindGust;      // -1.0 .. 1.0
 uniform int uThemeA;          // Theme ID currently baked in Slot A (0=Fireplace, 1=Aurora, 2=Beach)
 uniform int uThemeB;          // Theme ID currently baked in Slot B
 uniform float uSlotMix;       // 0.0 = pure Slot A, 1.0 = pure Slot B
+uniform int uSlotIdx;         // Per-theme variant: which baked MRT slot (0 = A, 1 = B) this pass samples
 uniform vec4 uOceanParams;    // x=swashLine, y=wetLine, z=crestEnergy, w=foamEnergy
 uniform vec2 uParallax;       // -1 .. 1
 uniform vec3 uFlameTint;      // chemistry flame tint (e.g. copper peacock teal / violet)
@@ -289,6 +290,7 @@ vec4 renderBurningLogs(vec2 p, float t, float effFire, float emberBoost, float f
 //   - Irregular overlapping rock sizes, tilts & geological fracture facets (ZERO smooth bean-ring!)
 //   - Per-pixel 3D heightfield bump normals + directional inner firelight & specular mineral glints
 //   - Authentic charcoal soot patina on fire-facing edges + outer ground contact shadow & snow/sand collar!
+#if !defined(THEME_ID) || THEME_ID != 0
 void compositeForegroundBoulders(
   inout vec3 scene, vec2 fp, float flicker, vec3 fireLightCol, bool isSnow, float seedOff
 ) {
@@ -373,12 +375,14 @@ void compositeForegroundBoulders(
     }
   }
 }
+#endif
 
 // Aurora is rendered into dedicated Half-Rate 0.5x FBO (aurora.glsl.js) and sampled via uAuroraTex!
 
 // =========================================================================
 // THEME 0 DYNAMIC PASS: Pulled-Back Alpine Fireplace + Duo Candles + Warm Wall Sconces
 // =========================================================================
+#if !defined(THEME_ID) || THEME_ID == 0
 vec3 renderFireplaceDynamic(vec2 uv, float aspect, float t, float effFire, float emberBoost, float gust, vec3 fireLightCol, int slotIdx) {
   float flicker = fireFlicker(t, effFire);
   vec2 fireUv = vec2(0.50, 0.218);
@@ -523,10 +527,12 @@ vec3 renderFireplaceDynamic(vec2 uv, float aspect, float t, float effFire, float
 
   return scene;
 }
+#endif
 
 // =========================================================================
 // THEME 1 DYNAMIC PASS: Lofoten Arctic Fjord
 // =========================================================================
+#if !defined(THEME_ID) || THEME_ID == 1
 vec3 renderAuroraDynamic(vec2 uv, float aspect, float t, float effFire, float emberBoost, float gust, vec3 fireLightCol, int slotIdx) {
   float flicker = fireFlicker(t, effFire);
   vec2 fireUv = vec2(0.54, 0.132);
@@ -664,12 +670,14 @@ vec3 renderAuroraDynamic(vec2 uv, float aspect, float t, float effFire, float em
 
   return scene;
 }
+#endif
 
 // =========================================================================
 // THEME 2 DYNAMIC PASS: Starry Night Beach & Surging Surf Bonfire
 // (4-Band Vertical Early-Out + 3-Band Wave Normals + GGX Silver Moon Glitter
 //  + Asymmetric Swash Lace Foam + 4-6s Delayed Wet-Sand Mirror + Driftwood)
 // =========================================================================
+#if !defined(THEME_ID) || THEME_ID == 2
 vec3 renderBeachDynamic(vec2 uv, float aspect, float t, float effFire, float emberBoost, float gust, vec3 fireLightCol, int slotIdx) {
   float flicker = fireFlicker(t, effFire);
   vec2 fireUv = vec2(0.53, 0.125);
@@ -912,7 +920,9 @@ vec3 renderBeachDynamic(vec2 uv, float aspect, float t, float effFire, float emb
 
   return scene;
 }
+#endif
 
+#if !defined(THEME_ID)
 vec3 renderThemeById(int themeId, int slotIdx, vec2 uv, float aspect, float t, float effFire, float emberBoost, float gust, vec3 fireLightCol) {
   if (themeId == 0) {
     return renderFireplaceDynamic(uv, aspect, t, effFire, emberBoost, gust, fireLightCol, slotIdx);
@@ -921,6 +931,7 @@ vec3 renderThemeById(int themeId, int slotIdx, vec2 uv, float aspect, float t, f
   }
   return renderBeachDynamic(uv, aspect, t, effFire, emberBoost, gust, fireLightCol, slotIdx);
 }
+#endif
 
 void main() {
   float aspect = uRes.x / max(uRes.y, 1.0);
@@ -931,6 +942,18 @@ void main() {
   vec3 fireLightCol = mix(baseWarm, uFlameTint, uFlameChemMix * 0.92);
 
   vec3 col;
+#if defined(THEME_ID)
+  // Per-theme program variant: exactly ONE inlined theme body per program (was 4 call sites x 3 themes).
+  // Theme crossfades are composited by the renderer as two passes with constant-alpha hardware blending,
+  // which is mathematically identical to mix(colA, colB, smoothstep(uSlotMix)) on RGBA16F targets.
+#if THEME_ID == 0
+  col = renderFireplaceDynamic(vUv, aspect, uTime, effFire, uEmberBoost, uWindGust, fireLightCol, uSlotIdx);
+#elif THEME_ID == 1
+  col = renderAuroraDynamic(vUv, aspect, uTime, effFire, uEmberBoost, uWindGust, fireLightCol, uSlotIdx);
+#else
+  col = renderBeachDynamic(vUv, aspect, uTime, effFire, uEmberBoost, uWindGust, fireLightCol, uSlotIdx);
+#endif
+#else
   if (uSlotMix <= 0.001) {
     col = renderThemeById(uThemeA, 0, vUv, aspect, uTime, effFire, uEmberBoost, uWindGust, fireLightCol);
   } else if (uSlotMix >= 0.999) {
@@ -941,6 +964,7 @@ void main() {
     vec3 colB = renderThemeById(uThemeB, 1, vUv, aspect, uTime, effFire, uEmberBoost, uWindGust, fireLightCol);
     col = mix(colA, colB, m);
   }
+#endif
 
   outColor = encodeHDR(col, 1.0, uUseFloatHDR == 1);
 }
@@ -1073,6 +1097,19 @@ vec4 evalFireAt(vec2 uv, float aspect, vec2 fireUv, float fireScale, float wind,
 }
 
 vec4 evalFireForTheme(int themeId, vec2 fgUv, float aspect, float effFire, float t) {
+#if defined(THEME_ID)
+  // Per-theme variant: a single evalFireAt() inline per program (was 4 call sites x 3 themes)
+#if THEME_ID == 0
+  float indoorWind = uWindGust + 0.032 * sin(t * 1.15);
+  return evalFireAt(fgUv, aspect, vec2(0.50, 0.218), 0.78, indoorWind, effFire, t);
+#elif THEME_ID == 1
+  float arcticWind = 0.24 + 0.12 * sin(t * 0.42) + uWindGust;
+  return evalFireAt(fgUv, aspect, vec2(0.54, 0.132), 0.62, arcticWind, effFire, t);
+#else
+  float beachWind = 0.14 + 0.08 * sin(t * 0.52) + uWindGust;
+  return evalFireAt(fgUv, aspect, vec2(0.53, 0.125), 0.54, beachWind, effFire, t);
+#endif
+#else
   if (themeId == 0) {
     float indoorWind = uWindGust + 0.032 * sin(t * 1.15);
     return evalFireAt(fgUv, aspect, vec2(0.50, 0.218), 0.78, indoorWind, effFire, t);
@@ -1083,6 +1120,7 @@ vec4 evalFireForTheme(int themeId, vec2 fgUv, float aspect, float effFire, float
   // Theme 2: Starry Night Beach bonfire (scale 0.54x, gentle coastal night breeze)
   float beachWind = 0.14 + 0.08 * sin(t * 0.52) + uWindGust;
   return evalFireAt(fgUv, aspect, vec2(0.53, 0.125), 0.54, beachWind, effFire, t);
+#endif
 }
 
 void main() {
@@ -1091,6 +1129,9 @@ void main() {
   vec2 fgUv = vUv + uParallax * 0.017;
 
   vec4 fireRes;
+#if defined(THEME_ID)
+  fireRes = evalFireForTheme(THEME_ID, fgUv, aspect, effFire, uTime);
+#else
   if (uSlotMix <= 0.001) {
     fireRes = evalFireForTheme(uThemeA, fgUv, aspect, effFire, uTime);
   } else if (uSlotMix >= 0.999) {
@@ -1101,6 +1142,7 @@ void main() {
     vec4 fB = evalFireForTheme(uThemeB, fgUv, aspect, effFire, uTime);
     fireRes = mix(fA, fB, m);
   }
+#endif
 
   outColor = encodeHDR(fireRes.rgb, fireRes.a, uUseFloatHDR == 1);
 }

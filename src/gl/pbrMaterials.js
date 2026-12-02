@@ -137,8 +137,10 @@ function buildNormalAOFromHeight(heightField, aoField, size, strength) {
  *    Crisp kiln-fired charcoal-umber & weathered slate brick courses with recessed sand mortar,
  *    chipped hand-laid edges, fine mineral pitting, and sharp Sobel bump relief (zero plastic gloss).
  */
-function bakeCharcoalBrickMaterial(gl) {
-  const N = 1024;
+function bakeCharcoalBrickMaterial(gl, size) {
+  const N = size || 1024;
+  // Sobel gradients scale with texel density -> keep identical bump relief at reduced bake sizes
+  const normalStrength = 1.85 * (N / 1024);
   const cols = 8, rows = 18;
   const alb = new Uint8Array(N * N * 4);
   const hgt = new Float32Array(N * N);
@@ -214,7 +216,7 @@ function bakeCharcoalBrickMaterial(gl) {
 
   return {
     albedoRough: uploadMipmappedRGBA(gl, N, alb),
-    normalAO: uploadMipmappedRGBA(gl, N, buildNormalAOFromHeight(hgt, ao, N, 1.85))
+    normalAO: uploadMipmappedRGBA(gl, N, buildNormalAOFromHeight(hgt, ao, N, normalStrength))
   };
 }
 
@@ -377,9 +379,15 @@ function bakeWoodMaterial(gl) {
   };
 }
 
-export function createProceduralPBRMaterials(gl) {
+/**
+ * @param {WebGL2RenderingContext} gl
+ * @param {{ lowEnd?: boolean }} [opts] lowEnd halves the 1024^2 brick bake (~4x less main-thread CPU
+ *   and 8MB less shared VRAM) on embedded GPUs; desktop keeps the full 1024^2 bake.
+ */
+export function createProceduralPBRMaterials(gl, opts) {
+  const lowEnd = Boolean(opts && opts.lowEnd);
   return {
-    brick: bakeCharcoalBrickMaterial(gl),
+    brick: bakeCharcoalBrickMaterial(gl, lowEnd ? 512 : 1024),
     marble: bakeMarbleMaterial(gl),
     stone: bakeStoneMaterial(gl),
     wood: bakeWoodMaterial(gl)

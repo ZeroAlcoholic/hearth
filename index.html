@@ -28,7 +28,10 @@
 
     #gl-canvas, #overlay-canvas {
       position: fixed;
-      inset: 0;
+      top: 0;
+      right: 0;
+      bottom: 0;
+      left: 0;
       width: 100vw;
       height: 100vh;
       display: block;
@@ -346,7 +349,7 @@
 
     #fallback-msg {
       position: fixed;
-      inset: 0;
+      top: 0; right: 0; bottom: 0; left: 0;
       display: none;
       align-items: center;
       justify-content: center;
@@ -356,6 +359,19 @@
       text-align: center;
       padding: 24px;
       z-index: 60;
+    }
+
+    /* Embedded / Android signage profile (set by main.js only on weak GPUs; desktop untouched):
+       backdrop blur re-samples the full 4K WebGL layer every composite on shared-memory GPUs. */
+    body.low-end #visual-dock,
+    body.low-end #roast-hud {
+      backdrop-filter: none;
+      -webkit-backdrop-filter: none;
+      background: rgba(10, 11, 15, 0.82);
+    }
+    body.low-end #btn-roast-blow,
+    body.low-end #btn-roast-done.perfect-eat {
+      animation: none;
     }
   </style>
 </head>
