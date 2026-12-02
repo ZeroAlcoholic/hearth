@@ -817,7 +817,7 @@ void bakeLofotenAurora(vec2 uv, float aspect) {
                     * smoothstep(0.02, 0.26, woodsZone);
     if (underMask > 0.001) {
       float uTex = fbm3(vec2(mx * 68.0, uv.y * 62.0));
-      vec3 uCol = mix(vec3(0.002, 0.006, 0.012), vec3(0.007, 0.019, 0.028), uTex * 0.52);
+      vec3 uCol = mix(vec3(0.004, 0.011, 0.018), vec3(0.012, 0.030, 0.040), uTex * 0.52);
       albedo = mix(albedo, uCol, underMask * 0.94);
       normalXY = mix(normalXY, vec2((uTex - 0.5) * 0.4, 0.3), underMask);
       rough = mix(rough, 0.90, underMask);
@@ -880,18 +880,26 @@ void bakeLofotenAurora(vec2 uv, float aspect) {
           float snowField = fbm3(vec2(lp.x * 52.0 + seed * 17.0, lp.y * 62.0 - 2.1));
           float snowFrost = smoothstep(0.56, 0.84, snowField * 0.65 + frond * 0.35) * smoothstep(0.24, 0.94, tH) * foliageMask;
 
-          vec3 deepPine = row == 0 ? vec3(0.005, 0.015, 0.026) : (row == 1 ? vec3(0.0025, 0.0085, 0.014) : vec3(0.0018, 0.006, 0.010));
-          vec3 midPine  = vec3(0.008, 0.022, 0.028);
-          vec3 snowTint = row == 0 ? vec3(0.036, 0.082, 0.118) : (row == 1 ? vec3(0.052, 0.115, 0.158) : vec3(0.068, 0.142, 0.188));
+          // Night-adapted colours, not black: under a moon and an aurora a spruce shows its boughs.
+          // Far row is hazier and bluer, near row darker and richer (depth without outlines).
+          vec3 deepPine = row == 0 ? vec3(0.016, 0.038, 0.052) : (row == 1 ? vec3(0.010, 0.027, 0.034) : vec3(0.007, 0.020, 0.024));
+          vec3 midPine  = row == 0 ? vec3(0.030, 0.066, 0.078) : vec3(0.026, 0.060, 0.062);
+          vec3 snowTint = row == 0 ? vec3(0.050, 0.108, 0.150) : (row == 1 ? vec3(0.070, 0.148, 0.198) : vec3(0.088, 0.178, 0.230));
 
-          vec3 col = mix(deepPine, midPine, smoothstep(0.44, 0.86, frond) * 0.45);
-          col = mix(col, snowTint, snowFrost * (0.34 + 0.10 * fRow));
+          vec3 col = mix(deepPine, midPine, smoothstep(0.36, 0.84, frond) * 0.62);
+          // Bough clusters shade the gaps between them
+          col *= 0.42 + 0.84 * clumpNoise;
+          col = mix(col, snowTint, snowFrost * (0.46 + 0.12 * fRow));
+          // Moon key: a cool edge on the side of each crown that faces the moon
+          float moonSide = MOON_POS.x > treeUvX ? 1.0 : -1.0;
+          float moonEdge = smoothstep(0.25, 1.0, adx / max(halfW, 1e-4)) * step(0.0, sideSign * moonSide);
+          col += vec3(0.020, 0.032, 0.050) * moonEdge * smoothstep(0.12, 0.70, tH) * (0.45 + 0.55 * clumpNoise) * foliageMask;
           // Delicate nocturnal aurora top-bough sheen strictly inside upper needles (ZERO bright sticker halo outline!)
           float topSheen = smoothstep(0.46, 0.96, tH) * smoothstep(0.55, 0.88, frond) * foliageMask;
           col += vec3(0.006, 0.028, 0.030) * topSheen * (0.28 + 0.25 * fRow);
 
           if (trunkMask > foliageMask) {
-            col = vec3(0.007, 0.006, 0.008);
+            col = vec3(0.016, 0.013, 0.012);
           }
           if (row == 0) {
             col = mix(col, vec3(0.018, 0.048, 0.074), 0.32 * (1.0 - tH * 0.30));
@@ -902,7 +910,7 @@ void bakeLofotenAurora(vec2 uv, float aspect) {
           normalXY = mix(normalXY, vec2(sideSign * 0.36 + (clumpNoise - 0.5) * 0.24, 0.34), treeMask);
           rough = mix(rough, 0.90, treeMask);
           gloss = mix(gloss, 0.04, treeMask);
-          exposure = mix(exposure, (row == 0 ? 0.06 : (row == 1 ? 0.18 : 0.34)) * (0.35 + 0.65 * fireSide), treeMask);
+          exposure = mix(exposure, (row == 0 ? 0.10 : (row == 1 ? 0.22 : 0.36)) * (0.35 + 0.65 * fireSide), treeMask);
         }
       }
     }
@@ -933,6 +941,8 @@ void bakeLofotenAurora(vec2 uv, float aspect) {
     vec3 troughCol = vec3(0.008, 0.022, 0.048);
     vec3 crestCol  = vec3(0.056, 0.124, 0.178);
     vec3 coldSnow = mix(troughCol, crestCol, crest) * (0.80 + 0.24 * depthFade);
+    // Wind-packed crust: fine tonal grain that follows the ground plane, so the snow is not a smooth gradient
+    coldSnow *= 0.86 + 0.28 * fbm3(vec2(perspX * 34.0 + 2.7, perspZ * 19.0));
 
     // Grounding shadow cast onto the snowbank beneath the left & right spruce woods!
     float treeGroundAO = woodsZone * woodsCabinClear * smoothstep(shoreH - 0.068, shoreH - 0.002, uv.y);

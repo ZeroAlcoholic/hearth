@@ -573,6 +573,7 @@ vec3 renderAuroraDynamic(vec2 uv, float aspect, float t, float effFire, float em
   // Analytical mountain & spruce silhouette check:
   // Sky pixels have baked exposure == 0.0, rough >= 0.99; mountains & towering foreground spruces cleanly occlude aurora!
   float isSky;
+  float mtnFill = 0.0;
   if (midUv.y > 0.56) {
     isSky = 1.0;
   } else if (midUv.y < 0.25) {
@@ -584,9 +585,16 @@ vec3 renderAuroraDynamic(vec2 uv, float aspect, float t, float effFire, float em
     // Tall spruce crowns extending above lake/mountain line carry baked exposure > 0.04 & rough < 0.95!
     float notSpruce = smoothstep(0.92, 0.98, rough);
     isSky = aboveMtn * notSpruce;
+    // Rock and glacier only: the cabins and the far treeline carry a little baked gloss. Fades out
+    // toward the height where this band ends, so the fill never stops on a line across a summit.
+    mtnFill = (1.0 - aboveMtn) * notSpruce * step(0.278, midUv.y)
+            * (1.0 - smoothstep(0.01, 0.03, gloss)) * (1.0 - smoothstep(0.50, 0.56, midUv.y));
   }
 
   vec3 scene = albedo;
+  // Aurora fill light: the mountains brighten and dim with the aurora instead of staying a fixed print.
+  vec3 auroraFill = vec3(0.06, 0.36, 0.30) * (0.16 + 0.32 * uAuroraSubstorm);
+  scene += albedo * auroraFill * (2.4 * mtnFill);
 
   // 1. Sample Half-Rate Dual-Curtain Volumetric Aurora FBO (0 raymarch cost here!)
   if (isSky > 0.001) {
@@ -666,8 +674,10 @@ vec3 renderAuroraDynamic(vec2 uv, float aspect, float t, float effFire, float em
 
     vec3 warmBounce = fireLightCol * atten * flicker * stoneShadow * (0.24 + 1.48 * wrapNdotL) * exposure;
     // Living aurora emerald-cyan sky-bounce sculpting every wind-carved snowdrift crest vs deep cobalt trough!
-    vec3 auroraSkyBounce = vec3(0.06, 0.36, 0.30) * (0.16 + 0.32 * uAuroraSubstorm) * smoothstep(-0.15, 0.85, N.y) * (1.0 - atten * 0.65);
-    scene += albedo * (warmBounce * 3.10 + auroraSkyBounce * onSnow) + fireLightCol * satinSheen * atten * flicker * stoneShadow;
+    vec3 auroraSkyBounce = auroraFill * smoothstep(-0.15, 0.85, N.y) * (1.0 - atten * 0.65);
+    // The spruces (rough, above the snow line) catch the same light on their boughs
+    float onTree = smoothstep(0.80, 0.88, rough) * (1.0 - onSnow) * smoothstep(0.01, 0.05, exposure);
+    scene += albedo * (warmBounce * 3.10 + auroraSkyBounce * (onSnow + 7.0 * onTree)) + fireLightCol * satinSheen * atten * flicker * stoneShadow;
   }
 
   // 5. Campfire atmospheric warm halo, burning charred logs & 3D FOREGROUND stone ring!

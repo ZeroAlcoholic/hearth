@@ -77,8 +77,9 @@ export function detectDeviceProfile(gl, tierPenalty = 0) {
   const baseTier = lowEnd ? 3 : 0;
   const tierForced = forcedTier >= 0;
   const initialTier = tierForced ? forcedTier : Math.min(MAX_QUALITY_TIER, baseTier + Math.max(0, tierPenalty | 0));
-  // Embedded/Android signage panels crush near-black (trees, rocks, night silhouettes); desktop stays exact (0).
-  if (shadowLift < 0) shadowLift = lowEnd ? 2.5 : 0.0;
+  // No shadow lift by default: the scenes carry their own shadow detail, and a lift on top of that
+  // turns the dark areas milky. A panel that crushes near-black can be corrected on site with ?lift=1.5.
+  if (shadowLift < 0) shadowLift = 0.0;
   return { gpu, lowEnd, baseTier, tierForced, initialTier, shadowLift, isAndroid, deviceMemory: mem, cores };
 }
 
