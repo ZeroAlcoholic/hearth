@@ -1,0 +1,11 @@
+{
+  "name": "hearth",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test \"tests/unit/*.test.mjs\"",
+    "test:browser": "node --test --test-concurrency=1 \"tests/browser/*.test.mjs\"",
+    "check": "npm test && npm run test:browser",
+    "test:mutation": "node tests/mutation-check.mjs"
+  }
+}

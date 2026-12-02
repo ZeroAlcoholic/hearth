@@ -23,7 +23,16 @@ $modules = @(
   @{ Path = 'src/game/particles.js';        Name = 'particles' }
   @{ Path = 'src/game/interactions.js';     Name = 'interactions' }
   @{ Path = 'src/game/overlay2d.js';        Name = 'overlay2d' }
+  @{ Path = 'src/audio/audioSupervisor.js'; Name = 'audioSupervisor' }
   @{ Path = 'src/audio/soundscape.js';      Name = 'soundscape' }
+  @{ Path = 'src/diag/eventLog.js';         Name = 'eventLog' }
+  @{ Path = 'src/diag/lifecycleProbe.js';   Name = 'lifecycleProbe' }
+  @{ Path = 'src/ui/fullscreenPolicy.js';   Name = 'fullscreenPolicy' }
+  @{ Path = 'src/app/safeStorage.js';       Name = 'safeStorage' }
+  @{ Path = 'src/app/recoveryPolicy.js';    Name = 'recoveryPolicy' }
+  @{ Path = 'src/app/recoveryController.js'; Name = 'recoveryController' }
+  @{ Path = 'src/app/frameHeartbeat.js';    Name = 'frameHeartbeat' }
+  @{ Path = 'src/app/offlineCache.js';      Name = 'offlineCache' }
   @{ Path = 'src/main.js';                  Name = 'main' }
 )
 $nameOf = @{}; foreach ($m in $modules) { $nameOf[$m.Path] = $m.Name }

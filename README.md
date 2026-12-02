@@ -46,3 +46,22 @@ powershell -ExecutionPolicy Bypass -File build.ps1
 輸出 `standalone.html`（可用 `-OutFile` 指定其他路徑）。
 
 打包器的約定：僅支援 `import { a, b } from './x.js';` 與 `export const|let|class|function NAME` 兩種寫法；新增模組時須依相依順序加入 `build.ps1` 的 `$modules` 清單。
+
+## 無人值守自癒
+
+- **聲音**：每 0.5 秒檢查音訊（狀態、時鐘、實際輸出音量），靜音時也檢查。壞了就在頁面內重建，不重新載入。規則在 `src/audio/audioSupervisor.js`。
+- **畫面**：畫面無法繼續時顯示原因與倒數，然後自動重新載入；重載後保留場景、靜音、全螢幕意願。顯示晶片重置過的裝置下次從較輕的畫質開始。規則在 `src/app/recoveryPolicy.js`。
+- **全螢幕**：觸控螢幕上，只有按全螢幕鈕才算主動離開；其他情況掉出全螢幕，下一次觸碰自動還原（瀏覽器規定進全螢幕必須有觸碰）。
+- **離線備份**：`sw.js` 保留一份頁面檔案，斷網時重新載入仍能開啟。https 自動啟用；localhost 需加 `?sw=1`。
+- **事件紀錄**：隨時記錄全螢幕、音訊、顯示晶片、錯誤等事件，存在瀏覽器內。網址加 `?debug=1` 可在左上角看到最近的紀錄。
+
+網址選項：`?debug=1` 診斷面板、`?quality=0..4` 指定畫質、`?lowend=1|0` 指定精簡模式、`?noreload=1` 故障時不自動重載。
+
+## 測試
+
+```
+npm test              # 單元測試（規則模組）
+npm run test:browser  # 瀏覽器實測，需要本機有 Chrome 或 Edge，約 4 分鐘
+```
+
+兩者都不需要安裝任何套件。改動 `src/` 後要重跑 `build.ps1`，否則單檔版測試會轉紅。

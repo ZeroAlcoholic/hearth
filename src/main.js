@@ -4,6 +4,13 @@ import { ParticleSystem } from './game/particles.js';
 import { Overlay2D } from './game/overlay2d.js';
 import { InteractionController } from './game/interactions.js';
 import { SoundscapeEngine } from './audio/soundscape.js';
+import { createEventLog, formatEventLog } from './diag/eventLog.js';
+import { attachLifecycleProbe } from './diag/lifecycleProbe.js';
+import { openStorage } from './app/safeStorage.js';
+import { createRecoveryController } from './app/recoveryController.js';
+import { createFrameHeartbeat } from './app/frameHeartbeat.js';
+import { registerOfflineCache } from './app/offlineCache.js';
+import { shouldRestoreFullscreen } from './ui/fullscreenPolicy.js';
 
 /**
  * Hearth — Main Entry
@@ -19,15 +26,26 @@ const FIXED_DT = 1 / 60;
 const DOCK_LEAVE_HIDE_MS = 550;
 const DOCK_TOUCH_HIDE_MS = 8500;
 const ACTIVE_FPS_HOLD_MS = 4500;
+const FRAME_STALL_MS = 15000;
+const HEARTBEAT_CHECK_MS = 5000;
+const DEBUG_LOG_LINES = 16;
+const MAX_FRAME_ERRORS = 30;
 
 const glCanvas = document.getElementById('gl-canvas');
 const uiCanvas = document.getElementById('overlay-canvas');
 const fallbackEl = document.getElementById('fallback-msg');
 
+// Field event log: records always, shown with ?debug=1. Created first so a failed start is recorded too.
+const logStore = openStorage(window, 'localStorage');
+const eventLog = createEventLog({ storage: logStore.storage, wallClock: () => Date.now() });
+if (logStore.error) eventLog.record('storage', logStore.error);
+attachLifecycleProbe(eventLog, { document, window, glCanvas });
+const recovery = createRecoveryController({ window, log: eventLog, maxPenalty: MAX_QUALITY_TIER });
+
 let renderer;
 let fatalShown = false;
 
-function showFatalError(err) {
+function showFatalError(err, reloadPlan) {
   if (fatalShown) return;
   fatalShown = true;
   console.error(err);
@@ -55,14 +73,34 @@ function showFatalError(err) {
   box.appendChild(title);
   box.appendChild(desc);
   box.appendChild(detail);
+  if (reloadPlan) {
+    const countdown = document.createElement('div');
+    countdown.style.cssText = 'margin-top:14px;font-size:14px;opacity:.85;';
+    const reloadAtMs = performance.now() + reloadPlan.delayMs;
+    const tick = () => {
+      const left = Math.max(0, Math.ceil((reloadAtMs - performance.now()) / 1000));
+      // At zero the reload waits until the page can be fetched (see recoveryController).
+      countdown.textContent = left > 0 ? `${left} 秒後自動重新載入。` : '正在重新載入。若網路中斷，會每 30 秒再試一次。';
+    };
+    tick();
+    setInterval(tick, 1000);
+    box.insertBefore(countdown, detail);
+  }
   fallbackEl.appendChild(box);
   fallbackEl.style.display = 'flex';
 }
 
+/** The picture cannot continue: show why, then reload with a growing delay (see recoveryPolicy). */
+function failAndRecover(err, carryState) {
+  const reason = `${(err && err.code) || 'RENDER'}: ${(err && err.message) || err}`;
+  showFatalError(err, recovery.scheduleReload(reason, carryState));
+}
+
 try {
-  renderer = new WebGL2Renderer(glCanvas);
+  renderer = new WebGL2Renderer(glCanvas, { tierPenalty: recovery.tierPenalty });
 } catch (err) {
-  showFatalError(err);
+  const carry = recovery.carry || { theme: 0, muted: false, wantsFullscreen: false };
+  failAndRecover(err, carry);
   throw err;
 }
 
@@ -92,13 +130,17 @@ function updateDebugHud(now) {
   debugHud.textContent = `GPU: ${p.gpu || '?'}\nlowEnd=${renderer.lowEnd} tier=${renderer.qualityTier} `
     + `res=${renderer.width}x${renderer.height} floatHDR=${renderer.useFloatHDR}\n`
     + `fps=${fps.toFixed(1)} lift=${p.shadowLift} parallelCompile=${renderer.parallelCompileSupported} `
-    + `ctxLoss=${renderer.contextLossCount} dpr=${window.devicePixelRatio} css=${window.innerWidth}x${window.innerHeight}`;
+    + `ctxLoss=${renderer.contextLossCount} dpr=${window.devicePixelRatio} css=${window.innerWidth}x${window.innerHeight}\n`
+    + `startPenalty=${recovery.tierPenalty} audioRebuilds=${audio.supervisor.rebuildCount}`
+    + `${eventLog.persistError() ? ` LOG NOT SAVED: ${eventLog.persistError()}` : ''}\n`
+    + formatEventLog(eventLog.entries(), DEBUG_LOG_LINES).join('\n');
 }
 
 const state = new GameState();
 const particles = new ParticleSystem();
 const overlay = new Overlay2D(uiCanvas);
 const audio = new SoundscapeEngine();
+audio.onEvent = (type, detail) => eventLog.record(type, detail);
 
 // Embedded GPUs share memory bandwidth with the 2D compositor: keep the overlay backing at 1x DPR.
 overlay.maxDpr = LOW_END ? 1.0 : 1.25;
@@ -135,6 +177,7 @@ function enableTouchMode() {
 }
 
 let wakeLockSentinel = null;
+let wakeLockLogged = false;
 let wakeLockPending = false;
 let wakeLockRetryTimer = null;
 let lastWakeLockCheckMs = 0;
@@ -160,18 +203,29 @@ function requestWakeLock() {
       return;
     }
     wakeLockSentinel = sentinel;
+    if (!wakeLockLogged) {
+      wakeLockLogged = true;
+      eventLog.record('wakelock', 'acquired');
+    }
     sentinel.addEventListener('release', () => {
       if (wakeLockSentinel === sentinel) wakeLockSentinel = null;
+      eventLog.record('wakelock', document.hidden ? 'released (page hidden)' : 'released while visible');
       // Auto-reacquire if released while screen is still visible (prevents DPMS/screensaver kicking out fullscreen!)
       if (!document.hidden) scheduleWakeLockRetry(1500);
     });
-  }).catch(() => {
+  }).catch((err) => {
     wakeLockPending = false;
+    eventLog.record('wakelock', `refused: ${(err && err.name) || err}`);
   });
 }
 
 function isInFullscreen() {
   return Boolean(document.fullscreenElement || document.webkitFullscreenElement || document.msFullscreenElement);
+}
+
+function retryFullscreenPlain(req, root) {
+  const refused = (err) => eventLog.record('fullscreen', `request refused: ${(err && err.name) || err}`);
+  try { Promise.resolve(req.call(root)).catch(refused); } catch (err) { refused(err); }
 }
 
 function enterFullscreen() {
@@ -185,11 +239,11 @@ function enterFullscreen() {
     if (res && typeof res.catch === 'function') {
       res.catch(() => {
         // Fallback without options object for older embedded WebKit/IFP browsers
-        try { Promise.resolve(req.call(root)).catch(() => {}); } catch (_) {}
+        retryFullscreenPlain(req, root);
       });
     }
   } catch (_) {
-    try { Promise.resolve(req.call(root)).catch(() => {}); } catch (__) {}
+    retryFullscreenPlain(req, root);
   }
 }
 
@@ -581,14 +635,20 @@ window.addEventListener('pointerup', releaseBellows);
 window.addEventListener('pointercancel', releaseBellows);
 
 let isMuted = false;
-document.getElementById('btn-mute').addEventListener('click', (e) => {
-  const btn = e.currentTarget;
-  btn.blur();
-  isMuted = !isMuted;
+const btnMute = document.getElementById('btn-mute');
+function applyMuted(muted) {
+  isMuted = muted;
   audio.setMuted(isMuted);
-  btn.dataset.tip = isMuted ? '開啟音效' : '靜音';
+  btnMute.dataset.tip = isMuted ? '開啟音效' : '靜音';
   document.getElementById('icon-sound-on').style.display = isMuted ? 'none' : 'block';
   document.getElementById('icon-sound-off').style.display = isMuted ? 'block' : 'none';
+}
+btnMute.addEventListener('click', () => {
+  btnMute.blur();
+  // Unmuting is a user gesture: it may also be the first chance to start the audio engine.
+  if (isMuted) audio.ensureInit();
+  applyMuted(!isMuted);
+  eventLog.record('audio', isMuted ? 'muted by user' : 'unmuted by user');
 });
 
 const iconFsEnter = document.getElementById('icon-fs-enter');
@@ -603,10 +663,11 @@ function syncFullscreenIcon() {
     fsAutoRestorePending = false;
     requestWakeLock();
   } else if (userWantsFullscreen) {
-    // Unattended OS/IFP drop (>3s since last user input) -> seamlessly restore fullscreen on next touch!
-    // Deliberate user exit (Esc / top-edge swipe / button click within 3s) -> respect exit cleanly.
-    if ((performance.now() - lastUserInputMs) > 3000) {
+    // The fullscreen button clears userWantsFullscreen before it exits, so this branch only sees exits
+    // that did not come from the button. Whether to restore on the next input: see fullscreenPolicy.
+    if (shouldRestoreFullscreen({ isTouchSession, msSinceInput: performance.now() - lastUserInputMs })) {
       fsAutoRestorePending = true;
+      eventLog.record('fullscreen', 'dropped without the button: restore on next input');
     } else {
       userWantsFullscreen = false;
       fsAutoRestorePending = false;
@@ -620,14 +681,14 @@ document.addEventListener('webkitfullscreenchange', syncFullscreenIcon);
 // Capture-phase gesture hook: instantaneously revives suspended audio & restores involuntarily dropped fullscreen
 function onGlobalUserGesture(e) {
   lastUserInputMs = performance.now();
-  if (audio.initialized && !audio.muted) {
-    audio.checkHealth(true);
-  }
+  if (e.pointerType === 'touch') enableTouchMode();
+  audio.checkHealth(true);
   if (fsAutoRestorePending && userWantsFullscreen && !isInFullscreen()) {
     const t = e.target;
     const isFsBtn = t && typeof t.closest === 'function' && Boolean(t.closest('#btn-fs'));
     if (!isFsBtn) {
       fsAutoRestorePending = false;
+      eventLog.record('fullscreen', 'restore requested');
       enterFullscreen();
     }
   }
@@ -677,6 +738,7 @@ let qualityTier = renderer.qualityTier;
 let wasRoasting = false;
 let contextLostSinceMs = 0;
 let renderErrorCount = 0;
+let frameErrorCount = 0;
 
 const fireBarFill = document.getElementById('fire-bar-fill');
 
@@ -686,7 +748,7 @@ function stopLoopFatal(err) {
     rafId = null;
   }
   loopHalted = true;
-  showFatalError(err);
+  failAndRecover(err, { theme: state.targetTheme, muted: isMuted, wantsFullscreen: userWantsFullscreen || isInFullscreen() });
 }
 let loopHalted = false;
 
@@ -725,12 +787,24 @@ function handleItemLand(itemId, x, y) {
   }
 }
 
+// An exception in the simulation, audio or overlay step must not repeat forever on a frozen picture.
 function frameLoop(now) {
+  try {
+    frameBody(now);
+    frameErrorCount = 0;
+  } catch (err) {
+    eventLog.record('frame-error', (err && err.message) || err);
+    if (++frameErrorCount >= MAX_FRAME_ERRORS) stopLoopFatal(err);
+  }
+}
+
+function frameBody(now) {
   if (document.hidden || loopHalted) {
     rafId = null;
     return;
   }
   rafId = requestAnimationFrame(frameLoop);
+  heartbeat.beat(now);
 
   if (renderer.fatalError) {
     stopLoopFatal(renderer.fatalError);
@@ -776,6 +850,7 @@ function frameLoop(now) {
   }
   audio.update(rawDt, state);
 
+  const framesBefore = renderer.frameCount;
   try {
     renderer.render({
     time: state.time,
@@ -801,6 +876,8 @@ function frameLoop(now) {
     woodpileHover: state.woodpile.hoverGlow
   });
     renderErrorCount = 0;
+    // frameCount moves only when a frame was really drawn (render() returns early while shaders compile).
+    if (renderer.frameCount !== framesBefore) recovery.noteFrame();
   } catch (err) {
     // Context loss mid-compile is recoverable (restore handler recompiles); anything else is fatal — stop
     // instead of re-throwing every frame and pinning the GPU/CPU on a black screen.
@@ -882,9 +959,13 @@ document.addEventListener('visibilitychange', () => {
       wakeLockRetryTimer = null;
     }
     audio.suspend();
+    recovery.noteCleanExit();
+    eventLog.flush();
   } else {
     lastFrameTime = 0;
     simAccumulator = 0;
+    // The browser restores a lost context only once the page is visible: the wait starts now.
+    contextLostSinceMs = 0;
     audio.resume();
     requestWakeLock();
     if (rafId === null && !loopHalted) rafId = requestAnimationFrame(frameLoop);
@@ -893,17 +974,55 @@ document.addEventListener('visibilitychange', () => {
 
 window.addEventListener('focus', () => {
   requestWakeLock();
-  if (audio.initialized && !audio.muted) audio.checkHealth(true);
+  audio.checkHealth(true);
 });
 
 window.addEventListener('pageshow', () => {
   requestWakeLock();
-  if (audio.initialized && !audio.muted) audio.checkHealth(true);
+  audio.checkHealth(true);
 });
+
+// A GPU reset is crash evidence: the next start begins one tier below the tier that crashed.
+// Desktop resets are usually driver updates or sleep, and a forced ?quality= is a diagnostic run: neither counts.
+// Nor does a loss while the page is in the background: the system takes contexts away from hidden pages.
+glCanvas.addEventListener('webglcontextlost', () => {
+  const p = renderer.profile;
+  if (p.lowEnd && !p.tierForced && !document.hidden) recovery.noteCrash(qualityTier + 1 - p.baseTier);
+});
+window.addEventListener('pagehide', () => {
+  recovery.noteCleanExit();
+  eventLog.flush();
+});
+
+// Restarts a frame loop that stopped while the page is visible. It never reloads: see frameHeartbeat.js.
+const heartbeat = createFrameHeartbeat(FRAME_STALL_MS);
+setInterval(() => {
+  if (loopHalted) return;
+  if (heartbeat.check(performance.now(), document.hidden) !== 'stalled') return;
+  const scheduled = rafId !== null;
+  eventLog.record('frames', `none for ${FRAME_STALL_MS / 1000} s while visible (loop ${scheduled ? 'scheduled' : 'not scheduled: restarted'})`);
+  if (!scheduled) {
+    lastFrameTime = 0;
+    simAccumulator = 0;
+    rafId = requestAnimationFrame(frameLoop);
+  }
+}, HEARTBEAT_CHECK_MS);
 
 buildFuelGroup();
 hideDockImmediate();
+if (recovery.carry) {
+  // Coming back from an automatic reload: same scene, same mute choice, fullscreen again on the next touch
+  // (the browser does not allow entering fullscreen without one).
+  state.setThemeImmediate(recovery.carry.theme);
+  syncThemeUI();
+  if (recovery.carry.muted) applyMuted(true);
+  if (recovery.carry.wantsFullscreen) {
+    userWantsFullscreen = true;
+    fsAutoRestorePending = true;
+  }
+}
 requestWakeLock();
+registerOfflineCache({ window, log: eventLog });
 rafId = requestAnimationFrame(frameLoop);
 
 // Diagnostic inspection hook
@@ -917,6 +1036,8 @@ window.__LIVE_BACKDROP__ = {
   getQualityTier: () => qualityTier,
   isLowQuality: () => qualityTier > 0,
   isFullscreenRestorePending: () => fsAutoRestorePending,
+  eventLog,
+  recovery,
   setThemeImmediate: (idx) => {
     state.setThemeImmediate(idx);
     syncThemeUI();

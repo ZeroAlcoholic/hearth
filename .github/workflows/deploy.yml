@@ -26,10 +26,13 @@ jobs:
         with:
           node-version: "22"
 
+      - name: Unit tests
+        run: npm test
+
       - name: Bundle & minify single hashed app.js with esbuild
         run: |
           mkdir -p dist
-          npx --yes esbuild src/main.js \
+          npx --yes esbuild@0.28.2 src/main.js \
             --bundle \
             --minify \
             --format=iife \
@@ -50,6 +53,7 @@ jobs:
             fs.writeFileSync("dist/index.html", html, "utf8");
           ' "${BUNDLE}"
           cp .nojekyll dist/.nojekyll
+          cp sw.js dist/sw.js
           if [ -f standalone.html ]; then cp standalone.html dist/standalone.html; fi
           ls -lh dist/
           gzip -c "dist/${BUNDLE}" | wc -c | awk '{printf "Gzipped bundle size: %.1f KB\n", $1/1024}'

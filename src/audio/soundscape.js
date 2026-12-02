@@ -18,12 +18,12 @@
  */
 
 import { clamp, FIRE_MIN, FIRE_MAX } from '../game/state.js';
+import { AudioSupervisor } from './audioSupervisor.js';
 
 const MASTER_GAIN = 0.35; // Ultra-soothing low meeting-room ambient level (~-1.6dB gentler than 0.42)
 const PARAM_UPDATE_INTERVAL = 0.065; // ~15Hz continuous AudioParam smoothing (matches 50-450ms TCs, prevents timeline bloat)
 const PARAM_PRUNE_INTERVAL = 12.0;   // Prune AudioParam automation queues every 12s for 24/7 O(1) memory stability
-const WATCHDOG_INTERVAL = 2.5;       // Periodic health check for HDMI/IFP audio sink suspension or clock stalls
-const CLOCK_STALL_SEC = 3.5;         // Seconds of frozen ctx.currentTime before self-healing kick/rebuild
+const SUPERVISE_INTERVAL_MS = 500;   // Health tick on its own timer, so audio heals even if the picture loop stops
 const MAX_ACTIVE_ONESHOTS = 22;      // Hard cap on concurrent crackle/Foley nodes to protect embedded audio threads
 
 function makeSoftClipCurve() {
@@ -50,14 +50,13 @@ function crossfadeLoop(data, fadeSamples) {
 }
 
 // True Paul Kellet 7-stage IIR Pink Noise (-3dB/octave) generator — stereo independent channels
-function createStereoPinkBuffer(ctx, durationSec) {
-  const sr = ctx.sampleRate;
+function makeStereoPinkChannels(sr, durationSec) {
   const len = Math.floor(sr * durationSec);
-  const buf = ctx.createBuffer(2, len, sr);
+  const channels = [new Float32Array(len), new Float32Array(len)];
   const fade = Math.floor(sr * 0.25);
 
   for (let ch = 0; ch < 2; ch++) {
-    const out = buf.getChannelData(ch);
+    const out = channels[ch];
     let b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0;
     // Pre-warm IIR filter state so sample 0 starts settled
     for (let w = 0; w < 256; w++) {
@@ -84,18 +83,17 @@ function createStereoPinkBuffer(ctx, durationSec) {
     }
     crossfadeLoop(out, fade);
   }
-  return buf;
+  return channels;
 }
 
 // Deep warm Stereo Brownian Noise (-6dB/octave) with seamless loop crossfade
-function createStereoBrownBuffer(ctx, durationSec) {
-  const sr = ctx.sampleRate;
+function makeStereoBrownChannels(sr, durationSec) {
   const len = Math.floor(sr * durationSec);
-  const buf = ctx.createBuffer(2, len, sr);
+  const channels = [new Float32Array(len), new Float32Array(len)];
   const fade = Math.floor(sr * 0.25);
 
   for (let ch = 0; ch < 2; ch++) {
-    const out = buf.getChannelData(ch);
+    const out = channels[ch];
     let last = 0;
     for (let i = 0; i < len; i++) {
       const w = Math.random() * 2 - 1;
@@ -104,19 +102,18 @@ function createStereoBrownBuffer(ctx, durationSec) {
     }
     crossfadeLoop(out, fade);
   }
-  return buf;
+  return channels;
 }
 
 // Synthesize a warm damped Alpine stone-hearth Stereo Impulse Response (0.48s, <2ms init, 0KB network)
 // Glues fire crackles & wood resonance into an authentic physical room like Google Nest spatial audio!
-function createHearthIRBuffer(ctx) {
-  const sr = ctx.sampleRate;
+function makeHearthIRChannels(sr) {
   const dur = 0.48;
   const len = Math.floor(sr * dur);
-  const buf = ctx.createBuffer(2, len, sr);
+  const channels = [new Float32Array(len), new Float32Array(len)];
 
   for (let ch = 0; ch < 2; ch++) {
-    const out = buf.getChannelData(ch);
+    const out = channels[ch];
     let lp = 0;
     for (let i = 0; i < len; i++) {
       const t = i / sr;
@@ -134,6 +131,29 @@ function createHearthIRBuffer(ctx) {
     if (tap1 < len) out[tap1] += 0.22;
     if (tap2 < len) out[tap2] += 0.14;
   }
+  return channels;
+}
+
+// Noise is generated once per sample rate and reused by every context rebuild: regenerating ~15 s of
+// noise on the main thread for each rebuild stalls the picture on embedded CPUs.
+let noiseCache = null;
+function getNoiseData(sr) {
+  if (noiseCache && noiseCache.sr === sr) return noiseCache;
+  const white = new Float32Array(sr * 3);
+  for (let i = 0; i < white.length; i++) white[i] = Math.random() * 2 - 1;
+  noiseCache = {
+    sr,
+    brown: makeStereoBrownChannels(sr, 6.0),
+    pink: makeStereoPinkChannels(sr, 6.0),
+    white: [white],
+    ir: makeHearthIRChannels(sr)
+  };
+  return noiseCache;
+}
+
+function bufferFromChannels(ctx, channels) {
+  const buf = ctx.createBuffer(channels.length, channels[0].length, ctx.sampleRate);
+  for (let ch = 0; ch < channels.length; ch++) buf.copyToChannel(channels[ch], ch);
   return buf;
 }
 
@@ -192,22 +212,25 @@ export class SoundscapeEngine {
     this.burstRemaining = 0;
     this.sapVentCooldown = 3.2;
 
-    // 24/7 long-run stability & HDMI/IFP audio self-healing state
+    // 24/7 long-run stability & self-healing state (policy lives in AudioSupervisor)
+    this.supervisor = new AudioSupervisor();
+    this.onEvent = null;          // (type, detail) => void, set by the app for the field event log
+    this._everStarted = false;    // true once a user gesture has asked for sound
+    this._unsupported = false;    // the browser has no Web Audio at all
+    this._superviseTimer = null;
+    this._analyser = null;
+    this._analyserBuf = null;
     this._loopSources = [];
     this._activeOneShots = 0;
     this._paramAccum = PARAM_UPDATE_INTERVAL; // Apply immediately on first update
     this._pruneAccum = 0;
-    this._watchdogAccum = 0;
-    this._lastAudioTime = -1;
-    this._lastAudioWallMs = 0;
-    this._stallAccum = 0;
-    this._stallKickCount = 0;
     this._clockHealthy = true;
-    this._lastResumeTryMs = 0;
     this._recovering = false;
-    this._rebuildCount = 0;
     this._deviceListenerBound = false;
-    this._resumeRetryTimer = null;
+  }
+
+  _emit(type, detail) {
+    if (this.onEvent) this.onEvent(type, detail);
   }
 
   _safeFreq(freq) {
@@ -237,26 +260,14 @@ export class SoundscapeEngine {
     try {
       if (navigator.mediaDevices && typeof navigator.mediaDevices.addEventListener === 'function') {
         navigator.mediaDevices.addEventListener('devicechange', () => {
-          if (!this.initialized || this.muted || document.hidden) return;
-          setTimeout(() => this.checkHealth(true), 350);
+          this._emit('audio', 'output device changed');
+          setTimeout(() => this.supervise(true), 350);
         });
       }
     } catch (_) {}
   }
 
-  _scheduleResumeRetry(delayMs = 500) {
-    if (this._resumeRetryTimer) return;
-    this._resumeRetryTimer = setTimeout(() => {
-      this._resumeRetryTimer = null;
-      this.checkHealth(true);
-    }, delayMs);
-  }
-
   _teardown() {
-    if (this._resumeRetryTimer) {
-      clearTimeout(this._resumeRetryTimer);
-      this._resumeRetryTimer = null;
-    }
     for (const src of this._loopSources) {
       try { src.stop(); } catch (_) {}
       try { src.disconnect(); } catch (_) {}
@@ -295,6 +306,7 @@ export class SoundscapeEngine {
     this.oceanFoamFilter = null;
     this.crackleBus = null;
     this.reverbSendGain = null;
+    this._analyser = null;
 
     if (oldCtx) {
       try { oldCtx.onstatechange = null; } catch (_) {}
@@ -304,100 +316,127 @@ export class SoundscapeEngine {
     }
   }
 
-  _rebuildContext() {
+  _rebuildContext(reason) {
     if (this._recovering) return;
     this._recovering = true;
     try {
       this._teardown();
-      this._rebuildCount++;
-      this._lastAudioTime = -1;
-      this._stallAccum = 0;
-      this._stallKickCount = 0;
-      this._clockHealthy = true;
       this._paramAccum = PARAM_UPDATE_INTERVAL;
       this._pruneAccum = 0;
-      this.ensureInit();
+      const ok = this._tryBuild();
+      // No counter in the text: identical lines fold in the event log (the count is in the debug HUD).
+      this._emit('audio', `rebuild (${reason || 'manual'}) ${ok ? 'ok' : 'failed'}`);
     } finally {
+      // Count failed attempts too, so a browser that keeps refusing a context is retried with backoff.
+      this.supervisor.noteRebuild(performance.now());
       this._recovering = false;
     }
   }
 
-  checkHealth(force = false) {
-    if (!this.initialized || this.muted || document.hidden) return;
-    if (!this.ctx || this.ctx.state === 'closed') {
-      this._rebuildContext();
-      return;
-    }
-    const nowMs = performance.now();
-    const state = this.ctx.state;
-    if (state === 'suspended' || state === 'interrupted') {
-      if (force || (nowMs - this._lastResumeTryMs) >= 2200) {
-        this._lastResumeTryMs = nowMs;
-        this.ctx.resume().catch(() => {});
-      }
-      return;
-    }
-    // Classic HDMI/IFP audio sink hang: state reports 'running' but ctx.currentTime is frozen
-    if (state === 'running' && this._stallAccum >= CLOCK_STALL_SEC) {
-      if (this._stallKickCount < 1) {
-        this._stallKickCount++;
-        this._stallAccum = 0;
-        const targetCtx = this.ctx;
-        targetCtx.suspend()
-          .then(() => {
-            if (this.ctx === targetCtx && !this.muted && !document.hidden) {
-              return targetCtx.resume();
-            }
-          })
-          .catch(() => {});
-      } else {
-        // Soft suspend/resume kick did not revive hardware clock -> full clean AudioContext rebuild!
-        this._rebuildContext();
-      }
+  /** Builds the graph. Never throws: a refused context is reported and retried by the supervisor. */
+  _tryBuild() {
+    try {
+      this._buildGraph();
+      return true;
+    } catch (err) {
+      this._teardown();
+      this._emit('audio', `build failed: ${(err && err.message) || err}`);
+      return false;
     }
   }
 
+  _readPeak() {
+    const an = this._analyser;
+    if (!an) return null;
+    if (!this._analyserBuf) this._analyserBuf = new Float32Array(an.fftSize);
+    const buf = this._analyserBuf;
+    an.getFloatTimeDomainData(buf);
+    let peak = 0;
+    for (let i = 0; i < buf.length; i++) {
+      const v = buf[i];
+      if (v !== v) return NaN;
+      const a = v < 0 ? -v : v;
+      if (a > peak) peak = a;
+    }
+    return peak;
+  }
+
+  /**
+   * One health tick: observe, ask the supervisor, act. Runs on its own timer and on user gestures,
+   * also while muted, so a context that died silently is already replaced when the user unmutes.
+   */
+  supervise(force = false) {
+    if (!this._everStarted || this._unsupported || this._recovering) return;
+    const ctx = this.ctx;
+    const hasContext = Boolean(ctx) && this.initialized;
+    const decision = this.supervisor.observe({
+      nowMs: performance.now(),
+      hidden: document.hidden,
+      hasContext,
+      state: hasContext ? ctx.state : 'closed',
+      audioTime: hasContext ? ctx.currentTime : 0,
+      peak: hasContext && ctx.state === 'running' ? this._readPeak() : null,
+      muted: this.muted
+    }, force);
+    this._clockHealthy = this.supervisor.clockHealthy;
+
+    if (decision.action === 'resume') {
+      ctx.resume().catch((err) => this._emit('audio', `resume refused: ${(err && err.message) || err}`));
+    } else if (decision.action === 'kick') {
+      this._emit('audio', 'clock stalled: suspend/resume kick');
+      ctx.suspend()
+        .then(() => {
+          if (this.ctx === ctx && !document.hidden) return ctx.resume();
+          return undefined;
+        })
+        .catch((err) => this._emit('audio', `kick failed: ${(err && err.message) || err}`));
+    } else if (decision.action === 'rebuild') {
+      this._rebuildContext(decision.reason);
+    }
+  }
+
+  // Kept for callers in the app: "check now, a user gesture may be in progress".
+  checkHealth(force = false) {
+    this.supervise(force);
+  }
+
   ensureInit() {
-    if (this.initialized) {
-      this.checkHealth(true);
+    if (this._unsupported) return;
+    if (!this._everStarted) {
+      this._everStarted = true;
+      this._superviseTimer = setInterval(() => this.supervise(false), SUPERVISE_INTERVAL_MS);
+      if (this._tryBuild()) this._emit('audio', 'started');
       return;
     }
+    // Already started: a gesture is the best moment to resume, or to retry a build that was refused.
+    this.supervise(true);
+  }
+
+  _buildGraph() {
     const AudioCtx = window.AudioContext || window.webkitAudioContext;
-    if (!AudioCtx) return;
+    if (!AudioCtx) {
+      this._unsupported = true;
+      throw new Error('Web Audio is not available in this browser');
+    }
 
     const ctx = new AudioCtx();
     this.ctx = ctx;
     this._loopSources = [];
-    this._lastAudioTime = ctx.currentTime;
-    this._lastAudioWallMs = performance.now();
-    this._stallAccum = 0;
-    this._stallKickCount = 0;
-    this._clockHealthy = true;
-    this._paramAccum = PARAM_UPDATE_INTERVAL;
-    this._pruneAccum = 0;
     this._bindDeviceChangeOnce();
 
     ctx.onstatechange = () => {
       if (this.ctx !== ctx) return;
-      if (!this.muted && !document.hidden && (ctx.state === 'suspended' || ctx.state === 'interrupted')) {
-        this._scheduleResumeRetry(450);
-      } else if (ctx.state === 'running') {
-        // Reset wall timer on resume, but keep _stallKickCount until ctx.currentTime ACTUALLY advances!
-        this._lastAudioWallMs = performance.now();
-        this._stallAccum = 0;
-      }
+      this._emit('audio', `state ${ctx.state}`);
     };
 
-    const sr = ctx.sampleRate;
 
     // 1) 6-second seamless Stereo Brownian (-6dB/oct) & Paul Kellet Pink (-3dB/oct) noise buffers
-    this.brownBuffer = createStereoBrownBuffer(ctx, 6.0);
-    this.pinkBuffer = createStereoPinkBuffer(ctx, 6.0);
+    const noise = getNoiseData(ctx.sampleRate);
+    this.brownBuffer = bufferFromChannels(ctx, noise.brown);
+    this.pinkBuffer = bufferFromChannels(ctx, noise.pink);
 
     // 2) 3-second crisp white noise strictly for 1.2-6ms snaps, micro-cinders, sap vents, sizzle & Foley
-    const whiteBuf = ctx.createBuffer(1, sr * 3, sr);
-    const wData = whiteBuf.getChannelData(0);
-    for (let i = 0; i < wData.length; i++) wData[i] = Math.random() * 2 - 1;
+    const whiteBuf = bufferFromChannels(ctx, noise.white);
     this.whiteBuffer = whiteBuf;
 
     // Master bus: Google-Nest-inspired Psychoacoustic Fatigue-Free Warmth EQ + Soft-Knee Compressor
@@ -424,6 +463,11 @@ export class SoundscapeEngine {
     this.masterGain.gain.value = this.muted ? 0.0 : MASTER_GAIN;
     this.masterGain.connect(comfortDip).connect(airSoft).connect(this.compressor).connect(ctx.destination);
 
+    // Output tap for the supervisor: detects "clock runs but nothing (or NaN) comes out".
+    this._analyser = ctx.createAnalyser();
+    this._analyser.fftSize = 256;
+    this.compressor.connect(this._analyser);
+
     // True Stereo ConvolverNode Stone-Hearth Spatial Chamber (0.48s synthetic warm IR; fades to 0 outdoors!)
     this.reverbSendGain = ctx.createGain();
     this.reverbSendGain.gain.value = 0.30;
@@ -431,7 +475,7 @@ export class SoundscapeEngine {
     revLP.type = 'lowpass';
     revLP.frequency.value = 1650;
     const convolver = ctx.createConvolver();
-    convolver.buffer = createHearthIRBuffer(ctx);
+    convolver.buffer = bufferFromChannels(ctx, noise.ir);
     this.reverbSendGain.connect(revLP).connect(convolver).connect(this.masterGain);
 
     // (A) Andy Farnell Convective Flame Lapping (34-128Hz Stereo Brown Noise + Soft-Clip Warmth)
@@ -641,8 +685,8 @@ export class SoundscapeEngine {
     ];
 
     this.initialized = true;
-    if (!this.muted && !document.hidden && ctx.state === 'suspended') {
-      ctx.resume().catch(() => {});
+    if (!document.hidden && ctx.state === 'suspended') {
+      ctx.resume().catch((err) => this._emit('audio', `resume refused: ${(err && err.message) || err}`));
     }
   }
 
@@ -653,24 +697,22 @@ export class SoundscapeEngine {
   }
 
   resume() {
-    if (!this.initialized || this.muted) return;
-    this.checkHealth(true);
+    this.supervise(true);
   }
 
   setMuted(muted) {
     this.muted = muted;
-    if (!this.initialized) {
+    if (!this._everStarted) {
       if (!muted) this.ensureInit();
       return;
     }
-    if (!this.ctx || this.ctx.state === 'closed') {
-      if (!muted) this._rebuildContext();
-      return;
+    if (this.initialized && this.ctx && this.ctx.state !== 'closed') {
+      this._smoothParam(this.masterGain.gain, muted ? 0.0 : MASTER_GAIN, this.ctx.currentTime, 0.08, 0.0, 1.0, true);
     }
-    const now = this.ctx.currentTime;
-    this._smoothParam(this.masterGain.gain, muted ? 0.0 : MASTER_GAIN, now, 0.08, 0.0, 1.0, true);
     if (!muted) {
-      this.checkHealth(true);
+      // The user expects sound now: decide within a fraction of a second whether this context is alive.
+      this.supervisor.requestFastCheck();
+      this.supervise(true);
     }
   }
 
@@ -1169,35 +1211,8 @@ export class SoundscapeEngine {
     if (!this.initialized || this.muted || document.hidden) return;
     const stepDt = Math.min(Math.max(dt || 0, 0), 0.1);
 
-    // Periodic 24/7 health watchdog (runs even if AudioContext was suspended/interrupted by HDMI/IFP!)
-    this._watchdogAccum += stepDt;
-    if (this._watchdogAccum >= WATCHDOG_INTERVAL) {
-      this._watchdogAccum = 0;
-      this.checkHealth(false);
-    }
-
     if (!this._canPlay()) return;
     const now = this.ctx.currentTime;
-    const nowMs = performance.now();
-
-    // Detect frozen hardware audio clock (HDMI/USB/IFP audio sink hang) using real wall-clock time
-    if (now > this._lastAudioTime + 0.0005) {
-      this._lastAudioTime = now;
-      this._lastAudioWallMs = nowMs;
-      this._stallAccum = 0;
-      this._stallKickCount = 0;
-      this._clockHealthy = true;
-    } else {
-      if (!this._lastAudioWallMs) this._lastAudioWallMs = nowMs;
-      this._stallAccum = Math.max(0, (nowMs - this._lastAudioWallMs) * 0.001);
-      if (this._stallAccum >= 0.45) {
-        this._clockHealthy = false;
-      }
-      if (this._stallAccum >= CLOCK_STALL_SEC) {
-        this.checkHealth(true);
-        return;
-      }
-    }
 
     const effFire = state.fire + state.flare * 0.38;
     const fireNorm = clamp((effFire - FIRE_MIN) / (FIRE_MAX - FIRE_MIN), 0, 1.3);

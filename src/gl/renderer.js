@@ -41,8 +41,10 @@ const WEAK_GPU_RE = /Mali-(?:4\d\d|T\d+|G31|G51|G52|G57|G68|G71|G72|G76)|Mali-[^
 /**
  * Classifies the GPU once per context. URL overrides for field diagnostics:
  *   ?quality=0..4  forces the starting tier, ?lowend=1|0 forces the embedded profile on/off.
+ * tierPenalty (from the crash-recovery record) starts that many tiers lighter; a forced tier ignores it,
+ * so ?quality= stays an exact diagnostic control.
  */
-export function detectDeviceProfile(gl) {
+export function detectDeviceProfile(gl, tierPenalty = 0) {
   let gpu = '';
   try {
     const dbg = gl.getExtension('WEBGL_debug_renderer_info');
@@ -71,10 +73,12 @@ export function detectDeviceProfile(gl) {
     }
   } catch (_) { /* file:// or sandboxed iframe */ }
 
-  const initialTier = forcedTier >= 0 ? forcedTier : (lowEnd ? 3 : 0);
+  const baseTier = lowEnd ? 3 : 0;
+  const tierForced = forcedTier >= 0;
+  const initialTier = tierForced ? forcedTier : Math.min(MAX_QUALITY_TIER, baseTier + Math.max(0, tierPenalty | 0));
   // Embedded/Android signage panels crush near-black (trees, rocks, night silhouettes); desktop stays exact (0).
   if (shadowLift < 0) shadowLift = lowEnd ? 2.5 : 0.0;
-  return { gpu, lowEnd, initialTier, shadowLift, isAndroid, deviceMemory: mem, cores };
+  return { gpu, lowEnd, baseTier, tierForced, initialTier, shadowLift, isAndroid, deviceMemory: mem, cores };
 }
 
 function injectDefines(src, defines) {
@@ -86,8 +90,9 @@ function injectDefines(src, defines) {
 }
 
 export class WebGL2Renderer {
-  constructor(canvas) {
+  constructor(canvas, opts) {
     this.canvas = canvas;
+    this.tierPenalty = (opts && opts.tierPenalty) || 0;
     this.gl = null;
     this.vao = null;
     this.useFloatHDR = false;
@@ -173,7 +178,7 @@ export class WebGL2Renderer {
     this.gl = gl;
 
     if (!this.profile) {
-      this.profile = detectDeviceProfile(gl);
+      this.profile = detectDeviceProfile(gl, this.tierPenalty);
       this.lowEnd = this.profile.lowEnd;
       this.auroraMaxSteps = this.lowEnd ? 14 : 28;
       this.bakeBands = this.lowEnd ? 12 : 1;

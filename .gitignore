@@ -1,2 +1,4 @@
 dist/
 hearth-standalone.txt
+.tmp/
+node_modules/
