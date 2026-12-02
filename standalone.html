@@ -3337,6 +3337,7 @@ uniform float uTime;
 uniform float uOutdoorMix;
 uniform float uBloomStrength;
 uniform int uUseFloatHDR;
+uniform float uShadowLift;
 
 float ignDither(vec2 fragCoord) {
   vec3 magic = vec3(0.06711056, 0.00583715, 52.9829189);
@@ -3371,6 +3372,13 @@ void main() {
 
   // sRGB Gamma 2.2
   col = pow(max(col, 0.0001), vec3(1.0 / 2.2));
+
+  // Display shadow-toe compensation for large signage panels (embedded profile only; 0.0 on desktop = identity).
+  // Monotonic for uShadowLift < 7: peaks at ~8% display level, fades out before mid-tones (snow/sky untouched).
+  if (uShadowLift > 0.0) {
+    col += uShadowLift * col * exp(-col * 12.0);
+    col = clamp(col, 0.0, 1.0);
+  }
 
   // Ultra-subtle animated 35mm cinema film grain (mid-shadow weighted, breaks sterile digital smoothness)
   float grainPhase = fract(uTime * 1.37) * 53.17;
@@ -3976,6 +3984,7 @@ function detectDeviceProfile(gl) {
   let lowEnd = WEAK_GPU_RE.test(gpu) || (isAndroid && ((mem > 0 && mem <= 2) || (cores > 0 && cores <= 4)));
 
   let forcedTier = -1;
+  let shadowLift = -1;
   try {
     const q = new URLSearchParams(window.location.search);
     if (q.has('lowend')) lowEnd = q.get('lowend') !== '0';
@@ -3983,10 +3992,16 @@ function detectDeviceProfile(gl) {
       const t = parseInt(q.get('quality'), 10);
       if (t >= 0 && t <= MAX_QUALITY_TIER) forcedTier = t;
     }
+    if (q.has('lift')) {
+      const l = parseFloat(q.get('lift'));
+      if (l >= 0 && l <= 6) shadowLift = l;
+    }
   } catch (_) { /* file:// or sandboxed iframe */ }
 
   const initialTier = forcedTier >= 0 ? forcedTier : (lowEnd ? 3 : 0);
-  return { gpu, lowEnd, initialTier, isAndroid, deviceMemory: mem, cores };
+  // Embedded/Android signage panels crush near-black (trees, rocks, night silhouettes); desktop stays exact (0).
+  if (shadowLift < 0) shadowLift = lowEnd ? 2.5 : 0.0;
+  return { gpu, lowEnd, initialTier, shadowLift, isAndroid, deviceMemory: mem, cores };
 }
 
 function injectDefines(src, defines) {
@@ -4142,7 +4157,7 @@ class WebGL2Renderer {
         'uSrcTex', 'uTexelSize', 'uUseFloatHDR'
       ]),
       composite: this._describeProgram('composite', COMPOSITE_FRAG, '', [
-        'uSceneTex', 'uFireTex', 'uBloomTex', 'uTime', 'uOutdoorMix', 'uBloomStrength', 'uUseFloatHDR'
+        'uSceneTex', 'uFireTex', 'uBloomTex', 'uTime', 'uOutdoorMix', 'uBloomStrength', 'uUseFloatHDR', 'uShadowLift'
       ])
     };
 
@@ -4816,6 +4831,7 @@ class WebGL2Renderer {
       gl.uniform1f(uniforms.uOutdoorMix, outdoorMix);
       gl.uniform1f(uniforms.uBloomStrength, 0.44 + 0.14 * params.flare);
       gl.uniform1i(uniforms.uUseFloatHDR, hdrFlag);
+      gl.uniform1f(uniforms.uShadowLift, this.profile ? this.profile.shadowLift : 0.0);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
     }
   }
@@ -9885,6 +9901,32 @@ try {
 const LOW_END = renderer.lowEnd;
 if (LOW_END) document.body.classList.add('low-end');
 
+// Field diagnostics HUD (?debug=1): GPU path, tier, internal resolution, HDR format, delivered fps.
+let debugHud = null;
+let debugFrames = 0;
+let debugLastMs = 0;
+try {
+  if (new URLSearchParams(window.location.search).get('debug') === '1') {
+    debugHud = document.createElement('div');
+    debugHud.style.cssText = 'position:fixed;top:8px;left:8px;z-index:70;padding:6px 9px;border-radius:6px;'
+      + 'background:rgba(0,0,0,0.72);color:#9fe8c8;font:12px/1.45 monospace;white-space:pre;pointer-events:none;';
+    document.body.appendChild(debugHud);
+  }
+} catch (_) { /* ignore */ }
+function updateDebugHud(now) {
+  if (!debugHud) return;
+  debugFrames++;
+  if (now - debugLastMs < 1000) return;
+  const fps = debugLastMs ? (debugFrames * 1000) / (now - debugLastMs) : 0;
+  debugFrames = 0;
+  debugLastMs = now;
+  const p = renderer.profile || {};
+  debugHud.textContent = `GPU: ${p.gpu || '?'}\nlowEnd=${renderer.lowEnd} tier=${renderer.qualityTier} `
+    + `res=${renderer.width}x${renderer.height} floatHDR=${renderer.useFloatHDR}\n`
+    + `fps=${fps.toFixed(1)} lift=${p.shadowLift} parallelCompile=${renderer.parallelCompileSupported} `
+    + `ctxLoss=${renderer.contextLossCount} dpr=${window.devicePixelRatio} css=${window.innerWidth}x${window.innerHeight}`;
+}
+
 const state = new GameState();
 const particles = new ParticleSystem();
 const overlay = new Overlay2D(uiCanvas);
@@ -10602,6 +10644,7 @@ function frameLoop(now) {
     }
   }
   overlay.render(state, particles, interactions.dragPreview);
+  updateDebugHud(now);
 
   // Real GPU-aware frame-pacing Auto-Quality Guard (measures actual delivered frame delta at 60fps!)
   qualityTier = renderer.qualityTier;

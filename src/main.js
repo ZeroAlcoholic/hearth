@@ -69,6 +69,32 @@ try {
 const LOW_END = renderer.lowEnd;
 if (LOW_END) document.body.classList.add('low-end');
 
+// Field diagnostics HUD (?debug=1): GPU path, tier, internal resolution, HDR format, delivered fps.
+let debugHud = null;
+let debugFrames = 0;
+let debugLastMs = 0;
+try {
+  if (new URLSearchParams(window.location.search).get('debug') === '1') {
+    debugHud = document.createElement('div');
+    debugHud.style.cssText = 'position:fixed;top:8px;left:8px;z-index:70;padding:6px 9px;border-radius:6px;'
+      + 'background:rgba(0,0,0,0.72);color:#9fe8c8;font:12px/1.45 monospace;white-space:pre;pointer-events:none;';
+    document.body.appendChild(debugHud);
+  }
+} catch (_) { /* ignore */ }
+function updateDebugHud(now) {
+  if (!debugHud) return;
+  debugFrames++;
+  if (now - debugLastMs < 1000) return;
+  const fps = debugLastMs ? (debugFrames * 1000) / (now - debugLastMs) : 0;
+  debugFrames = 0;
+  debugLastMs = now;
+  const p = renderer.profile || {};
+  debugHud.textContent = `GPU: ${p.gpu || '?'}\nlowEnd=${renderer.lowEnd} tier=${renderer.qualityTier} `
+    + `res=${renderer.width}x${renderer.height} floatHDR=${renderer.useFloatHDR}\n`
+    + `fps=${fps.toFixed(1)} lift=${p.shadowLift} parallelCompile=${renderer.parallelCompileSupported} `
+    + `ctxLoss=${renderer.contextLossCount} dpr=${window.devicePixelRatio} css=${window.innerWidth}x${window.innerHeight}`;
+}
+
 const state = new GameState();
 const particles = new ParticleSystem();
 const overlay = new Overlay2D(uiCanvas);
@@ -786,6 +812,7 @@ function frameLoop(now) {
     }
   }
   overlay.render(state, particles, interactions.dragPreview);
+  updateDebugHud(now);
 
   // Real GPU-aware frame-pacing Auto-Quality Guard (measures actual delivered frame delta at 60fps!)
   qualityTier = renderer.qualityTier;

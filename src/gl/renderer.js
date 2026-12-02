@@ -57,6 +57,7 @@ export function detectDeviceProfile(gl) {
   let lowEnd = WEAK_GPU_RE.test(gpu) || (isAndroid && ((mem > 0 && mem <= 2) || (cores > 0 && cores <= 4)));
 
   let forcedTier = -1;
+  let shadowLift = -1;
   try {
     const q = new URLSearchParams(window.location.search);
     if (q.has('lowend')) lowEnd = q.get('lowend') !== '0';
@@ -64,10 +65,16 @@ export function detectDeviceProfile(gl) {
       const t = parseInt(q.get('quality'), 10);
       if (t >= 0 && t <= MAX_QUALITY_TIER) forcedTier = t;
     }
+    if (q.has('lift')) {
+      const l = parseFloat(q.get('lift'));
+      if (l >= 0 && l <= 6) shadowLift = l;
+    }
   } catch (_) { /* file:// or sandboxed iframe */ }
 
   const initialTier = forcedTier >= 0 ? forcedTier : (lowEnd ? 3 : 0);
-  return { gpu, lowEnd, initialTier, isAndroid, deviceMemory: mem, cores };
+  // Embedded/Android signage panels crush near-black (trees, rocks, night silhouettes); desktop stays exact (0).
+  if (shadowLift < 0) shadowLift = lowEnd ? 2.5 : 0.0;
+  return { gpu, lowEnd, initialTier, shadowLift, isAndroid, deviceMemory: mem, cores };
 }
 
 function injectDefines(src, defines) {
@@ -223,7 +230,7 @@ export class WebGL2Renderer {
         'uSrcTex', 'uTexelSize', 'uUseFloatHDR'
       ]),
       composite: this._describeProgram('composite', COMPOSITE_FRAG, '', [
-        'uSceneTex', 'uFireTex', 'uBloomTex', 'uTime', 'uOutdoorMix', 'uBloomStrength', 'uUseFloatHDR'
+        'uSceneTex', 'uFireTex', 'uBloomTex', 'uTime', 'uOutdoorMix', 'uBloomStrength', 'uUseFloatHDR', 'uShadowLift'
       ])
     };
 
@@ -897,6 +904,7 @@ export class WebGL2Renderer {
       gl.uniform1f(uniforms.uOutdoorMix, outdoorMix);
       gl.uniform1f(uniforms.uBloomStrength, 0.44 + 0.14 * params.flare);
       gl.uniform1i(uniforms.uUseFloatHDR, hdrFlag);
+      gl.uniform1f(uniforms.uShadowLift, this.profile ? this.profile.shadowLift : 0.0);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
     }
   }

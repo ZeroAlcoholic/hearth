@@ -98,6 +98,7 @@ uniform float uTime;
 uniform float uOutdoorMix;
 uniform float uBloomStrength;
 uniform int uUseFloatHDR;
+uniform float uShadowLift;
 
 float ignDither(vec2 fragCoord) {
   vec3 magic = vec3(0.06711056, 0.00583715, 52.9829189);
@@ -132,6 +133,13 @@ void main() {
 
   // sRGB Gamma 2.2
   col = pow(max(col, 0.0001), vec3(1.0 / 2.2));
+
+  // Display shadow-toe compensation for large signage panels (embedded profile only; 0.0 on desktop = identity).
+  // Monotonic for uShadowLift < 7: peaks at ~8% display level, fades out before mid-tones (snow/sky untouched).
+  if (uShadowLift > 0.0) {
+    col += uShadowLift * col * exp(-col * 12.0);
+    col = clamp(col, 0.0, 1.0);
+  }
 
   // Ultra-subtle animated 35mm cinema film grain (mid-shadow weighted, breaks sterile digital smoothness)
   float grainPhase = fract(uTime * 1.37) * 53.17;
