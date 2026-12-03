@@ -466,18 +466,13 @@ vec3 renderFireplaceDynamic(vec2 uv, float aspect, float t, float effFire, float
   float roomSpill = exp(-distFlame * 1.48) * smoothstep(-0.04, 0.44, midUv.y) * (1.0 - hearthMask * 0.55);
   scene += fireLightCol * vec3(1.0, 0.72, 0.46) * roomSpill * flicker * 0.045;
 
-  // Moon in the window reflected by the brass mirror (see backdrop 4b). Drawn here because the baked
-  // surface only shows what the fire lights; a moon does not dim when the fire burns low.
-  vec2 mirMp = vec2((midUv.x - MOON_POS.x) * aspect, midUv.y - MOON_POS.y);
-  if (dot(mirMp, mirMp) < 0.0025) {
-    float mirFit = fireplaceMirrorFit(aspect);
-    float inGlass = invSmooth(MIRROR_GLASS_R - 0.0020, MIRROR_GLASS_R + 0.0005, length(mirMp)) * mirFit;
-    const float MIRROR_MOON_R = 0.0105;
-    vec2 win = fireplaceMirrorWindow(mirMp / MIRROR_GLASS_R);
-    vec3 night = mix(vec3(0.034, 0.058, 0.118), vec3(0.012, 0.024, 0.062), smoothstep(-0.45, 0.50, win.y));
-    scene += (night * win.x
-            + applyCrescentMoon(vec3(0.0), mirMp, MIRROR_MOON_R) * 0.80
-            + vec3(0.68, 0.80, 0.96) * moonGlint(mirMp * 1.6, t)) * inGlass;
+  // The only hint that the wall clock switches scenes: the same slow glint the moon has elsewhere.
+  vec2 clkMp = vec2((midUv.x - MOON_POS.x) * aspect, midUv.y - MOON_POS.y);
+  float clkFitS = fireplaceClockFit(aspect);
+  if (clkFitS > 0.001 && dot(clkMp, clkMp) < 0.0036) {
+    float clkRS = fireplaceClockRadius(aspect);
+    float onDial = invSmooth(clkRS * 0.74, clkRS * 0.78, length(clkMp)) * clkFitS;
+    scene += vec3(1.0, 0.86, 0.62) * moonGlint(clkMp * 1.4, t) * onDial;
   }
 
   // Duo of flickering beeswax pillar candles on left mantle (warm bounce onto brick & painting frame!)
@@ -615,14 +610,15 @@ vec3 renderAuroraDynamic(vec2 uv, float aspect, float t, float effFire, float em
   if (lakeMask > 0.001) {
     float r1 = (texture(uNoiseTex, vec2(mx * 1.4, midUv.y * 8.5 + t * 0.08)).b - 0.5);
     float r2 = (texture(uNoiseTex, vec2(mx * 3.1 - t * 0.05, midUv.y * 16.0 - t * 0.11)).a - 0.5);
-    vec2 rippleOff = vec2(r1 * 0.018 + r2 * 0.008, r1 * 0.042 + r2 * 0.022);
+    vec2 rippleOff = vec2(r1 * 0.010 + r2 * 0.005, r1 * 0.024 + r2 * 0.013);
     // Vertically mirror sky aurora + subtle dark mountain shadow + warm red-cabin lantern streaks into calm fjord water!
     vec2 reflUv = clamp(vec2(uv.x + rippleOff.x, lakeTop + (lakeTop - midUv.y) * 3.8 + 0.06 + rippleOff.y), 0.002, 0.998);
     vec3 aurRefl = decodeHDR(texture(uAuroraTex, reflUv).rgb, uUseFloatHDR == 1);
     float fresnel = mix(0.36, 0.64, invSmooth(shoreH, lakeTop, midUv.y));
-    // Subtle dark reflection of flanking Lofoten mountain walls near far shore
-    float mtnReflMask = smoothstep(0.14, 0.38, abs(midUv.x - 0.50)) * smoothstep(shoreH, lakeTop, midUv.y);
-    vec3 waterCol = scene * (1.0 - 0.38 * mtnReflMask) + aurRefl * fresnel * (1.0 - 0.48 * mtnReflMask);
+    // The baked lake already holds the mirrored mountains; their coverage comes in the roughness
+    // (see the backdrop lake). The sky reflection only shows where no mountain is mirrored.
+    float mtnReflMask = clamp((rough - 0.12) / 0.60, 0.0, 1.0);
+    vec3 waterCol = scene + aurRefl * fresnel * (1.0 - 0.92 * mtnReflMask);
 
     // Delicate shimmering vertical warm amber reflections beneath the two distant Norwegian rorbuer cabins!
     for (int c = 0; c < 2; c++) {

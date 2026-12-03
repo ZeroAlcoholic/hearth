@@ -230,25 +230,22 @@ float moonGlint(vec2 mp, float t) {
   return exp(-sqrt(d2) * 46.0) * 0.075 * swell;
 }
 
-// The fireplace mirror hangs on the chimney breast between the painting and the edge of the breast.
-// Its distance from the centre grows with the aspect ratio: narrower than 16:10 it would overlap the
-// painting, on ultrawide screens it would leave the breast. Outside that range it is not drawn.
-float fireplaceMirrorFit(float aspect) {
+// The fireplace wall clock hangs on the chimney breast between the painting and the edge of the breast.
+// Its distance from the centre grows with the aspect ratio. On narrower screens it shrinks to keep
+// clear of the painting instead of vanishing; when even a small clock would not fit, or it would leave
+// the breast on very wide screens, it is not drawn (the tap still works).
+const float WALL_CLOCK_R_MAX = 0.054;
+// Half width of the painting frame above the mantel; the backdrop draws the painting with it.
+const float PAINTING_HALF_W = 0.242;
+const float PAINTING_EDGE_X = PAINTING_HALF_W + 0.008;
+float fireplaceClockRadius(float aspect) {
   float cx = (MOON_POS.x - 0.50) * aspect;
-  return smoothstep(0.300, 0.318, cx) * (1.0 - smoothstep(0.430, 0.448, cx));
+  return min(WALL_CLOCK_R_MAX, cx - PAINTING_EDGE_X);
 }
-
-// Convex mirror: g = position on the glass (-1..1). Returns how much of the pixel is open window pane
-// (x) and the vertical position inside the window (y). The baked glass and the scene pass both call
-// this, so the night sky that the scene pass adds lands exactly on the baked panes.
-const float MIRROR_GLASS_R = 0.0485;
-vec2 fireplaceMirrorWindow(vec2 g) {
-  vec2 refl = g * (1.0 + 0.55 * dot(g, g));
-  // Three lights side by side; the moon is in the middle one, clear of the glazing bars.
-  vec2 wq = refl - vec2(0.0, 0.04);
-  float winM = invSmooth(-0.015, 0.015, sdRoundBox(wq, vec2(0.56, 0.50), 0.01));
-  float bar = max(invSmooth(0.012, 0.026, abs(abs(wq.x) - 0.31)), invSmooth(0.012, 0.026, abs(wq.y - 0.33)));
-  return vec2(winM * (1.0 - bar), wq.y);
+float fireplaceClockFit(float aspect) {
+  float cx = (MOON_POS.x - 0.50) * aspect;
+  float r = fireplaceClockRadius(aspect);
+  return smoothstep(0.028, 0.034, r) * (1.0 - smoothstep(0.440, 0.456, cx));
 }
 
 float evalTriPeak(float x, float center, float width, float height) {

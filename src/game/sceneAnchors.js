@@ -8,7 +8,7 @@
  */
 
 /** The moon sits at the same place in all three scenes. Tapping it switches the scene. */
-export const MOON = { x: 0.70, y: 0.80 };
+export const MOON = { x: 0.68, y: 0.75 };
 
 /** Fire centre per scene: 0 fireplace, 1 aurora campfire, 2 beach bonfire. */
 export const FIRE = [

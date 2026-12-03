@@ -77,7 +77,7 @@ test('scene anchors: shader defines are valid GLSL floats and match the JavaScri
 
 test('scene anchors: fire and moon coordinates are not typed by hand anywhere else', () => {
   // The y values are distinctive enough to search for. A hit outside sceneAnchors.js is a duplicate.
-  const needles = [...FIRE.map((f) => String(f.y)), `vec2(${MOON.x.toFixed(2)}, ${MOON.y.toFixed(2)})`, 'moonX = 0.70'];
+  const needles = [...FIRE.map((f) => String(f.y)), `vec2(${MOON.x.toFixed(2)}, ${MOON.y.toFixed(2)})`, `moonX = ${MOON.x.toFixed(2)}`];
   const offenders = [];
   const walk = (dir) => {
     for (const e of fs.readdirSync(dir, { withFileTypes: true })) {

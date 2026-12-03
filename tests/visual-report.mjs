@@ -13,10 +13,12 @@ const MODES = [{ name: 'default', query: '?lift=0' }, { name: 'embedded', query:
 // Shadow lift is forced off: the scenes must hold up on their own light.
 
 // Regions in screen fractions (x from left, y from TOP). Chosen to isolate one kind of surface each.
+// The moon spot follows the anchor in sceneAnchors.js, so moving the moon does not leave it behind.
+const MOON_SPOT = [MOON.x - 0.04, 1 - MOON.y - 0.06, MOON.x + 0.04, 1 - MOON.y + 0.06];
 const REGIONS = {
-  fireplace: { whole: [0, 0, 1, 1], wallLeft: [0.05, 0.15, 0.30, 0.55], painting: [0.38, 0.12, 0.62, 0.37], firebox: [0.38, 0.62, 0.62, 0.84], moonSpot: [0.66, 0.14, 0.74, 0.26] },
-  aurora: { whole: [0, 0, 1, 1], sky: [0.25, 0.02, 0.75, 0.35], treesLeft: [0.01, 0.62, 0.19, 0.78], treesRight: [0.86, 0.62, 0.99, 0.78], mountains: [0.36, 0.60, 0.62, 0.70], snow: [0.25, 0.86, 0.75, 0.99], moonSpot: [0.66, 0.14, 0.74, 0.26] },
-  beach: { whole: [0, 0, 1, 1], sky: [0.10, 0.02, 0.60, 0.40], sea: [0.10, 0.50, 0.90, 0.68], sand: [0.10, 0.82, 0.90, 0.98], moonSpot: [0.66, 0.14, 0.74, 0.26] }
+  fireplace: { whole: [0, 0, 1, 1], wallLeft: [0.05, 0.15, 0.30, 0.55], painting: [0.38, 0.12, 0.62, 0.37], firebox: [0.38, 0.62, 0.62, 0.84], moonSpot: MOON_SPOT },
+  aurora: { whole: [0, 0, 1, 1], sky: [0.25, 0.02, 0.75, 0.35], treesLeft: [0.01, 0.62, 0.19, 0.78], treesRight: [0.86, 0.62, 0.99, 0.78], mountains: [0.36, 0.60, 0.62, 0.70], snow: [0.25, 0.86, 0.75, 0.99], moonSpot: MOON_SPOT },
+  beach: { whole: [0, 0, 1, 1], sky: [0.10, 0.02, 0.60, 0.40], sea: [0.10, 0.50, 0.90, 0.68], sand: [0.10, 0.82, 0.90, 0.98], moonSpot: MOON_SPOT }
 };
 const ALLOWED_DRIFT = 0.10;
 const VIEW = { width: 1280, height: 720 };

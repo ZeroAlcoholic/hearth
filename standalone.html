@@ -485,7 +485,7 @@
   <script>
 (function () {
   "use strict";
-  // sources-sha256: c73817d07230e466bd7d6db200a3d2d29f88cced4160dac9f18c9e055900e8cb
+  // sources-sha256: a6bc9b62cba3559eff624eb7201f5142bf17e36a3263195e113851329b69f1a1
   const __M = Object.create(null);
   // --- src/shaders/common.glsl.js ---
   __M.common = (function() {
@@ -721,25 +721,22 @@ float moonGlint(vec2 mp, float t) {
   return exp(-sqrt(d2) * 46.0) * 0.075 * swell;
 }
 
-// The fireplace mirror hangs on the chimney breast between the painting and the edge of the breast.
-// Its distance from the centre grows with the aspect ratio: narrower than 16:10 it would overlap the
-// painting, on ultrawide screens it would leave the breast. Outside that range it is not drawn.
-float fireplaceMirrorFit(float aspect) {
+// The fireplace wall clock hangs on the chimney breast between the painting and the edge of the breast.
+// Its distance from the centre grows with the aspect ratio. On narrower screens it shrinks to keep
+// clear of the painting instead of vanishing; when even a small clock would not fit, or it would leave
+// the breast on very wide screens, it is not drawn (the tap still works).
+const float WALL_CLOCK_R_MAX = 0.054;
+// Half width of the painting frame above the mantel; the backdrop draws the painting with it.
+const float PAINTING_HALF_W = 0.242;
+const float PAINTING_EDGE_X = PAINTING_HALF_W + 0.008;
+float fireplaceClockRadius(float aspect) {
   float cx = (MOON_POS.x - 0.50) * aspect;
-  return smoothstep(0.300, 0.318, cx) * (1.0 - smoothstep(0.430, 0.448, cx));
+  return min(WALL_CLOCK_R_MAX, cx - PAINTING_EDGE_X);
 }
-
-// Convex mirror: g = position on the glass (-1..1). Returns how much of the pixel is open window pane
-// (x) and the vertical position inside the window (y). The baked glass and the scene pass both call
-// this, so the night sky that the scene pass adds lands exactly on the baked panes.
-const float MIRROR_GLASS_R = 0.0485;
-vec2 fireplaceMirrorWindow(vec2 g) {
-  vec2 refl = g * (1.0 + 0.55 * dot(g, g));
-  // Three lights side by side; the moon is in the middle one, clear of the glazing bars.
-  vec2 wq = refl - vec2(0.0, 0.04);
-  float winM = invSmooth(-0.015, 0.015, sdRoundBox(wq, vec2(0.56, 0.50), 0.01));
-  float bar = max(invSmooth(0.012, 0.026, abs(abs(wq.x) - 0.31)), invSmooth(0.012, 0.026, abs(wq.y - 0.33)));
-  return vec2(winM * (1.0 - bar), wq.y);
+float fireplaceClockFit(float aspect) {
+  float cx = (MOON_POS.x - 0.50) * aspect;
+  float r = fireplaceClockRadius(aspect);
+  return smoothstep(0.028, 0.034, r) * (1.0 - smoothstep(0.440, 0.456, cx));
 }
 
 float evalTriPeak(float x, float center, float width, float height) {
@@ -1131,55 +1128,10 @@ void bakeAlpineFireplace(vec2 uv, float aspect) {
   float mantleCastShadow = smoothstep(mantleY - 0.080, mantleY - 0.026, hp.y) * invSmooth(mantleY - 0.026, mantleY - 0.018, hp.y) * invSmooth(0.468, 0.505, abs(hp.x));
   albedo *= (1.0 - 0.56 * mantleCastShadow);
 
-  // 4b. Round brass-framed convex mirror on the chimney breast, right of the painting. Its centre is the
-  //     shared moon position: the glass reflects the dim room and the window opposite, and the scene pass
-  //     draws the moon in that window. A mirror, not a window: there is a flue behind this wall.
-  float mirFit = fireplaceMirrorFit(aspect);
-  vec2 mq = hp - vec2((MOON_POS.x - 0.50) * aspect, MOON_POS.y - 0.172);
-  float mirR = 0.060;
-  float mirD = length(mq);
-  if (mirFit > 0.001 && mirD < mirR + 0.06) {
-    // Wall shadow thrown up and away from the fire below
-    float mirSh = invSmooth(mirR - 0.006, mirR + 0.024, length(mq - vec2(0.008, 0.013)));
-    albedo *= (1.0 - 0.50 * mirSh * mirFit * smoothstep(mirR - 0.002, mirR + 0.003, mirD));
-    float mirMask = invSmooth(mirR - 0.0015, mirR + 0.0015, mirD) * mirFit;
-    if (mirMask > 0.001) {
-      float glassR = MIRROR_GLASS_R;
-      float inGlass = invSmooth(glassR - 0.0012, glassR + 0.0012, mirD);
-      vec2 rn = mq / max(mirD, 1e-4);
-
-      // Reeded brass ring with a rounded profile
-      float ringT = clamp((mirD - glassR) / (mirR - glassR), 0.0, 1.0);
-      float ringProfile = ringT * 2.0 - 1.0;
-      // Only on the ring: atan(0, 0) at the centre of the glass is undefined.
-      float reed = inGlass > 0.999 ? 0.5 : 0.5 + 0.5 * sin(atan(mq.y, mq.x) * 72.0);
-      vec3 brass = vec3(0.36, 0.245, 0.088) * (0.76 + 0.24 * reed) * (1.0 - 0.40 * abs(ringProfile));
-      vec2 ringN = rn * ringProfile * 0.66;
-
-      // Convex glass: a wide-angle view, compressed toward the rim
-      vec2 g = mq / glassR;
-      float g2 = dot(g, g);
-      vec2 refl = g * (1.0 + 0.55 * g2);
-      vec3 room = mix(vec3(0.052, 0.036, 0.024), vec3(0.016, 0.014, 0.016), smoothstep(-0.9, 0.5, refl.y));
-      room += vec3(0.105, 0.050, 0.016) * exp(-sq((refl.y + 1.05) * 1.7));
-      // Tall window in the far wall; the moon sits in its middle light, at the centre of the glass.
-      // The panes are baked black: firelight does not light a night sky. The scene pass adds the sky.
-      float pane = fireplaceMirrorWindow(g).x;
-      vec3 glassCol = mix(room, vec3(0.004, 0.004, 0.005), pane);
-      glassCol *= 1.0 - 0.60 * smoothstep(0.50, 1.0, g2);
-
-      albedo = mix(albedo, mix(brass, glassCol, inGlass), mirMask);
-      normalXY = mix(normalXY, mix(ringN, g * 0.55, inGlass), mirMask);
-      rough = mix(rough, mix(0.36, 0.10, inGlass), mirMask);
-      gloss = mix(gloss, mix(0.50, 0.85, inGlass), mirMask);
-      exposure = mix(exposure, mix(0.90, 0.22, inGlass), mirMask);
-    }
-  }
-
   // 5. Atmospheric Wall Decor Above Mantle & In Flanking Brick Alcoves!
   // 5a) Centerpiece: Antique Walnut & Gilded-Brass Framed Alpine Twilight Oil Painting (catches live firelight!)
   vec2 artP = vec2(hp.x, hp.y - 0.585);
-  vec2 artHalf = vec2(0.242, 0.144);
+  vec2 artHalf = vec2(PAINTING_HALF_W, 0.144);
   float artOuterD = sdRoundBox(artP, artHalf, 0.004);
   // Realistic wall drop shadow cast below and around the deep wooden picture frame
   float artShadow = invSmooth(-0.005, 0.026, sdRoundBox(artP - vec2(0.0, -0.010), artHalf + vec2(0.004, 0.006), 0.008));
@@ -1278,39 +1230,54 @@ void bakeAlpineFireplace(vec2 uv, float aspect) {
     }
   }
 
-  // 5c) Right Mantle: Antique Brass-Rimmed Round Mantel Clock + Petite Smoked-Glass Hurricane
-  vec2 clkP = hp - vec2(0.320, mantleY + 0.072);
-  float clkBase = sdRoundBox(hp - vec2(0.320, mantleY + 0.034), vec2(0.044, 0.009), 0.003);
-  float clkDist = length(clkP);
-  float clkOuter = invSmooth(0.040, 0.044, clkDist);
-  float clkDial  = invSmooth(0.032, 0.035, clkDist);
-  float clkBaseM = invSmooth(-0.0018, 0.0025, clkBase);
-  if (clkBaseM > 0.001) {
-    albedo = mix(albedo, vec3(0.048, 0.030, 0.020), clkBaseM);
-    normalXY = mix(normalXY, vec2(0.0, 0.28), clkBaseM);
-    rough = mix(rough, 0.45, clkBaseM);
-    gloss = mix(gloss, 0.30, clkBaseM);
-    exposure = mix(exposure, 0.74, clkBaseM);
-  }
-  if (clkOuter > 0.001) {
-    // Burnished antique brass bezel + warm aged parchment clock face with Roman ticks & 10:10 hands
-    vec3 bezelCol = vec3(0.22, 0.155, 0.058) * (0.75 + 0.25 * (clkP.y / 0.044 + 0.5));
-    vec3 faceCol  = vec3(0.38, 0.34, 0.27) * (0.86 + 0.14 * invSmooth(0.015, 0.034, clkDist));
-    float ang = atan(clkP.y, clkP.x);
-    float ticks = smoothstep(0.92, 0.98, cos(ang * 12.0)) * smoothstep(0.022, 0.025, clkDist) * invSmooth(0.029, 0.032, clkDist);
-    float handH = invSmooth(0.0018, 0.0030, sdSegment(clkP, vec2(0.0), vec2(-0.015, 0.010)));
-    float handM = invSmooth(0.0014, 0.0025, sdSegment(clkP, vec2(0.0), vec2( 0.019, 0.014)));
-    float pin   = invSmooth(0.0022, 0.0034, clkDist);
-    faceCol = mix(faceCol, vec3(0.025, 0.020, 0.018), clamp(ticks * 0.75 + max(handH, max(handM, pin)), 0.0, 1.0));
-    vec3 clkCol = mix(bezelCol, faceCol, clkDial);
-    albedo = mix(albedo, clkCol, clkOuter);
-    normalXY = mix(normalXY, normalize(clkP + vec2(0.0001)) * mix(0.55, 0.08, clkDial), clkOuter);
-    rough = mix(rough, mix(0.24, 0.40, clkDial), clkOuter);
-    gloss = mix(gloss, mix(0.76, 0.32, clkDial), clkOuter);
-    exposure = mix(exposure, 0.78, clkOuter);
+  // 5b2. Round wall clock on the chimney breast, right of the painting. Its centre is the shared moon
+  //      position, so the tap that switches scenes lands on the clock here. Drawn after the painting
+  //      so the painting's wall shadow does not darken it.
+  float clkFit = fireplaceClockFit(aspect);
+  float clkR = fireplaceClockRadius(aspect);
+  vec2 wq = hp - vec2((MOON_POS.x - 0.50) * aspect, MOON_POS.y - 0.172);
+  float wcD = length(wq);
+  if (clkFit > 0.001 && wcD < clkR + 0.05) {
+    // Wall shadow thrown up and away from the fire below
+    float wcSh = invSmooth(clkR - 0.006, clkR + 0.020, length(wq - vec2(0.006, 0.011)));
+    albedo *= (1.0 - 0.50 * wcSh * clkFit * smoothstep(clkR - 0.002, clkR + 0.003, wcD));
+    float wcMask = invSmooth(clkR - 0.0015, clkR + 0.0015, wcD) * clkFit;
+    if (wcMask > 0.001) {
+      // Walnut case, thin brass bezel, aged parchment dial
+      float bezelR = clkR * 0.84;
+      float dialR = clkR * 0.76;
+      float inBezel = invSmooth(bezelR - 0.0012, bezelR + 0.0012, wcD);
+      float inDial = invSmooth(dialR - 0.0010, dialR + 0.0010, wcD);
+      vec2 rn = wq / max(wcD, 1e-4);
+
+      float caseT = clamp((wcD - bezelR) / (clkR - bezelR), 0.0, 1.0);
+      vec4 cWood = texture(uWoodAlb, wq * 3.2 + vec2(0.7, 0.3));
+      vec3 caseCol = cWood.rgb * 0.52 * (1.0 - 0.45 * sq(caseT * 2.0 - 1.0));
+      vec3 brass = vec3(0.36, 0.25, 0.09) * (0.70 + 0.30 * smoothstep(-0.8, 0.8, -rn.y));
+
+      vec3 face = vec3(0.40, 0.355, 0.28) * (0.80 + 0.20 * invSmooth(0.0, dialR, wcD));
+      // Only on the dial ring and away from the centre: atan(0, 0) is undefined.
+      float ang = wcD > 1e-4 ? atan(wq.y, wq.x) : 0.0;
+      float ringBand = smoothstep(dialR * 0.80, dialR * 0.84, wcD) * invSmooth(dialR * 0.92, dialR * 0.95, wcD);
+      float hourTick = smoothstep(0.965, 0.990, cos(ang * 12.0)) * ringBand;
+      float minTick = smoothstep(0.90, 0.99, cos(ang * 60.0)) * smoothstep(dialR * 0.88, dialR * 0.90, wcD) * invSmooth(dialR * 0.92, dialR * 0.95, wcD) * 0.45;
+      // 10:10, the classic clock-face pose
+      float handH = invSmooth(0.0017, 0.0029, sdSegment(wq, vec2(0.0), vec2(-0.47, 0.27) * dialR * 0.95));
+      float handM = invSmooth(0.0011, 0.0021, sdSegment(wq, vec2(0.0), vec2(0.62, 0.50) * dialR * 0.95));
+      float pin = invSmooth(0.0020, 0.0032, wcD);
+      face = mix(face, vec3(0.030, 0.022, 0.018), clamp(max(hourTick, minTick) * 0.85 + max(max(handH, handM), pin), 0.0, 1.0));
+
+      vec3 clkCol = mix(caseCol, mix(brass, face, inDial), inBezel);
+      albedo = mix(albedo, clkCol, wcMask);
+      normalXY = mix(normalXY, mix(rn * (caseT * 2.0 - 1.0) * 0.60, mix(rn * 0.50, wq * 2.0, inDial), inBezel), wcMask);
+      rough = mix(rough, mix(cWood.a, mix(0.30, 0.42, inDial), inBezel), wcMask);
+      gloss = mix(gloss, mix(0.34, mix(0.72, 0.30, inDial), inBezel), wcMask);
+      exposure = mix(exposure, mix(0.80, 0.84, inBezel), wcMask);
+    }
   }
 
-  vec2 lP = hp - vec2(0.402, mantleY + 0.026);
+  // 5c) Right Mantle: petite smoked-glass hurricane lamp (the clock hangs on the wall above, see 5b2)
+  vec2 lP = hp - vec2(0.330, mantleY + 0.026);
   float glassBody = sdRoundBox(lP - vec2(0.0, 0.038), vec2(0.016, 0.030), 0.0035);
   float glassBase = sdRoundBox(lP - vec2(0.0, 0.0055), vec2(0.020, 0.0055), 0.0025);
   float glassM = invSmooth(-0.0018, 0.0025, glassBody);
@@ -1444,6 +1411,56 @@ void bakeAlpineFireplace(vec2 uv, float aspect) {
 // THEME 1: Lofoten / Tromso Arctic Fjord (24mm Wide-Angle)
 // =========================================================================
 #if !defined(THEME_ID) || THEME_ID == 1
+// Where the shore spruces grow (by screen x), and the gap kept clear around the far cabins. The
+// woodland loop and the moon shadows on the snow both read these, so the shadows fall under trees.
+float auroraSpruceZone(float x) {
+  return smoothstep(0.20, 0.35, abs(x - 0.52));
+}
+float auroraCabinClear(float x) {
+  return 1.0 - 0.85 * exp(-sq((x - 0.755) / 0.068));
+}
+
+// Moonlit rock and snow on one mountain range (layer 0 far, 1 near). peak = skyline height at this x,
+// slope = skyline gradient. Faces turned toward the moon are lit, wherever the moon is; a fixed light
+// side would light the wrong flank on one of the two massifs. Snow follows the fall line in couloirs
+// and lies on ledges between rock steps, with crisp edges: soft edges read as mist, not snow.
+vec3 lofotenRockSnow(vec2 uv, float mx, float peak, float slope, float layer) {
+  float rel = clamp((peak - uv.y) / 0.20, 0.0, 1.0);
+  float side = MOON_POS.x > uv.x ? 1.0 : -1.0;
+  float sl = clamp(slope, -1.6, 1.6);
+  float warp = (fbm3(vec2(mx * 2.6 + layer * 7.1, uv.y * 3.0)) - 0.5);
+  // Shear along the flank so couloirs run down and outward, not straight down the screen
+  float fx = mx * (13.0 + 6.0 * layer) - sl * (peak - uv.y) * 9.0 + warp * 0.9;
+  float fy = uv.y * 5.0 + layer * 4.0;
+  float fall = ridgedFbm(vec2(fx, fy));
+  float fallSide = ridgedFbm(vec2(fx + side * 0.30, fy));
+  float fine = ridgedFbm(vec2(fx * 2.6 + 3.1, fy * 2.2));
+  float grain = fbm3(vec2(mx * 48.0, uv.y * 60.0));
+  // Fine rock detail. Interpolated value noise alone gives soft blobs that read as brush strokes;
+  // a ridged fine layer gives the crisp cracks and broken snow edges a photograph shows.
+  float crack = ridgedFbm(vec2(mx * 120.0 + layer * 9.0, uv.y * 150.0));
+  // The same fine relief lit from the moon side: small facets catch light or fall into shade
+  float crackSide = ridgedFbm(vec2(mx * 120.0 + layer * 9.0 + side * 0.9, uv.y * 150.0 + 0.6));
+  float facetLight = clamp(0.5 + (crackSide - crack) * 2.2, 0.0, 1.0);
+
+  float lit = clamp(0.5 - sl * side * 0.62 + (fallSide - fall) * 2.4 + (grain - 0.5) * 0.20, 0.0, 1.0);
+  float snowRaw = fall * 0.95 + (fine - 0.5) * 0.30 + (1.0 - rel) * 0.30 + (grain - 0.5) * 0.20 + (crack - 0.45) * 0.28 - 0.74;
+  float snow = smoothstep(0.0, 0.05, snowRaw);
+  // Summit cap, broken by rock
+  snow = max(snow, invSmooth(0.0, 0.030, peak - uv.y) * smoothstep(0.40, 0.65, fall + grain * 0.3));
+
+  vec3 rock = mix(vec3(0.005, 0.008, 0.013), vec3(0.030, 0.036, 0.048), lit * 0.45 + facetLight * 0.35 + crack * 0.20);
+  // Rock darkens in the gullies between buttresses
+  rock *= 0.65 + 0.55 * fine;
+  vec3 snowCol = mix(vec3(0.026, 0.040, 0.068), vec3(0.128, 0.166, 0.214), smoothstep(0.12, 0.88, lit));
+  // Wind-scoured snow: the crust shows fine texture too, slightly darker in the cracks
+  snowCol *= 0.80 + 0.30 * facetLight;
+  vec3 col = mix(rock, snowCol, snow);
+  // Thin moonlit edge on the skyline, only where the crest faces the moon
+  col += vec3(0.040, 0.060, 0.076) * smoothstep(peak - 0.005, peak, uv.y) * smoothstep(0.45, 0.85, lit);
+  return col;
+}
+
 void bakeLofotenAurora(vec2 uv, float aspect) {
   float mx = uv.x * aspect;
 
@@ -1478,60 +1495,24 @@ void bakeLofotenAurora(vec2 uv, float aspect) {
   float nearPeak = peaks.y;
   float epsM = 0.010;
 
-  // Far soaring glacial alpine massif (muted nocturnal glacier tones + soft polar aerial depth)
+  // Far range: hazier and bluer than the near range (air between them), same rock and snow logic.
   float farMask = invSmooth(farPeak - 0.0015, farPeak + 0.0015, uv.y);
   if (farMask > 0.001) {
+    float fL = evalLofotenPeaks(uv.x - epsM, (uv.x - epsM) * aspect).x;
+    float fR = evalLofotenPeaks(uv.x + epsM, (uv.x + epsM) * aspect).x;
+    vec3 farCol = lofotenRockSnow(uv, mx, farPeak, (fR - fL) / (2.0 * epsM), 0.0);
     float farRel = clamp((farPeak - uv.y) / 0.21, 0.0, 1.0);
-    float spineWarp = (fbm3(vec2(mx * 4.5 + 1.2, uv.y * 6.2)) - 0.5) * 0.068 + farRel * 0.040 * sin(mx * 3.0 + 0.9);
-    float wx = uv.x + spineWarp;
-    float fL = evalLofotenPeaks(wx - epsM, (wx - epsM) * aspect).x;
-    float fR = evalLofotenPeaks(wx + epsM, (wx + epsM) * aspect).x;
-    float farSlope = (fR - fL) / (2.0 * epsM);
-
-    // High-definition branching glacial couloirs & sharp rocky scree (NOT bright smooth clay hills!)
-    float gullies = ridgedFbm(vec2(mx * 15.5 + farRel * 2.8, uv.y * 18.0 - mx * 2.0));
-    float fineVeins = ridgedFbm(vec2(mx * 32.0 - farRel * 1.8, uv.y * 38.0 + gullies * 1.6));
-    float rockGrain = fbm4(vec2(mx * 44.0, uv.y * 58.0));
-    float litFace = smoothstep(-0.78, 0.82, farSlope * 0.85 + (gullies - 0.50) * 1.15);
-
-    float snowChute = pow(clamp(gullies * 0.65 + fineVeins * 0.35, 0.0, 1.0), 2.15) * (0.45 + 0.70 * litFace);
-    float snowCrest = smoothstep(farPeak - 0.11, farPeak - 0.003, uv.y) * smoothstep(0.32, 0.78, litFace * 0.58 + gullies * 0.52);
-    float snowAmt = clamp(max(snowCrest * 0.78, snowChute) * (0.58 + 0.42 * rockGrain), 0.0, 1.0);
-
-    vec3 farRock = mix(vec3(0.005, 0.012, 0.026), vec3(0.017, 0.036, 0.062), rockGrain * 0.55 + litFace * 0.45);
-    vec3 farGlacier = mix(vec3(0.026, 0.062, 0.098), vec3(0.074, 0.148, 0.204), 0.25 + 0.75 * litFace);
-    vec3 farCol = mix(farRock, farGlacier, snowAmt);
-    // Subtle emerald-cyan aurora rim along high alpine skyline
-    farCol += vec3(0.018, 0.115, 0.122) * smoothstep(farPeak - 0.009, farPeak, uv.y) * (0.30 + 0.50 * litFace);
-    // Polar fjord valley haze separating far range from near dark granite massif
-    farCol = mix(farCol, vec3(0.018, 0.048, 0.080), smoothstep(0.18, 0.94, farRel) * 0.56);
+    farCol = mix(farCol, vec3(0.030, 0.050, 0.080), 0.30 + 0.34 * smoothstep(0.15, 0.95, farRel));
     albedo = mix(albedo, farCol, farMask);
   }
 
-  // Near steep nocturnal Lofoten obsidian-granite walls, razor snow ravines & forested lower slopes
   float nearMask = invSmooth(nearPeak - 0.0015, nearPeak + 0.0015, uv.y);
   if (nearMask > 0.001) {
+    float nL = evalLofotenPeaks(uv.x - epsM, (uv.x - epsM) * aspect).y;
+    float nR = evalLofotenPeaks(uv.x + epsM, (uv.x + epsM) * aspect).y;
+    vec3 nearCol = lofotenRockSnow(uv, mx, nearPeak, (nR - nL) / (2.0 * epsM), 1.0);
     float nearRel = clamp((nearPeak - uv.y) / 0.19, 0.0, 1.0);
-    float ridgeRim = smoothstep(nearPeak - 0.010, nearPeak, uv.y);
-    float spineWarpN = (fbm3(vec2(mx * 5.2 - 2.3, uv.y * 7.0)) - 0.5) * 0.064 - nearRel * 0.036 * cos(mx * 3.2);
-    float wxN = uv.x + spineWarpN;
-    float nL = evalLofotenPeaks(wxN - epsM, (wxN - epsM) * aspect).y;
-    float nR = evalLofotenPeaks(wxN + epsM, (wxN + epsM) * aspect).y;
-    float nearSlope = (nR - nL) / (2.0 * epsM);
-
-    float ravines = ridgedFbm(vec2(mx * 18.5 - nearRel * 3.0, uv.y * 22.0 + mx * 2.1));
-    float cragSub = ridgedFbm(vec2(mx * 38.0 + nearRel * 2.0, uv.y * 44.0 - ravines * 1.4));
-    float rockMicro = fbm4(vec2(mx * 58.0, uv.y * 72.0));
-    float litFacet = smoothstep(-0.74, 0.78, nearSlope * 0.85 + (ravines - 0.50) * 1.25);
-
-    float snowChute = pow(clamp(ravines * 0.65 + cragSub * 0.35, 0.0, 1.0), 2.30) * (0.48 + 0.68 * litFacet);
-    float snowCrest = smoothstep(nearPeak - 0.070, nearPeak - 0.002, uv.y) * smoothstep(0.34, 0.78, litFacet * 0.62 + ravines * 0.45);
-    float snowMask = clamp(max(snowChute, snowCrest * 0.72) * (0.58 + 0.42 * rockMicro), 0.0, 1.0);
-
-    vec3 darkGranite = mix(vec3(0.0025, 0.0065, 0.0145), vec3(0.013, 0.027, 0.046), rockMicro * 0.52 + litFacet * 0.48);
-    vec3 alpineSnow = mix(vec3(0.024, 0.058, 0.092), vec3(0.068, 0.142, 0.194), litFacet);
-    vec3 nearCol = mix(darkGranite, alpineSnow, snowMask);
-    nearCol += vec3(0.022, 0.135, 0.128) * ridgeRim * (0.32 + 0.48 * litFacet);
+    nearCol = mix(nearCol, vec3(0.024, 0.040, 0.066), 0.16 * nearRel);
 
     // Dark boreal timberline foothills carpeting the lowest mountain skirt above the far fjord bank
     float foothillLine = 0.284 + 0.038 * fbm3(vec2(mx * 9.5 + 1.4, 2.2)) * smoothstep(0.05, 0.26, abs(uv.x - 0.50));
@@ -1552,9 +1533,31 @@ void bakeLofotenAurora(vec2 uv, float aspect) {
                  * smoothstep(shoreH - 0.0028, shoreH + 0.0028, uv.y);
   if (lakeMask > 0.001) {
     vec3 waterBase = mix(vec3(0.005, 0.016, 0.034), vec3(0.010, 0.028, 0.052), smoothstep(shoreH, lakeTop, uv.y));
+    // Calm water mirrors the mountains: a distant point at height H above the far shore appears H
+    // below it. The mirrored range is darker than the real one (water reflects only part of the light).
+    vec2 ruv = vec2(uv.x, 2.0 * lakeTop - uv.y);
+    vec2 rPeaks = evalLofotenPeaks(ruv.x, mx);
+    float rNear = invSmooth(rPeaks.y - 0.004, rPeaks.y + 0.004, ruv.y);
+    float rFar = invSmooth(rPeaks.x - 0.004, rPeaks.x + 0.004, ruv.y);
+    float mtnRefl = max(rNear, rFar);
+    if (mtnRefl > 0.001) {
+      float rLayer = rNear > 0.5 ? 1.0 : 0.0;
+      float rPeak = rNear > 0.5 ? rPeaks.y : rPeaks.x;
+      vec2 rL = evalLofotenPeaks(ruv.x - epsM, (ruv.x - epsM) * aspect);
+      vec2 rR = evalLofotenPeaks(ruv.x + epsM, (ruv.x + epsM) * aspect);
+      float rSlope = rNear > 0.5 ? (rR.y - rL.y) : (rR.x - rL.x);
+      vec3 rCol = lofotenRockSnow(ruv, mx, rPeak, rSlope / (2.0 * epsM), rLayer);
+      rCol = mix(rCol, vec3(0.020, 0.048, 0.080), 0.40 - 0.18 * rLayer);
+      // The timbered foot of the range mirrors as a dark band along the far shore
+      rCol *= 1.0 - 0.70 * invSmooth(0.284, 0.300, ruv.y);
+      waterBase = mix(waterBase, rCol * 0.50 + waterBase * 0.30, mtnRefl);
+    }
     albedo = mix(albedo, waterBase, lakeMask);
     normalXY = mix(normalXY, vec2(0.0), lakeMask);
-    rough = mix(rough, 0.12, lakeMask);
+    // Roughness carries the mirrored-mountain coverage to the scene pass, which hides the aurora
+    // reflection there. Kept below the scene pass's onTree roughness threshold, or the lake would be
+    // lit as spruce boughs.
+    rough = mix(rough, 0.12 + 0.60 * mtnRefl, lakeMask);
     gloss = mix(gloss, 0.92, lakeMask);
     exposure = mix(exposure, 0.08, lakeMask);
   }
@@ -1602,7 +1605,8 @@ void bakeLofotenAurora(vec2 uv, float aspect) {
     float jaggedTop = 0.014 * woodsZone * fbm3(vec2(mx * 46.0, uv.y * 38.0));
     float underMask = invSmooth(shoreH + underH + jaggedTop - 0.0028, shoreH + underH + jaggedTop + 0.0028, uv.y)
                     * smoothstep(shoreH - 0.008, shoreH + 0.003, uv.y)
-                    * smoothstep(0.02, 0.26, woodsZone);
+                    // Where the woods thin out the understory is only a sliver; fade it so it has no edge
+                    * smoothstep(0.01, 0.04, woodsZone);
     if (underMask > 0.001) {
       float uTex = fbm3(vec2(mx * 68.0, uv.y * 62.0));
       vec3 uCol = mix(vec3(0.004, 0.011, 0.018), vec3(0.012, 0.030, 0.040), uTex * 0.52);
@@ -1628,8 +1632,8 @@ void bakeLofotenAurora(vec2 uv, float aspect) {
 
         float centerX = (id + 0.5 + (seed - 0.5) * 0.72) * spacing - offset;
         float treeUvX = centerX / max(aspect, 0.5);
-        float localZone = smoothstep(0.20, 0.35, abs(treeUvX - 0.52));
-        float cabinClear = 1.0 - 0.85 * exp(-sq((treeUvX - 0.755) / 0.068));
+        float localZone = auroraSpruceZone(treeUvX);
+        float cabinClear = auroraCabinClear(treeUvX);
         if (localZone < 0.14) continue;
 
         float treeShore = evalAuroraShore(treeUvX, centerX);
@@ -1637,7 +1641,7 @@ void bakeLofotenAurora(vec2 uv, float aspect) {
         float edgeWing = 1.0 + 0.42 * smoothstep(0.30, 0.48, abs(treeUvX - 0.52));
         float h = (0.074 + 0.165 * hRnd * (0.45 + 0.55 * clump)) * localZone * cabinClear * edgeWing * (row == 0 ? 0.68 : (row == 1 ? 0.96 : 1.24));
         if (h < 0.052) continue;
-        float w = h * (0.24 + 0.10 * wRnd);
+        float w = h * (0.21 + 0.08 * wRnd);
         vec2 lp = vec2(mx - centerX, uv.y - (treeShore + baseShift));
         if (lp.y < -0.008 || lp.y > h * 1.05 || abs(lp.x) > w * 1.42) continue;
 
@@ -1647,37 +1651,46 @@ void bakeLofotenAurora(vec2 uv, float aspect) {
         float adx = abs(dx);
         float sideSign = dx >= 0.0 ? 1.0 : -1.0;
 
-        // Wild irregular boreal conifer silhouette (high-frequency organic bough clusters, ZERO smooth sine cones!)
-        vec2 bUv = vec2(lp.x * 58.0 + seed * 23.0, lp.y * 54.0 + fRow * 11.0);
-        float bWarp = (fbm3(bUv * 0.55) - 0.5) * 0.42;
-        float asymm = 0.64 + 0.72 * fbm3(vec2(sideSign * 2.1 + seed * 9.0, tH * 7.8 + bWarp));
+        // Spruce: a narrow spire of drooping branch tiers. Outer bough tips hang lower than the inner
+        // part, so the tiers read as chevrons; ragged needle tips break every edge.
         float frond = fbm4(vec2(lp.x * 165.0 - seed * 15.0, lp.y * 135.0 + lp.x * 42.0));
-        float clumpNoise = fbm3(bUv + vec2(bWarp * 4.5, -bWarp * 3.5));
-
-        float crownProfile = pow(max(1.0 - tH, 0.0), 0.90) * smoothstep(0.02, 0.14, tH);
-        float halfW = w * crownProfile * asymm * (0.52 + 0.86 * clumpNoise);
-        float edgeDist = adx - halfW + (frond - 0.5) * w * 0.24;
-        float foliageMask = invSmooth(-0.0020, 0.0018, edgeDist) * smoothstep(0.02, 0.09, tH) * invSmooth(0.95, 1.02, tH);
+        float clumpNoise = fbm3(vec2(lp.x * 58.0 + seed * 23.0, lp.y * 54.0 + fRow * 11.0));
+        float nTier = 8.0 + floor(seed * 5.0);
+        float droop = 0.40 + 0.40 * wRnd;
+        float tierCoord = (lp.y + adx * droop) / max(h, 0.01) * nTier + seed * 3.0
+                        + (fbm3(vec2(lp.x * 70.0 + seed * 9.0, lp.y * 22.0)) - 0.5) * 0.9;
+        float tierS = fract(tierCoord);            // 0 at a tier's lower edge, 1 at its top
+        float tierRnd = hash21(vec2(id * 7.3 + floor(tierCoord), fRow + 4.0 * sideSign));
+        float cone = pow(max(1.0 - tH, 0.0), 0.95) * smoothstep(0.0, 0.10, tH);
+        float tierFlare = mix(1.0, 0.60, pow(tierS, 0.75)) * (0.66 + 0.68 * tierRnd);
+        float halfW = w * cone * tierFlare * (0.92 + 0.16 * clumpNoise);
+        // Needle-scale raggedness on top of the bough-scale one: a smooth edge reads as painted
+        float needle = fbm3(vec2(lp.x * 520.0 + seed * 31.0, lp.y * 380.0 - lp.x * 90.0));
+        float edgeDist = adx - halfW + (frond - 0.5) * w * 0.30 + (needle - 0.5) * w * 0.16;
+        float foliageMask = invSmooth(-0.0016, 0.0016, edgeDist) * smoothstep(0.03, 0.08, tH) * invSmooth(0.97, 1.02, tH);
 
         float trunkW = w * 0.072 * (1.0 - tH * 0.78);
         float trunkMask = invSmooth(trunkW - 0.0014, trunkW + 0.0014, adx) * smoothstep(-0.004, 0.004, lp.y) * invSmooth(0.14, 0.24, tH);
         float treeMask = clamp(max(foliageMask, trunkMask), 0.0, 1.0);
 
         if (treeMask > 0.005) {
-          // Sparse delicate nocturnal frost/snow frosting ONLY on sky-facing outer upper bough tufts
+          // Snow rests on the upper face of each tier; the underside of a tier is in its own shadow.
           float snowField = fbm3(vec2(lp.x * 52.0 + seed * 17.0, lp.y * 62.0 - 2.1));
-          float snowFrost = smoothstep(0.56, 0.84, snowField * 0.65 + frond * 0.35) * smoothstep(0.24, 0.94, tH) * foliageMask;
+          float snowFrost = smoothstep(0.42, 0.80, tierS) * (1.0 - smoothstep(0.90, 1.0, tierS))
+                          * smoothstep(0.50, 0.60, snowField * 0.45 + frond * 0.30 + needle * 0.25) * smoothstep(0.10, 0.50, tH) * foliageMask;
+          float underShade = 0.68 + 0.32 * smoothstep(0.0, 0.40, tierS);
 
           // Night-adapted colours, not black: under a moon and an aurora a spruce shows its boughs.
           // Far row is hazier and bluer, near row darker and richer (depth without outlines).
-          vec3 deepPine = row == 0 ? vec3(0.016, 0.038, 0.052) : (row == 1 ? vec3(0.010, 0.027, 0.034) : vec3(0.007, 0.020, 0.024));
-          vec3 midPine  = row == 0 ? vec3(0.030, 0.066, 0.078) : vec3(0.026, 0.060, 0.062);
-          vec3 snowTint = row == 0 ? vec3(0.050, 0.108, 0.150) : (row == 1 ? vec3(0.070, 0.148, 0.198) : vec3(0.088, 0.178, 0.230));
+          // Spruce green under moonlight is nearly grey; a saturated teal reads as paint.
+          vec3 deepPine = row == 0 ? vec3(0.028, 0.038, 0.048) : (row == 1 ? vec3(0.018, 0.026, 0.028) : vec3(0.013, 0.020, 0.021));
+          vec3 midPine  = row == 0 ? vec3(0.048, 0.062, 0.072) : vec3(0.040, 0.056, 0.054);
+          vec3 snowTint = row == 0 ? vec3(0.070, 0.100, 0.135) : (row == 1 ? vec3(0.100, 0.138, 0.180) : vec3(0.122, 0.162, 0.208));
 
           vec3 col = mix(deepPine, midPine, smoothstep(0.36, 0.84, frond) * 0.62);
-          // Bough clusters shade the gaps between them
-          col *= 0.42 + 0.84 * clumpNoise;
-          col = mix(col, snowTint, snowFrost * (0.46 + 0.12 * fRow));
+          // Bough clusters shade the gaps between them; needle texture breaks up the clusters
+          col *= (0.70 + 0.40 * clumpNoise) * (0.72 + 0.56 * needle) * underShade;
+          col = mix(col, snowTint, snowFrost * (0.62 + 0.12 * fRow));
           // Moon key: a cool edge on the side of each crown that faces the moon
           float moonSide = MOON_POS.x > treeUvX ? 1.0 : -1.0;
           float moonEdge = smoothstep(0.25, 1.0, adx / max(halfW, 1e-4)) * step(0.0, sideSign * moonSide);
@@ -1714,30 +1727,63 @@ void bakeLofotenAurora(vec2 uv, float aspect) {
     float perspX = (uv.x - 0.50) * aspect * (0.58 + 0.42 * perspZ * 0.34);
 
     // Multi-scale sculpted wind-carved snowbanks + crisp powdery snow micro-relief (zero radial streaks!)
-    vec2 bankUv = vec2(perspX * 1.55 + perspZ * 0.12, perspZ * 0.48);
+    vec2 bankUv = vec2(perspX * 1.10 + perspZ * 0.12, perspZ * 0.40);
     vec2 sastrugiUv = vec2(perspX * 4.8 + perspZ * 0.45, perspZ * 1.45);
     vec2 powderUv = vec2(mx * 16.0, uv.y * 42.0);
     float eH = 0.032;
-    float h0 = fbm4(bankUv) * 0.58 + fbm3(sastrugiUv) * 0.28 + fbm3(powderUv) * 0.14;
-    float hX = fbm4(bankUv + vec2(eH, 0.0)) * 0.58 + fbm3(sastrugiUv + vec2(eH * 2.2, 0.0)) * 0.28 + fbm3(powderUv + vec2(0.16, 0.0)) * 0.14;
-    float hY = fbm4(bankUv + vec2(0.0, eH)) * 0.58 + fbm3(sastrugiUv + vec2(0.0, eH * 2.2)) * 0.28 + fbm3(powderUv + vec2(0.0, 0.16)) * 0.14;
+    // Wind ripples: long parallel crests across the ground plane, bent by the drifts
+    float ripW = fbm3(bankUv * 1.7 + 4.2) * 9.0;
+    // Ripples come in patches, not as one even field
+    float ripA = 0.034 * smoothstep(0.38, 0.72, fbm3(bankUv * 0.9 + 7.3));
+    vec2 ripD = vec2(1.15, 0.85) * 30.0;
+    float h0 = fbm4(bankUv) * 0.46 + fbm3(sastrugiUv) * 0.12 + fbm3(powderUv) * 0.12 + sin(dot(vec2(perspX, perspZ), ripD) + ripW) * ripA;
+    float hX = fbm4(bankUv + vec2(eH, 0.0)) * 0.46 + fbm3(sastrugiUv + vec2(eH * 2.2, 0.0)) * 0.12 + fbm3(powderUv + vec2(0.16, 0.0)) * 0.12 + sin(dot(vec2(perspX + 0.02, perspZ), ripD) + ripW) * ripA;
+    float hY = fbm4(bankUv + vec2(0.0, eH)) * 0.46 + fbm3(sastrugiUv + vec2(0.0, eH * 2.2)) * 0.12 + fbm3(powderUv + vec2(0.0, 0.16)) * 0.12 + sin(dot(vec2(perspX, perspZ + 0.02), ripD) + ripW) * ripA;
     vec2 snowNorm = clamp(vec2((h0 - hX) * 5.2, 0.54 + (h0 - hY) * 4.4), vec2(-0.88), vec2(0.88));
 
     // Authentic nocturnal snow albedo: deep cobalt-indigo drift hollows vs velvety aurora-silver snow crests!
     float crest = smoothstep(0.24, 0.80, h0);
     float depthFade = smoothstep(0.0, shoreH, uv.y);
-    vec3 troughCol = vec3(0.008, 0.022, 0.048);
-    vec3 crestCol  = vec3(0.056, 0.124, 0.178);
-    vec3 coldSnow = mix(troughCol, crestCol, crest) * (0.80 + 0.24 * depthFade);
+    // Moonlight on the drifts: the moon is ahead and high, so faces turned away from the viewer are
+    // lit and the near faces of ripples and drifts fall into soft blue shade. Shading comes from the
+    // relief, not from blotchy tone noise, which reads as mist.
+    float moonLit = clamp(0.58 + dot(snowNorm - vec2(0.0, 0.54), vec2(0.30, 0.95)) * 1.25, 0.0, 1.0);
+    vec3 troughCol = vec3(0.012, 0.030, 0.064);
+    vec3 crestCol  = vec3(0.074, 0.146, 0.200);
+    vec3 coldSnow = mix(troughCol, crestCol, moonLit * 0.78 + crest * 0.22) * (0.82 + 0.22 * depthFade);
+    // The moon is ahead of the viewer, so snow toward it shows a broad forward-scatter sheen
+    float sheenCol = exp(-sq((uv.x - MOON_POS.x) * aspect * 2.4)) * smoothstep(0.02, shoreH, uv.y);
+    coldSnow += vec3(0.020, 0.032, 0.044) * sheenCol * (0.4 + 0.6 * crest);
     // Wind-packed crust: fine tonal grain that follows the ground plane, so the snow is not a smooth gradient
-    coldSnow *= 0.86 + 0.28 * fbm3(vec2(perspX * 34.0 + 2.7, perspZ * 19.0));
+    coldSnow *= 0.92 + 0.16 * fbm3(vec2(perspX * 34.0 + 2.7, perspZ * 19.0));
+    // Snow grain laid on the ground plane: coarse near the viewer, fine toward the shore. Without it
+    // the snow is a smooth gradient and reads as painted. Ridged noise gives crisp crust edges.
+    float snowGrain = ridgedFbm(vec2(perspX * 90.0, perspZ * 52.0));
+    coldSnow *= 0.84 + 0.30 * snowGrain;
 
     // Grounding shadow cast onto the snowbank beneath the left & right spruce woods!
     float treeGroundAO = woodsZone * woodsCabinClear * smoothstep(shoreH - 0.068, shoreH - 0.002, uv.y);
     coldSnow *= (1.0 - 0.58 * treeGroundAO);
 
+    // Moon shadows of the shore woods. The moon is ahead, so the shadows run toward the viewer and
+    // fan out from the point on the horizon below the moon; each pixel traces back along that line
+    // to the shore and asks whether a tree stands there.
+    vec2 shV = vec2(MOON_POS.x, lakeTop + 0.012);
+    float shK = (shV.y - shoreH) / max(shV.y - uv.y, 1e-3);
+    float shX = shV.x + (uv.x - shV.x) * shK;
+    float shWoods = auroraSpruceZone(shX) * auroraCabinClear(shX);
+    float shDepth = shoreH - uv.y;
+    float shLen = 0.050 + 0.150 * shWoods;
+    float shSoft = clamp(shDepth / 0.16, 0.0, 1.0);
+    float shTrees = smoothstep(0.38 - 0.12 * shSoft, 0.58 + 0.12 * shSoft, fbm3(vec2(shX * aspect * 13.0, 3.3)));
+    float moonShadow = shWoods * shTrees * invSmooth(shLen * 0.45, shLen, shDepth) * smoothstep(-0.002, 0.006, shDepth);
+    coldSnow *= 1.0 - 0.62 * moonShadow;
+
     // Crisp irregular icy dark-pebble shoreline lip right where curved snowbank meets fjord water
-    float shoreLip = smoothstep(shoreH - 0.009, shoreH - 0.001, uv.y);
+    // Snow lip: the bank edge catches the moon just before it drops to the water
+    float lipLit = smoothstep(shoreH - 0.017, shoreH - 0.011, uv.y) * invSmooth(shoreH - 0.010, shoreH - 0.006, uv.y);
+    coldSnow = mix(coldSnow, coldSnow * 1.25 + vec3(0.012, 0.020, 0.028), lipLit * (1.0 - treeGroundAO));
+    float shoreLip = smoothstep(shoreH - 0.008, shoreH - 0.001, uv.y);
     float shorePebble = fbm3(vec2(mx * 42.0, uv.y * 65.0));
     coldSnow = mix(coldSnow, vec3(0.006, 0.016, 0.028) * (0.65 + 0.7 * shorePebble), shoreLip * 0.76);
 
@@ -1800,6 +1846,40 @@ void bakeLofotenAurora(vec2 uv, float aspect) {
         gloss = mix(gloss, 0.18, sm);
         exposure = mix(exposure, 1.0, sm);
       }
+    }
+  }
+
+  // 7b. Right-front group of snow-capped boulders. Balances the woodpile on the left so the
+  //     foreground is not empty on one side; static, so it lives in the bake.
+  for (int i = 0; i < 3; i++) {
+    vec2 bc = i == 0 ? vec2(0.846, 0.096) : (i == 1 ? vec2(0.892, 0.078) : vec2(0.806, 0.070));
+    vec2 br = i == 0 ? vec2(0.072, 0.056) : (i == 1 ? vec2(0.050, 0.038) : vec2(0.036, 0.026));
+    vec2 bp = vec2((uv.x - bc.x) * aspect, uv.y - bc.y);
+    if (abs(bp.x) > br.x * 1.8 || abs(bp.y + br.y * 0.4) > br.y * 1.9) continue;
+    // Contact shadow on the snow, pushed toward the viewer (the moon is ahead)
+    float cs = length((bp - vec2(-0.004, -br.y * 0.70)) / vec2(br.x * 1.20, br.y * 0.55)) - 1.0;
+    albedo *= 1.0 - 0.55 * invSmooth(-0.25, 0.30, cs);
+    vec2 q = bp / br;
+    float facet = (ridgedFbm(bp * 55.0 + float(i) * 5.3) - 0.45) * 0.22;
+    float d = length(q * vec2(1.0, 1.08)) - 1.0 + facet;
+    // The lower part is buried: a drift laps against the rock with an uneven line
+    float drift = fbm3(vec2(bp.x * 70.0 + float(i) * 3.0, 1.7));
+    float m = invSmooth(-0.03, 0.03, d) * smoothstep(-0.50, -0.36, q.y - (drift - 0.5) * 0.35);
+    if (m > 0.001) {
+      float g = fbm3(bp * 110.0 + float(i));
+      vec2 n = clamp(q * 0.80 + vec2(facet * 1.8, facet), vec2(-0.92), vec2(0.92));
+      // Granite, lit from above and from the moon side (right, behind)
+      float lit = smoothstep(-0.7, 0.9, n.y * 0.8 + n.x * 0.4);
+      vec3 rock = mix(vec3(0.006, 0.008, 0.012), vec3(0.030, 0.036, 0.046), lit * 0.75 + g * 0.25);
+      float cap = smoothstep(0.10, 0.30, q.y + (g - 0.5) * 0.45 - abs(q.x) * 0.25 - facet);
+      vec3 capCol = vec3(0.082, 0.152, 0.206) * (0.78 + 0.22 * lit);
+      rock = mix(rock, capCol, cap);
+      albedo = mix(albedo, rock, m);
+      normalXY = mix(normalXY, mix(n, vec2(n.x * 0.4, 0.75), cap), m);
+      rough = mix(rough, mix(0.80, 0.62, cap), m);
+      gloss = mix(gloss, mix(0.14, 0.26, cap), m);
+      // Far from the fire: only a little of its light reaches here
+      exposure = mix(exposure, 0.40, m);
     }
   }
 
@@ -2653,18 +2733,13 @@ vec3 renderFireplaceDynamic(vec2 uv, float aspect, float t, float effFire, float
   float roomSpill = exp(-distFlame * 1.48) * smoothstep(-0.04, 0.44, midUv.y) * (1.0 - hearthMask * 0.55);
   scene += fireLightCol * vec3(1.0, 0.72, 0.46) * roomSpill * flicker * 0.045;
 
-  // Moon in the window reflected by the brass mirror (see backdrop 4b). Drawn here because the baked
-  // surface only shows what the fire lights; a moon does not dim when the fire burns low.
-  vec2 mirMp = vec2((midUv.x - MOON_POS.x) * aspect, midUv.y - MOON_POS.y);
-  if (dot(mirMp, mirMp) < 0.0025) {
-    float mirFit = fireplaceMirrorFit(aspect);
-    float inGlass = invSmooth(MIRROR_GLASS_R - 0.0020, MIRROR_GLASS_R + 0.0005, length(mirMp)) * mirFit;
-    const float MIRROR_MOON_R = 0.0105;
-    vec2 win = fireplaceMirrorWindow(mirMp / MIRROR_GLASS_R);
-    vec3 night = mix(vec3(0.034, 0.058, 0.118), vec3(0.012, 0.024, 0.062), smoothstep(-0.45, 0.50, win.y));
-    scene += (night * win.x
-            + applyCrescentMoon(vec3(0.0), mirMp, MIRROR_MOON_R) * 0.80
-            + vec3(0.68, 0.80, 0.96) * moonGlint(mirMp * 1.6, t)) * inGlass;
+  // The only hint that the wall clock switches scenes: the same slow glint the moon has elsewhere.
+  vec2 clkMp = vec2((midUv.x - MOON_POS.x) * aspect, midUv.y - MOON_POS.y);
+  float clkFitS = fireplaceClockFit(aspect);
+  if (clkFitS > 0.001 && dot(clkMp, clkMp) < 0.0036) {
+    float clkRS = fireplaceClockRadius(aspect);
+    float onDial = invSmooth(clkRS * 0.74, clkRS * 0.78, length(clkMp)) * clkFitS;
+    scene += vec3(1.0, 0.86, 0.62) * moonGlint(clkMp * 1.4, t) * onDial;
   }
 
   // Duo of flickering beeswax pillar candles on left mantle (warm bounce onto brick & painting frame!)
@@ -2802,14 +2877,15 @@ vec3 renderAuroraDynamic(vec2 uv, float aspect, float t, float effFire, float em
   if (lakeMask > 0.001) {
     float r1 = (texture(uNoiseTex, vec2(mx * 1.4, midUv.y * 8.5 + t * 0.08)).b - 0.5);
     float r2 = (texture(uNoiseTex, vec2(mx * 3.1 - t * 0.05, midUv.y * 16.0 - t * 0.11)).a - 0.5);
-    vec2 rippleOff = vec2(r1 * 0.018 + r2 * 0.008, r1 * 0.042 + r2 * 0.022);
+    vec2 rippleOff = vec2(r1 * 0.010 + r2 * 0.005, r1 * 0.024 + r2 * 0.013);
     // Vertically mirror sky aurora + subtle dark mountain shadow + warm red-cabin lantern streaks into calm fjord water!
     vec2 reflUv = clamp(vec2(uv.x + rippleOff.x, lakeTop + (lakeTop - midUv.y) * 3.8 + 0.06 + rippleOff.y), 0.002, 0.998);
     vec3 aurRefl = decodeHDR(texture(uAuroraTex, reflUv).rgb, uUseFloatHDR == 1);
     float fresnel = mix(0.36, 0.64, invSmooth(shoreH, lakeTop, midUv.y));
-    // Subtle dark reflection of flanking Lofoten mountain walls near far shore
-    float mtnReflMask = smoothstep(0.14, 0.38, abs(midUv.x - 0.50)) * smoothstep(shoreH, lakeTop, midUv.y);
-    vec3 waterCol = scene * (1.0 - 0.38 * mtnReflMask) + aurRefl * fresnel * (1.0 - 0.48 * mtnReflMask);
+    // The baked lake already holds the mirrored mountains; their coverage comes in the roughness
+    // (see the backdrop lake). The sky reflection only shows where no mountain is mirrored.
+    float mtnReflMask = clamp((rough - 0.12) / 0.60, 0.0, 1.0);
+    vec3 waterCol = scene + aurRefl * fresnel * (1.0 - 0.92 * mtnReflMask);
 
     // Delicate shimmering vertical warm amber reflections beneath the two distant Norwegian rorbuer cabins!
     for (int c = 0; c < 2; c++) {
@@ -3551,7 +3627,7 @@ return { BLOOM_DOWN_FRAG, BLOOM_UP_FRAG, COMPOSITE_FRAG };
  */
 
 /** The moon sits at the same place in all three scenes. Tapping it switches the scene. */
-const MOON = { x: 0.70, y: 0.80 };
+const MOON = { x: 0.68, y: 0.75 };
 
 /** Fire centre per scene: 0 fireplace, 1 aurora campfire, 2 beach bonfire. */
 const FIRE = [
